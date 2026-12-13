@@ -17,6 +17,7 @@ function buildMap(W, H, FLOOR_Y) {
   const ell = (cx, cy, rx, ry, c) => { g.fillStyle = c; g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, 7); g.fill(); };
   const lanterns = [];
   const windows = [];
+  const areas = { board: null, plaque: null };
 
   /* ══ 천장 ══ */
   R(0, 0, W, 66, '#150d08');
@@ -113,9 +114,70 @@ function buildMap(W, H, FLOOR_Y) {
     R(x + w, y, 2, h, 'rgba(3,6,12,.45)');
     windows.push({ x, y, w, h });
   }
-  windowFrame(300, 100, 170, 176);
-  windowFrame(520, 100, 170, 176);
-  windowFrame(740, 100, 170, 176);
+  windowFrame(246, 80, 180, 202);
+  windowFrame(446, 80, 180, 202);
+  windowFrame(646, 80, 180, 202);
+
+  /* ══ 현관 쪽지판 (나무 게시판 · 방명록) : 오른쪽 벽 ══ */
+  (function board() {
+    const bx = 838, by = 100, bw = 104, bh = 188;
+    ell(bx + bw / 2, by + bh + 6, bw / 2, 6, 'rgba(20,10,6,.30)');
+    R(bx - 6, by - 6, bw + 12, bh + 12, '#2a1a10');
+    R(bx - 4, by - 4, bw + 8, bh + 8, '#6b4527');
+    R(bx - 4, by - 4, bw + 8, 2, '#9a6c3e');
+    for (let y = by; y < by + bh; y += 6) {
+      R(bx, y, bw, 1, 'rgba(58,32,18,.28)');
+      if (rnd(y) > 0.6) R(bx + Math.floor(rnd(y * 2) * bw), y, 1, 4, 'rgba(40,20,10,.22)');
+    }
+    R(bx, by, bw, 1, 'rgba(220,170,110,.25)');
+    R(bx, by, 1, bh, 'rgba(220,170,110,.20)');
+    R(bx + bw, by, 1, bh, 'rgba(30,14,6,.35)');
+    R(bx, by + bh, bw, 1, 'rgba(30,14,6,.35)');
+    /* 매달린 쪽지들 */
+    const papers = [[8, 12, 38, 26, '#f6ecd2'], [54, 8, 42, 22, '#f2e2bd'], [12, 48, 44, 24, '#fbf3dc'], [58, 40, 38, 30, '#f4e6c6'], [10, 84, 40, 22, '#fff6e2'], [56, 78, 42, 26, '#f1e0ba'], [16, 116, 46, 24, '#f8eed6'], [62, 114, 32, 22, '#f3e4c2'], [22, 148, 42, 24, '#fbf2d8'], [68, 144, 28, 22, '#f0dfb8']];
+    papers.forEach(([px, py, pw2, ph2, c], i) => {
+      const X = bx + px, Y = by + py;
+      R(X, Y, pw2, ph2, c);
+      R(X, Y, pw2, 1, '#ffffff');
+      R(X, Y + ph2 - 1, pw2, 1, 'rgba(150,120,80,.35)');
+      R(X + 2, Y + 3, pw2 - 4, 1, 'rgba(80,50,30,.22)');
+      R(X + 2, Y + 6, pw2 - 8, 1, 'rgba(80,50,30,.16)');
+      P(X + Math.round(pw2 / 2), Y + 1, '#c44132');
+      if (i % 3 === 0) R(X + 3, Y + 9, pw2 - 10, 1, 'rgba(80,50,30,.12)');
+    });
+    /* 작은 제목 패 */
+    R(bx + 16, by - 16, bw - 32, 12, '#3b2416');
+    R(bx + 17, by - 15, bw - 34, 1, '#6b4527');
+    g.fillStyle = '#f0dcae';
+    g.font = '700 7px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
+    g.textAlign = 'center';
+    g.fillText('쪽지판', bx + bw / 2, by - 7);
+    areas.board = { x: bx - 6, y: by - 18, w: bw + 12, h: bh + 24 };
+  })();
+
+  /* ══ 목욕탕 나무 약탕패 ══ */
+  (function plaque() {
+    const px = 500, py = 306, pw = 108, ph = 38;
+    R(px - 3, py - 3, pw + 6, ph + 6, '#2a160c');
+    R(px, py, pw, ph, '#8a5a30');
+    R(px, py, pw, 2, '#b8823f');
+    R(px, py + ph - 2, pw, 2, '#5a3618');
+    R(px, py, 2, ph, '#a8723a');
+    for (let y = py + 4; y < py + ph - 3; y += 5) R(px + 3, y, pw - 6, 1, 'rgba(60,32,14,.16)');
+    for (let x = px + 6; x < px + pw - 4; x += 4) P(x, py + 2, 'rgba(255,220,160,.20)');
+    g.fillStyle = '#231208';
+    g.font = '700 17px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('藥 湯', px + pw / 2, py + ph / 2 + 1);
+    g.fillStyle = 'rgba(255,226,170,.55)';
+    g.font = '700 6px "Apple SD Gothic Neo","Malgun Gothic",sans-serif';
+    g.fillText('ゆ · 온천', px + pw / 2, py + ph - 6);
+    g.textBaseline = 'alphabetic';
+    R(px + 10, py + ph, 2, 14, '#4a2c18');
+    R(px + pw - 12, py + ph, 2, 14, '#4a2c18');
+    areas.plaque = { x: px, y: py, w: pw, h: ph };
+  })();
 
   /* ══ 도코노마 (오른쪽) ══ */
   (function tokonoma() {
@@ -214,10 +276,36 @@ function buildMap(W, H, FLOOR_Y) {
     R(cx - 1, cy + r + 6, 3, 4, '#a8703c');
     lanterns.push({ x: cx, y: cy, r });
   }
-  chochin(287, 130, 14);
-  chochin(495, 124, 16);
-  chochin(717, 130, 15);
-  chochin(934, 126, 13);
+  chochin(232, 118, 12);
+  chochin(436, 112, 12);
+  chochin(636, 112, 12);
+  chochin(944, 116, 11);
+
+  /* ══ 온천장 붉은 초롱불 줄 ══ */
+  (function redString() {
+    const y0 = 30;
+    R(0, y0, W, 1, '#2a1a12');
+    R(0, y0 + 1, W, 1, 'rgba(120,80,50,.35)');
+    for (let x = 56; x < W - 30; x += 118) {
+      const cy = y0 + 20, r = 7;
+      const halo = g.createRadialGradient(x, cy, 1, x, cy, r * 5);
+      halo.addColorStop(0, 'rgba(255,120,70,.30)');
+      halo.addColorStop(1, 'rgba(255,90,40,0)');
+      g.fillStyle = halo;
+      g.beginPath(); g.arc(x, cy, r * 5, 0, 7); g.fill();
+      R(x, y0 + 1, 1, 6, '#3a2014');
+      R(x - 3, y0 + 5, 7, 2, '#2b1b12');
+      for (let dy = -r; dy <= r; dy++) {
+        const ww = Math.round(r * Math.sqrt(Math.max(0, 1 - (dy * dy) / (r * r))));
+        R(x - ww, cy + dy, ww * 2, 1, dy < 0 ? '#d64a34' : '#c03a28');
+        if (dy % 3 === 0) R(x - ww, cy + dy, ww * 2, 1, 'rgba(140,30,18,.30)');
+      }
+      P(x - 3, cy - 2, 'rgba(255,200,160,.55)');
+      R(x - 2, cy + r, 5, 2, '#2b1b12');
+      R(x - 1, cy + r + 2, 2, 2, '#c8955c');
+      lanterns.push({ x, y: cy, r });
+    }
+  })();
 
   /* ══ 바닥 : 다다미 ══ */
   R(0, FLOOR_Y, W, H - FLOOR_Y, '#9d7f3f');
@@ -545,5 +633,5 @@ function buildMap(W, H, FLOOR_Y) {
     { x: 790, y: 990, w: 312, h: 182 },    /* 이불 */
     { x: 1096, y: 396, w: 56, h: 70 }      /* 화분 */
   ];
-  return { cv, solids, windows, lanterns };
+  return { cv, solids, windows, lanterns, board: areas.board, plaque: areas.plaque };
 }

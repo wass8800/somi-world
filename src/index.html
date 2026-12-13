@@ -14,28 +14,35 @@
   .hidden{display:none !important}
 
   /* ── 상단 바 ── */
-  #top{flex:0 0 46px;display:flex;align-items:center;gap:6px;padding:0 9px;
+  #top{flex:0 0 42px;display:flex;align-items:center;gap:6px;padding:0 8px;
        background:linear-gradient(#2a1710,#1c0f0a);border-bottom:2px solid #0a0604;
        box-shadow:inset 0 -1px 0 #4a2c1a;z-index:7}
   #title{font-size:12.5px;font-weight:800;letter-spacing:-.4px;color:#ffe0b0;text-shadow:1px 1px 0 #3a1c10;white-space:nowrap}
-  #badge{display:flex;align-items:center;gap:4px;background:#3c2116;border:1px solid #5e3822;
-         border-radius:2px;padding:2px 5px;font-size:9px;font-weight:700;color:#ffd9a4;white-space:nowrap}
-  #dot{width:5px;height:5px;background:#7ef29a;box-shadow:0 0 6px #7ef29a}
-  #volWrap{display:flex;align-items:center;gap:3px;margin-left:auto}
-  #volBtn{background:transparent;border:0;color:#ffd9a4;font-size:13px;padding:2px 1px;line-height:1;font-family:inherit}
-  #vol{-webkit-appearance:none;appearance:none;width:54px;height:3px;background:#5a3826;border-radius:2px;outline:none}
-  #vol::-webkit-slider-thumb{-webkit-appearance:none;width:11px;height:11px;border-radius:50%;
-        background:#ffcf8a;border:1px solid #7a4a24}
-  #vol::-moz-range-thumb{width:9px;height:9px;border-radius:50%;background:#ffcf8a;border:1px solid #7a4a24}
+  #starBadge{display:flex;align-items:center;gap:3px;background:#3a2414;border:1px solid #7a5320;
+         border-radius:10px;padding:2px 7px;font-size:10.5px;font-weight:800;color:#ffe3a3;white-space:nowrap}
+  #starBadge b{font-size:11.5px;color:#ffefbe}
+  #topRight{margin-left:auto;display:flex;align-items:center;gap:5px}
+  #volBtn{background:#3a2318;border:1px solid #6b4227;border-radius:10px;color:#ffdcaa;
+          font-size:10px;font-weight:800;padding:5px 8px;font-family:inherit;white-space:nowrap}
+  #volBtn:active{background:#55311f}
   #logout{background:#40251a;border:1px solid #6b3d26;border-radius:2px;
           color:#ffcf9a;font-size:10px;font-weight:700;padding:5px 7px;font-family:inherit}
 
+  /* ── 접속 현황 줄 ── */
+  #countsBar{flex:0 0 24px;display:flex;align-items:center;gap:5px;padding:0 8px;overflow-x:auto;
+             background:#160d08;border-bottom:1px solid #33201320;z-index:6;scrollbar-width:none}
+  #countsBar::-webkit-scrollbar{display:none}
+  .cnt{flex:0 0 auto;display:flex;align-items:center;gap:3px;background:#241509;border:1px solid #4c2f1a;
+       border-radius:9px;padding:1px 7px;font-size:9px;font-weight:700;color:#cfa47a;white-space:nowrap}
+  .cnt b{font-size:10px;color:#ffe0b0}
+  .cnt.soft{opacity:.66}
+
   /* ── 역할별 도구 줄 ── */
-  #tools{flex:0 0 34px;display:flex;align-items:center;gap:5px;padding:0 8px;overflow-x:auto;
+  #tools{flex:0 0 auto;display:flex;align-items:center;gap:4px;padding:4px 8px;flex-wrap:wrap;
          background:#1a0f0a;border-bottom:1px solid #3a241a;z-index:6;scrollbar-width:none}
   #tools::-webkit-scrollbar{display:none}
   .chip{flex:0 0 auto;background:#3a2318;border:1px solid #6b4227;border-radius:12px;color:#ffdcaa;
-        font-size:10.5px;font-weight:700;padding:4px 9px;font-family:inherit;white-space:nowrap}
+        font-size:10px;font-weight:700;padding:4px 8px;font-family:inherit;white-space:nowrap}
   .chip:active{background:#55311f}
   .chip.on{background:#c8813c;color:#2a1408;border-color:#8a4f1e}
 
@@ -50,6 +57,14 @@
   .bubble:after{content:'';position:absolute;left:50%;bottom:-6px;margin-left:-4px;width:8px;height:6px;
           background:#fffaf0;border-right:2px solid #241a12;border-bottom:2px solid #241a12;
           transform:rotate(45deg);transform-origin:center;clip-path:polygon(100% 0,100% 100%,0 100%)}
+  .ebubble{position:absolute;transform:translate(-50%,-100%);font-size:20px;line-height:1;
+          filter:drop-shadow(0 2px 2px rgba(0,0,0,.45));animation:epop .35s ease-out}
+  @keyframes epop{from{transform:translate(-50%,-70%) scale(.4);opacity:0}to{transform:translate(-50%,-100%) scale(1);opacity:1}}
+  #toast{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:9;pointer-events:none;
+         display:flex;flex-direction:column;gap:4px;align-items:center}
+  .tst{background:rgba(28,15,9,.92);border:1px solid #7a4a24;color:#ffe3b8;font-size:10.5px;font-weight:700;
+       padding:6px 10px;border-radius:12px;box-shadow:0 3px 10px rgba(0,0,0,.5);animation:tst .3s ease-out}
+  @keyframes tst{from{transform:translateY(8px);opacity:0}to{transform:translateY(0);opacity:1}}
 
   /* ── 방향 패드 ── */
   #pad{position:absolute;left:10px;bottom:10px;width:104px;height:104px;z-index:5;
@@ -78,30 +93,37 @@
   #decoAct button.primary{background:#c8813c;color:#2a1408;border-color:#8a4f1e}
 
   /* ── 채팅 ── */
-  #chatPanel{flex:0 0 168px;display:flex;flex-direction:column;background:linear-gradient(#20130d,#170d09);
+  #chatPanel{flex:0 0 196px;display:flex;flex-direction:column;background:linear-gradient(#20130d,#170d09);
              border-top:2px solid #0a0604;box-shadow:inset 0 1px 0 #46281a;z-index:6}
-  #chatHead{flex:0 0 19px;padding:4px 11px 0;font-size:9.5px;font-weight:700;letter-spacing:.4px;color:#a98868;
+  #chatHead{flex:0 0 20px;padding:4px 11px 0;font-size:9.5px;font-weight:700;letter-spacing:.4px;color:#a98868;
             display:flex;align-items:center;gap:6px}
-  #chatHint{font-weight:500;letter-spacing:-.1px;color:#7a5a44}
+  #chatHint{font-weight:500;letter-spacing:-.1px;color:#7a5a44;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #chatFold{margin-left:auto;background:transparent;border:0;color:#a98868;font-size:10px;font-family:inherit}
-  #log{flex:1 1 auto;overflow-y:auto;padding:6px 11px 3px;font-size:11.5px;line-height:1.6;
+  #log{flex:1 1 auto;overflow-y:auto;padding:5px 11px 2px;font-size:12px;line-height:1.6;
        scrollbar-width:thin;color:#ecdcc4}
   #log::-webkit-scrollbar{width:4px}
   #log::-webkit-scrollbar-thumb{background:#5a3826}
   .ln{letter-spacing:-.2px}
   .ln b{font-weight:800}
   .ln.sys{color:#8a6f57;font-size:10.5px}
-  #inputRow{flex:0 0 42px;display:flex;gap:6px;padding:6px 9px 8px;background:#150c08}
-  #msg{flex:1;min-width:0;background:#241610;border:1px solid #5a3826;border-radius:3px;color:#ffe8c8;
-       font-size:12px;padding:0 9px;font-family:inherit;outline:none}
-  #msg::placeholder{color:#7a5a44}
+  #emoRow{flex:0 0 34px;display:flex;align-items:center;gap:6px;padding:0 9px;background:#150c08}
+  #emoRow span{font-size:9.5px;color:#7a5a44;font-weight:700;margin-right:auto}
+  .emo{width:34px;height:28px;border-radius:8px;background:#2a1a12;border:1px solid #5a3826;
+       font-size:16px;line-height:1;padding:0;font-family:inherit}
+  .emo:active{background:#4a2c1c}
+  #inputRow{flex:0 0 56px;display:flex;gap:7px;padding:6px 9px 10px;background:#150c08}
+  #msg{flex:1;min-width:0;background:#241610;border:1.5px solid #5a3826;border-radius:4px;color:#ffe8c8;
+       font-size:14.5px;padding:0 11px;font-family:inherit;outline:none;height:40px}
+  #msg::placeholder{color:#7a5a44;font-size:13px}
   #msg:focus{border-color:#a86a3c}
-  #send{width:54px;background:#d0843c;border:1px solid #8a4f1e;border-radius:3px;color:#2a1408;
-        font-size:12px;font-weight:800;font-family:inherit}
+  #send{width:64px;height:40px;background:#d0843c;border:1px solid #8a4f1e;border-radius:4px;color:#2a1408;
+        font-size:14px;font-weight:900;font-family:inherit}
+  #send:active{background:#b3702f}
+  #chatPad{flex:0 0 10px}   /* 모바일 하단 내비게이션 바를 피하는 여백 */
 
   /* ── 화면 · 모달 공통 ── */
   .screen{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;
-          padding:16px;background:radial-gradient(120% 80% at 50% 0%,#3a2013 0%,#1a0f0a 55%,#0b0605 100%)}
+          padding:16px;background:radial-gradient(120% 80% at 50% 0%,#3a2013 0%,#1a0f0a 55%,#0b0605 100%);overflow-y:auto}
   .paper{width:100%;max-width:344px;background:linear-gradient(#f6e8cd,#e9d5b0);border:2px solid #3a2416;
          border-radius:4px;padding:16px 15px 15px;box-shadow:0 8px 30px rgba(0,0,0,.6),inset 0 0 0 2px #c9a877;color:#2c1a10}
   #loginArt{display:block;width:100%;height:56px;image-rendering:pixelated;border:2px solid #3a2416;border-radius:3px;margin-bottom:9px;background:#0b1020}
@@ -117,6 +139,9 @@
   .btn:active{background:#a3762f}
   .btn:disabled{opacity:.45}
   .btn.ghost{background:#eadcbe;color:#6b4a30;box-shadow:inset 0 -3px 0 #cbb289;font-size:12px;height:36px}
+  .btn.big{height:56px;font-size:17px;font-weight:900;letter-spacing:.5px;background:#c0562f;color:#fff6e4;
+           border:3px solid #5a1a12;box-shadow:inset 0 -4px 0 #8a3418,0 0 0 3px rgba(192,86,47,.18)}
+  .btn.big:active{background:#a5441f}
   .err{min-height:13px;font-size:10.5px;color:#a8321f;font-weight:700;text-align:center;margin:2px 0 5px}
   .hint{font-size:9.5px;color:#8a6a4a;text-align:center;margin-top:8px;line-height:1.5}
 
@@ -124,7 +149,7 @@
   #create .paper{max-width:360px;max-height:calc(var(--vvh,100%) - 22px);overflow-y:auto}
   .tabs{display:flex;gap:5px;margin:2px 0 10px}
   .tabs button{flex:1;background:#e3d3b2;border:1.5px solid #b89468;border-radius:3px;color:#6b4a30;
-               font-size:11px;font-weight:800;padding:7px 2px;font-family:inherit}
+               font-size:10.5px;font-weight:800;padding:8px 1px;font-family:inherit;line-height:1.15}
   .tabs button.sel{background:#7a2418;border-color:#5a1a12;color:#ffe9c9}
   .genders{display:flex;gap:6px;margin-bottom:8px}
   .genders button{flex:1;background:#e3d3b2;border:1.5px solid #b89468;border-radius:3px;color:#6b4a30;
@@ -143,64 +168,156 @@
   .row2 .btn{flex:1}
   .tiny{font-size:9px;color:#8a6a4a;text-align:center;margin-top:5px;min-height:11px}
   .who{margin:0 0 8px;font-size:12px;font-weight:800;color:#7a2418;text-align:center}
+  .faceCtl{background:#efe1c2;border:1.5px solid #c8a877;border-radius:3px;padding:7px 8px;margin-bottom:8px}
+  .faceCtl .r{display:flex;align-items:center;gap:6px;margin:3px 0}
+  .faceCtl .r span{width:38px;font-size:9.5px;font-weight:800;color:#6b4a30}
+  .faceCtl input[type=range]{flex:1;accent-color:#7a2418}
+  .faceCtl .v{width:34px;text-align:right;font-size:9px;color:#8a6a4a;font-weight:700}
+  .faceBtns{display:flex;gap:6px}
+  .faceBtns .btn{flex:1;height:44px;font-size:12px}
+  .facing{display:flex;gap:6px;margin:6px 0 2px}
+  .facing button{flex:1;background:#e3d3b2;border:1.5px solid #b89468;border-radius:3px;color:#6b4a30;
+                 font-size:11px;font-weight:800;padding:7px 0;font-family:inherit}
+  .facing button.sel{background:#7a2418;border-color:#5a1a12;color:#ffe9c9}
 
   /* ── 모달 ── */
-  .modal{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;padding:18px;
-         background:rgba(8,5,4,.72);backdrop-filter:blur(2px)}
-  .modal .paper{max-width:360px}
+  .modal{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;padding:16px;
+         background:rgba(8,5,4,.72);backdrop-filter:blur(2px);overflow-y:auto}
+  .modal .paper{max-width:360px;max-height:calc(var(--vvh,100%) - 24px);overflow-y:auto}
   .modalTitle{margin:0 0 4px;font-size:15px;font-weight:900;color:#7a2418;text-align:center;letter-spacing:-.4px}
   .modalSub{margin:0 0 10px;font-size:10.5px;color:#8a6a4a;text-align:center;line-height:1.4}
   .crown{font-size:38px;text-align:center;line-height:1;margin:4px 0 8px}
   .dojoGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px}
   .dojoCard{background:#fdf4e2;border:2px solid #c8a877;border-radius:3px;padding:4px 2px;text-align:center}
   .dojoCard.on{border-color:#7a2418;background:#ffe9c9}
-  .dojoCard canvas{display:block;margin:0 auto;image-rendering:pixelated;height:58px;width:auto}
+  .dojoCard canvas{display:block;margin:0 auto;image-rendering:pixelated;height:54px;width:auto}
   .dojoCard i{display:block;font-size:9.5px;font-style:normal;font-weight:800;color:#5b3a24;margin-top:2px}
+  .dojoCard u{display:block;font-size:9px;text-decoration:none;color:#a2542c;font-weight:800}
   .dojoCard button{width:100%;margin-top:3px;background:#e3d3b2;border:1px solid #b89468;border-radius:2px;
                    color:#5b3a24;font-size:9.5px;font-weight:800;padding:3px 0;font-family:inherit}
   .dojoCard.on button{background:#7a2418;color:#ffe9c9;border-color:#5a1a12}
+  .adminBox{margin-top:10px;border-top:1.5px dashed #c8a877;padding-top:9px}
+  .adminBox h4{margin:0 0 6px;font-size:11px;color:#7a2418}
+  .adminRow{display:flex;gap:5px;align-items:center;margin-bottom:5px}
+  .adminRow label{font-size:10px;color:#5b3a24;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .adminRow input{width:52px;height:28px;background:#fffaf0;border:1.5px solid #b89468;border-radius:3px;
+                  text-align:center;font-size:12px;font-family:inherit;color:#2c1a10}
+  .adminRow button{background:#e3d3b2;border:1px solid #b89468;border-radius:3px;color:#5b3a24;
+                   font-size:10px;font-weight:800;padding:6px 8px;font-family:inherit}
 
-  /* ── 친구 초대 (오른쪽에서 슬라이드) ── */
-  #invite{position:fixed;left:0;right:0;bottom:0;z-index:38;transform:translateX(105%);
+  /* ── 친구 초대 (아래에서 올라옴) ── */
+  #invite{position:fixed;left:0;right:0;bottom:0;z-index:38;transform:translateY(105%);
           transition:transform .3s cubic-bezier(.3,.7,.4,1);background:linear-gradient(#2a1a12,#1a100b);
           border-top:2px solid #6b4227;box-shadow:0 -8px 24px rgba(0,0,0,.55);padding:9px 0 12px}
-  #invite.open{transform:translateX(0)}
+  #invite.open{transform:translateY(0)}
   #inviteHead{display:flex;align-items:center;gap:8px;padding:0 12px 7px;font-size:11.5px;font-weight:800;color:#ffdcaa}
   #inviteClose{margin-left:auto;background:#40251a;border:1px solid #6b3d26;border-radius:3px;color:#ffcf9a;
                font-size:10px;font-family:inherit;padding:4px 8px}
   #inviteRow{display:flex;gap:8px;overflow-x:auto;padding:0 12px 4px;scrollbar-width:none}
   #inviteRow::-webkit-scrollbar{display:none}
   .icard{flex:0 0 92px;background:#3a2318;border:2px solid #6b4227;border-radius:4px;padding:6px 4px 7px;text-align:center;position:relative}
-  .icard canvas{display:block;margin:0 auto;image-rendering:pixelated;height:64px;width:auto}
+  .icard canvas{display:block;margin:0 auto;image-rendering:pixelated;height:60px;width:auto}
   .icard b{display:block;font-size:10.5px;color:#ffe0b0;margin-top:4px}
   .icard i{display:block;font-size:8.5px;font-style:normal;color:#c39a72;margin-top:1px}
+  .icard .cost{display:block;font-size:9px;color:#ffd98a;font-weight:800;margin-top:2px}
   .icard button{width:100%;margin-top:5px;background:#c8813c;border:1px solid #8a4f1e;border-radius:3px;
                 color:#2a1408;font-size:10px;font-weight:800;padding:4px 0;font-family:inherit}
   .icard.done{opacity:.6}
   .icard.done button{background:#5a4030;color:#c9a87f;border-color:#4a3428}
-  .icard .badge{position:absolute;right:4px;top:4px;font-size:8px;background:#7a2418;color:#ffe9c9;
-                border-radius:2px;padding:1px 3px;font-weight:800}
+
+  /* ── 기차 티켓 초대장 ── */
+  .ticket{position:relative;background:linear-gradient(135deg,#f7e9c6,#efd9ac);border:2px solid #3a2416;border-radius:3px;
+          padding:10px 12px 11px;margin-bottom:9px;color:#3a2416;box-shadow:inset 0 0 0 2px #c9a877}
+  .ticket:before,.ticket:after{content:'';position:absolute;width:14px;height:14px;background:#1a0f0a;border:2px solid #3a2416;border-radius:50%}
+  .ticket:before{left:-9px;top:50%;margin-top:-7px}
+  .ticket:after{right:-9px;top:50%;margin-top:-7px}
+  .ticket .tk{font-size:9px;letter-spacing:2px;color:#8a5a2a;font-weight:800}
+  .ticket .code{font-size:22px;font-weight:900;letter-spacing:5px;color:#7a2418;margin:1px 0 2px}
+  .ticket .meta{font-size:9.5px;color:#6b4a30;line-height:1.4}
+  .ticket .acts{display:flex;gap:5px;margin-top:7px}
+  .ticket .acts button{flex:1;background:#e3d3b2;border:1.5px solid #b89468;border-radius:3px;color:#5b3a24;
+                       font-size:10px;font-weight:800;padding:6px 0;font-family:inherit}
+  .ticket.off{filter:grayscale(.7);opacity:.7}
+  .ticket .stamp{position:absolute;right:8px;top:6px;font-size:9px;font-weight:900;color:#a8321f;
+                 border:2px solid #a8321f;border-radius:3px;padding:1px 4px;transform:rotate(-8deg)}
+
+  /* ── 목록(순위·방명록·강퇴) ── */
+  .list{display:flex;flex-direction:column;gap:4px;margin-bottom:9px;max-height:44vh;overflow-y:auto}
+  .li{display:flex;align-items:center;gap:7px;background:#fdf4e2;border:1px solid #d8bd93;border-radius:3px;padding:5px 8px}
+  .li .nm{font-size:11.5px;font-weight:800;color:#5b3a24;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .li .no{font-size:10px;font-weight:800;color:#a2542c;width:20px;text-align:center}
+  .li .st{font-size:10.5px;font-weight:800;color:#7a2418}
+  .li .zz{font-size:9px;color:#7a6a9a;font-weight:700}
+  .li button{background:#e3d3b2;border:1px solid #b89468;border-radius:3px;color:#5b3a24;
+             font-size:10px;font-weight:800;padding:5px 8px;font-family:inherit}
+  .li button.danger{background:#c0562f;color:#fff6e4;border-color:#5a1a12}
+  .li .txt{font-size:10.5px;color:#5b3a24;flex:1;line-height:1.35;word-break:break-all}
+  .li .tm{font-size:8.5px;color:#9a7a58}
+  .noteIn{display:flex;gap:5px;margin-bottom:8px}
+  .noteIn input{flex:1;min-width:0;height:38px;background:#fffaf0;border:1.5px solid #b89468;border-radius:3px;
+                padding:0 9px;font-size:12.5px;font-family:inherit;color:#2c1a10;outline:none}
+  .noteIn button{width:64px;background:#c0562f;border:1.5px solid #5a1a12;border-radius:3px;color:#fff6e4;
+                 font-size:12px;font-weight:800;font-family:inherit}
+
+  /* ── 볼륨 팝업 ── */
+  #volPop{position:fixed;inset:0;z-index:45;display:flex;align-items:center;justify-content:center;padding:22px;
+          background:rgba(8,5,4,.66);backdrop-filter:blur(2px)}
+  #volCard{width:100%;max-width:300px;background:linear-gradient(#2a1a12,#1b100a);border:2px solid #6b4227;
+           border-radius:6px;padding:16px 16px 14px;box-shadow:0 10px 30px rgba(0,0,0,.6);color:#ffe3c0}
+  #volCard h3{margin:0 0 4px;font-size:15px;text-align:center;color:#ffdcaa;letter-spacing:-.3px}
+  #volCard p{margin:0 0 12px;font-size:10px;text-align:center;color:#b08b68}
+  #volBig{width:100%;height:34px;accent-color:#c8813c;margin:6px 0 4px}
+  #volVal{text-align:center;font-size:26px;font-weight:900;color:#ffe3a3;margin-bottom:10px;letter-spacing:-.5px}
+  #volQuick{display:flex;gap:6px;margin-bottom:10px}
+  #volQuick button{flex:1;background:#3a2318;border:1px solid #6b4227;border-radius:4px;color:#ffdcaa;
+                   font-size:11px;font-weight:800;padding:8px 0;font-family:inherit}
+  #volQuick button.on{background:#c8813c;color:#2a1408}
+  #volClose{width:100%;height:44px;background:#b8863f;border:2px solid #8a4f1e;border-radius:4px;color:#2c1a10;
+            font-size:14px;font-weight:900;font-family:inherit}
+
+  /* ── 가입 후 내 정보 공유 ── */
+  #share .paper{max-width:330px}
+  #shareInfo{background:#fffaf0;border:1.5px solid #b89468;border-radius:3px;padding:9px 10px;margin-bottom:10px}
+  #shareInfo .r{display:flex;gap:6px;font-size:11.5px;line-height:1.7;color:#3a2416}
+  #shareInfo .r span{width:56px;color:#8a6a4a;font-weight:800;font-size:10px}
+  #shareInfo .r b{font-weight:800;word-break:break-all}
+  #shareGo{background:#f2c230;border:2px solid #8a6410;color:#3a2416;box-shadow:inset 0 -3px 0 #c99b1c}
+  #shareCopy{background:#eadcbe;color:#6b4a30;box-shadow:inset 0 -3px 0 #cbb289;height:38px;font-size:12px;margin-top:6px}
 </style>
 </head>
 <body>
 <div id="app">
   <div id="top">
     <div id="title">🏮 이솜이 아지트</div>
-    <div id="badge"><i id="dot"></i><span id="online">0명</span></div>
-    <div id="volWrap"><button id="volBtn">🔊</button><input id="vol" type="range" min="0" max="100" value="55"></div>
-    <button id="logout">로그아웃</button>
+    <div id="starBadge">⭐ <b id="myStars">0</b></div>
+    <div id="topRight">
+      <button id="volBtn">🔊 볼륨조절</button>
+      <button id="logout">로그아웃</button>
+    </div>
   </div>
 
-  <div id="tools" class="hidden">
-    <button id="btnDojo" class="chip hidden">🐉 도감</button>
+  <div id="countsBar">
+    <div class="cnt">소환캐릭터 <b id="cBots">0</b></div>
+    <div class="cnt">지금접속자 <b id="cOnline">0</b></div>
+    <div class="cnt">잠자는중 <b id="cSleep">0</b></div>
+    <div class="cnt soft hidden" id="cAiWrap">AI <b id="cAi">0</b></div>
+  </div>
+
+  <div id="tools">
     <button id="btnInvite" class="chip hidden">✨ 친구 초대하기</button>
     <button id="btnDeco" class="chip hidden">🛋️ 방 꾸미기</button>
+    <button id="btnDojo" class="chip hidden">🐉 도감</button>
+    <button id="btnTicket" class="chip hidden">🎟️ 초대장</button>
     <button id="btnBgm" class="chip hidden">🎵 BGM 업로드</button>
+    <button id="btnNotes" class="chip">📜 쪽지판</button>
+    <button id="btnRank" class="chip">⭐ 별 순위</button>
+    <button id="btnKick" class="chip hidden">🚪 강퇴</button>
   </div>
 
   <div id="stage">
     <canvas id="game"></canvas>
     <div id="bubbles"></div>
+    <div id="toast"></div>
     <div id="pad">
       <div class="key blank"></div><div class="key" data-dir="up">▲</div><div class="key blank"></div>
       <div class="key" data-dir="left">◀</div><div class="key blank"></div><div class="key" data-dir="right">▶</div>
@@ -221,10 +338,18 @@
     <div id="chatHead">최근 채팅 <span id="chatHint">· 아래에 적으면 머리 위에 말풍선이 떠요</span>
       <button id="chatFold">접기</button></div>
     <div id="log"><div class="ln sys" id="ph">아직 대화가 없어요. 먼저 인사해 볼까요?</div></div>
+    <div id="emoRow">
+      <span>감정 표현</span>
+      <button class="emo" data-e="❤️">❤️</button>
+      <button class="emo" data-e="👋">👋</button>
+      <button class="emo" data-e="🎵">🎵</button>
+      <button class="emo" data-e="😮">😮</button>
+    </div>
     <div id="inputRow">
       <input id="msg" maxlength="120" placeholder="메시지를 입력하세요…" autocomplete="off">
       <button id="send">전송</button>
     </div>
+    <div id="chatPad"></div>
   </div>
 </div>
 
@@ -236,9 +361,10 @@
     <h2>센과 치히로의 행방불명</h2>
     <div class="field"><label>닉네임</label><input id="lNick" maxlength="12" placeholder="예: 이솜" autocomplete="off"></div>
     <div class="field"><label>4자리 비밀번호</label><input id="lPw" maxlength="4" inputmode="numeric" pattern="[0-9]*" placeholder="••••" autocomplete="off"></div>
+    <div class="field hidden" id="inviteField"><label>🎟️ 초대장 코드 (처음 오셨다면)</label><input id="lInvite" maxlength="12" placeholder="예: K7M2QP" autocomplete="off" style="letter-spacing:2px;text-transform:uppercase"></div>
     <div class="err" id="lErr"></div>
     <button class="btn" id="lGo">아지트 들어가기</button>
-    <div class="hint">처음 오셨다면 닉네임과 4자리 비밀번호를 정한 뒤<br>캐릭터를 골라 주세요.</div>
+    <div class="hint">처음 오셨다면 이솜이에게 받은 <b>기차 티켓 초대장</b>이 필요해요.<br>닉네임과 4자리 비밀번호를 정한 뒤 캐릭터를 골라 주세요.</div>
   </div>
 </div>
 
@@ -260,8 +386,8 @@
     <p class="who" id="crWho"></p>
     <div class="tabs">
       <button data-tab="rand" class="sel">🎲 랜덤 뽑기</button>
-      <button data-tab="face">📷 내 얼굴</button>
-      <button data-tab="cut">🖼 사진</button>
+      <button data-tab="face">[얼굴사진]</button>
+      <button data-tab="cut">[캐릭터이미지]</button>
     </div>
 
     <div id="tab-rand">
@@ -276,16 +402,29 @@
       <input type="file" id="camIn" accept="image/*" capture="user" hidden>
       <input type="file" id="faceIn" accept="image/*" hidden>
       <div class="prevBox"><canvas id="facePrev" width="130" height="196"></canvas></div>
-      <div class="row2"><button class="btn" id="camBtn">📷 카메라로 찍기</button><button class="btn ghost" id="faceBtn">사진 선택</button></div>
-      <div class="row2"><button class="btn" id="faceOk" disabled>확인</button><button class="btn ghost" id="faceAgain">다시 찍기</button></div>
-      <div class="tiny" id="faceMsg">얼굴이 잘 보이게 찍어 주세요</div>
+      <div class="faceBtns">
+        <button class="btn" id="camBtn">[얼굴촬영하기]</button>
+        <button class="btn ghost" id="faceBtn">[얼굴사진 선택]</button>
+      </div>
+      <div class="faceCtl">
+        <div class="r"><span>좌우</span><input id="fdx" type="range" min="-100" max="100" value="0"><i class="v" id="fdxv">0</i></div>
+        <div class="r"><span>상하</span><input id="fdy" type="range" min="-100" max="100" value="0"><i class="v" id="fdyv">0</i></div>
+        <div class="r"><span>크기</span><input id="fdz" type="range" min="60" max="170" value="100"><i class="v" id="fdzv">100</i></div>
+      </div>
+      <button class="btn big" id="faceOk" disabled>확인</button>
+      <div class="row2"><button class="btn ghost" id="faceAgain">다시 찍기</button></div>
+      <div class="tiny" id="faceMsg">[얼굴사진]을 넣고 위치를 맞춰 주세요</div>
     </div>
 
     <div id="tab-cut" class="hidden">
       <input type="file" id="cutIn" accept="image/*" hidden>
-      <div class="guide">사진의 배경이 투명하거나 단색처럼 캐릭터가 명확히 구분되어야 깔끔한 캐릭터로 생성됩니다.</div>
+      <div class="guide">[캐릭터이미지]의 배경이 투명하거나 단색이면 깔끔한 캐릭터가 돼요.<br>그림이 바라보는 방향을 골라 주세요 — 월드에서 왼쪽·오른쪽 이동과 정확히 맞춰집니다.</div>
       <div class="prevBox"><canvas id="cutPrev" width="130" height="196"></canvas></div>
-      <button class="btn" id="cutBtn">이미지 첨부</button>
+      <div class="facing">
+        <button id="faceR" class="sel">오른쪽 보기</button>
+        <button id="faceL">왼쪽 보기</button>
+      </div>
+      <button class="btn" id="cutBtn">[캐릭터이미지 선택]</button>
       <div class="tiny" id="cutMsg"></div>
     </div>
 
@@ -298,8 +437,18 @@
 <div id="dojo" class="modal hidden">
   <div class="paper">
     <p class="modalTitle">🐉 도감</p>
-    <p class="modalSub">하쿠만 볼 수 있는 캐릭터 도감이에요.<br>테스트로 띄운 캐릭터는 충돌 없이 지나갈 수 있어요.</p>
+    <p class="modalSub">하쿠만 볼 수 있는 캐릭터 도감이에요.<br>테스트로 띄운 캐릭터는 내 화면에만 보이고, 충돌 없이 지나가요.</p>
     <div class="dojoGrid" id="dojoGrid"></div>
+    <div class="adminBox" id="adminBox">
+      <h4>소환 캐릭터 관리 (필요 별 개수)</h4>
+      <div id="adminRows"></div>
+      <div class="adminRow">
+        <input id="newName" placeholder="이름" style="width:74px;text-align:left;padding:0 6px">
+        <select id="newArt" style="height:28px;border-radius:3px;border:1.5px solid #b89468;background:#fffaf0;font-size:11px;font-family:inherit"></select>
+        <input id="newCost" type="number" min="0" max="99" value="3">
+        <button id="newAdd">추가</button>
+      </div>
+    </div>
     <button class="btn ghost" id="dojoClose">닫기</button>
   </div>
 </div>
@@ -308,6 +457,79 @@
 <div id="invite">
   <div id="inviteHead">✨ 친구 초대하기<button id="inviteClose">닫기</button></div>
   <div id="inviteRow"></div>
+</div>
+
+<!-- 초대장 (기차 티켓) -->
+<div id="ticket" class="modal hidden">
+  <div class="paper">
+    <p class="modalTitle">🎟️ 기차 티켓 초대장</p>
+    <p class="modalSub">별 <b id="ticketCost">5</b>개로 초대장을 만들어요.<br>받은 사람은 이 링크로만 새로 들어올 수 있어요.<br>회수하면 별 100% 환불 · 48시간 안에 안 오면 자동 환불.</p>
+    <div id="ticketList"></div>
+    <button class="btn" id="ticketNew">🎟️ 초대장 만들기 (⭐ <span id="ticketCost2">5</span>)</button>
+    <div class="row2"><button class="btn ghost" id="ticketClose">닫기</button></div>
+  </div>
+</div>
+
+<!-- 별 순위 -->
+<div id="rank" class="modal hidden">
+  <div class="paper">
+    <p class="modalTitle">⭐ 별 순위</p>
+    <p class="modalSub">누가 별사탕을 제일 많이 주웠나요?</p>
+    <div class="list" id="rankList"></div>
+    <button class="btn ghost" id="rankClose">닫기</button>
+  </div>
+</div>
+
+<!-- 쪽지판 -->
+<div id="notes" class="modal hidden">
+  <div class="paper">
+    <p class="modalTitle">📜 현관 쪽지판</p>
+    <p class="modalSub">한 줄 메모를 남겨 보세요. 모두에게 보여요.</p>
+    <div class="noteIn"><input id="noteTxt" maxlength="60" placeholder="한 줄 메모…"><button id="noteAdd">남기기</button></div>
+    <div class="list" id="noteList"></div>
+    <button class="btn ghost" id="notesClose">닫기</button>
+  </div>
+</div>
+
+<!-- 강퇴 -->
+<div id="kick" class="modal hidden">
+  <div class="paper">
+    <p class="modalTitle">🚪 강퇴</p>
+    <p class="modalSub">지금 접속 중이거나 잠자는 이용자를 방에서 내보냅니다.<br>이솜과 하쿠는 내보낼 수 없어요.</p>
+    <div class="list" id="kickList"></div>
+    <button class="btn ghost" id="kickClose">닫기</button>
+  </div>
+</div>
+
+<!-- 볼륨 조절 -->
+<div id="volPop" class="hidden">
+  <div id="volCard">
+    <h3>🔊 볼륨조절</h3>
+    <p>배경 음악 소리를 맞춰 보세요</p>
+    <div id="volVal">55</div>
+    <input id="volBig" type="range" min="0" max="100" value="55">
+    <div id="volQuick">
+      <button data-v="0">음소거</button>
+      <button data-v="30">작게</button>
+      <button data-v="55">보통</button>
+      <button data-v="90">크게</button>
+    </div>
+    <button id="volClose">닫기</button>
+  </div>
+</div>
+
+<!-- 가입 후 내 정보 보내기 -->
+<div id="share" class="modal hidden">
+  <div class="paper">
+    <div class="crown">🏮</div>
+    <p class="modalTitle">아지트에 들어왔어요!</p>
+    <p class="modalSub">닉네임·비밀번호·아지트 주소를 카톡에 보내 두면<br>다음에 잊어버려도 바로 찾을 수 있어요.</p>
+    <div id="shareInfo"></div>
+    <button class="btn" id="shareGo">💬 카톡으로 내 정보 보내기</button>
+    <button class="btn" id="shareCopy">📋 복사하기</button>
+    <div class="row2"><button class="btn ghost" id="shareClose">나중에 할게요</button></div>
+    <div class="tiny" id="shareMsg"></div>
+  </div>
 </div>
 
 <input type="file" id="bgmFile" accept="audio/*" hidden>

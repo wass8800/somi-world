@@ -154,12 +154,12 @@ function spriteOf(prof) {
     return rec;
   }
   if (prof.kind === 'face') {
-    const key = 'face|' + prof.kit + '|' + (prof.face || '').slice(-24);
+    const key = 'face|' + prof.kit + '|' + (prof.adj ? JSON.stringify(prof.adj) : '') + '|' + (prof.face || '').slice(-24);
     if (SPCACHE.has(key)) return SPCACHE.get(key);
     const rec = { cv: null, w: SPR[prof.kit].w, h: SPR[prof.kit].h, face: SPR[prof.kit].face };
     SPCACHE.set(key, rec);
     const img = new Image();
-    img.onload = () => { rec.cv = composeFace(prof.kit, img); };
+    img.onload = () => { rec.cv = composeFace(prof.kit, img, prof.adj); };
     img.src = prof.face;
     return rec;
   }
@@ -169,8 +169,12 @@ function spriteOf(prof) {
   return { cv, w: s.w, h: s.h, face: s.face };
 }
 
-/* ── 얼굴 합성 : 사진 얼굴을 SD 얼굴 자리에 ── */
-function composeFace(kit, photo) {
+/* ── 얼굴 합성 : 사진 얼굴을 SD 얼굴 자리에 (adj 로 위치·크기 미세 조정) ── */
+function composeFace(kit, photo, adj) {
+  adj = adj || {};
+  const zoom = clamp(adj.zoom === undefined ? 1 : adj.zoom, 0.6, 1.8);
+  const ox = clamp(adj.dx || 0, -1, 1);
+  const oy = clamp(adj.dy || 0, -1, 1);
   const s = SPR[kit];
   const cv = mk(s.w, s.h);
   const c = cv.getContext('2d');
@@ -179,9 +183,12 @@ function composeFace(kit, photo) {
   const f = s.face || [s.w * 0.2, s.h * 0.3, s.w * 0.8, s.h * 0.52];
   const fx = f[0], fy = f[1], fw = f[2] - f[0], fh = f[3] - f[1];
   /* 사진에서 얼굴만 정사각으로 (얼굴은 보통 가운데, 눈은 위쪽 1/3) */
-  const side = Math.max(12, Math.round(Math.min(photo.width, photo.height) * 0.5));
-  const sx0 = Math.max(0, Math.min(photo.width - side, photo.width / 2 - side / 2));
-  const sy0 = Math.max(0, Math.min(photo.height - side, photo.height * 0.18));
+  const base = Math.min(photo.width, photo.height) * 0.62;
+  const side = Math.max(12, Math.min(photo.width, photo.height, Math.round(base / zoom)));
+  const freeX = Math.max(0, photo.width - side);
+  const freeY = Math.max(0, photo.height - side);
+  const sx0 = clamp(freeX / 2 + ox * freeX * 0.45, 0, freeX);
+  const sy0 = clamp(photo.height * 0.16 + oy * photo.height * 0.34, 0, freeY);
   const tmp = mk(fw, fh);
   const tc = tmp.getContext('2d');
   tc.imageSmoothingEnabled = true;
@@ -338,12 +345,13 @@ function phaseNow() {
   return 'night';
 }
 
-function buildSky(w, h) {
+function buildSky(w, h, si) {
+  si = si || 0;
   const cv = mk(w, h);
   const g = cv.getContext('2d');
   const phase = SKY.phase, wx = SKY.wx;
   const R = (x, y, ww, hh, c) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(ww), Math.round(hh)); };
-  const rnd = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const rnd = (n) => { const s = Math.sin((n + si * 31.7) * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
 
   const pal = {
     day:   ['#7fb4e8', '#b7d8f2', '#cfe6f6'],
@@ -380,9 +388,9 @@ function buildSky(w, h) {
       g.beginPath(); g.ellipse(cx + rr * 0.7, cy + 2, rr * 0.7, rr * 0.3, 0, 0, 7); g.fill();
     }
   }
-  /* 해 */
-  if (phase !== 'night' && wx === 'none') {
-    const sx = w * 0.72, sy = phase === 'day' ? h * 0.2 : h * 0.5;
+  /* 해 (낮에만, 오른쪽 창) */
+  if (phase === 'day' && wx === 'none' && si === 2) {
+    const sx = w * 0.72, sy = phase === 'day' ? h * 0.2 : h * 0.42;
     const gg = g.createRadialGradient(sx, sy, 2, sx, sy, 40);
     gg.addColorStop(0, phase === 'day' ? 'rgba(255,246,200,.95)' : 'rgba(255,180,90,.9)');
     gg.addColorStop(0.35, phase === 'day' ? 'rgba(255,240,170,.45)' : 'rgba(255,140,60,.4)');
@@ -400,7 +408,7 @@ function buildSky(w, h) {
       R(sx, sy, 1, 1, br > 0.85 ? '#ffffff' : br > 0.6 ? 'rgba(226,240,255,.85)' : 'rgba(160,194,238,.5)');
       if (br > 0.95) { R(sx - 1, sy, 1, 1, 'rgba(255,255,255,.4)'); R(sx + 1, sy, 1, 1, 'rgba(255,255,255,.4)'); }
     }
-    if (wx === 'none') {
+    if (wx === 'none' && si === 1) {
       const mx = w * 0.7, my = h * 0.2, mr = phase === 'night' ? 13 : 15;
       g.fillStyle = 'rgba(250,246,222,.07)'; g.beginPath(); g.arc(mx, my, mr + 9, 0, 7); g.fill();
       g.fillStyle = 'rgba(250,246,222,.12)'; g.beginPath(); g.arc(mx, my, mr + 4, 0, 7); g.fill();
@@ -420,7 +428,7 @@ function buildSky(w, h) {
     }
   }
   /* 달빛 물결 */
-  if (phase !== 'day' && wx === 'none') {
+  if (phase !== 'day' && wx === 'none' && si === 1) {
     const mx = w * 0.7;
     for (let y = hy + 2; y < h - 2; y += 3) {
       const wob = Math.round(Math.sin(y * 0.6) * 2);
@@ -467,9 +475,9 @@ function buildSky(w, h) {
 
 }
 
-function ensureSky(w, h) {
-  const key = SKY.phase + '|' + SKY.wx + '|' + w + 'x' + h;
-  if (key !== skyKey) { skyCv = buildSky(w, h); skyKey = key; }
+function ensureSky(w, h, si) {
+  const key = SKY.phase + '|' + SKY.wx + '|' + w + 'x' + h + '#' + (si || 0);
+  if (key !== skyKey) { skyCv = buildSky(w, h, si); skyKey = key; }
   return skyCv;
 }
 
@@ -624,6 +632,37 @@ const FURN = {
       g.fillRect(W / 2 - 2, 30, 4, 3);
       g.fillStyle = '#8a5a3a';
       g.fillRect(W / 2 - 12, 50, 6, 8); g.fillRect(W / 2 + 6, 50, 6, 8);
+    } },
+  /* 가마할아범 약재 서랍장 */
+  drawers: { w: 104, h: 118, solid: [96, 30], label: '약재 서랍장',
+    draw(g) {
+      const W = 104, H = 118;
+      g.fillStyle = 'rgba(28,14,8,.26)';
+      g.beginPath(); g.ellipse(W / 2, H - 7, 50, 8, 0, 0, 7); g.fill();
+      g.fillStyle = '#4a2c1b'; g.fillRect(4, 10, W - 8, H - 18);
+      g.fillStyle = '#6b4227'; g.fillRect(4, 10, W - 8, 4);
+      g.fillStyle = '#301b10'; g.fillRect(W - 8, 10, 4, H - 18);
+      g.fillStyle = '#2b1a10'; g.fillRect(8, 16, W - 16, 4);
+      /* 3×4 작은 약재 서랍 */
+      for (let r = 0; r < 4; r++) {
+        for (let k = 0; k < 3; k++) {
+          const dx = 10 + k * 28, dy = 22 + r * 22;
+          g.fillStyle = '#7a4c2c'; g.fillRect(dx, dy, 26, 19);
+          g.fillStyle = '#946033'; g.fillRect(dx, dy, 26, 2);
+          g.fillStyle = '#3a2314'; g.fillRect(dx, dy + 17, 26, 2);
+          g.fillStyle = '#c9a86a'; g.fillRect(dx + 10, dy + 9, 7, 2);
+          g.fillStyle = '#f2e6c8'; g.fillRect(dx + 4, dy + 6, 18, 6);
+          g.fillStyle = '#5a3a22';
+          g.fillRect(dx + 8, dy + 8, 1, 1); g.fillRect(dx + 11, dy + 8, 1, 1);
+          g.fillRect(dx + 14, dy + 8, 1, 1); g.fillRect(dx + 17, dy + 8, 1, 1);
+          g.fillRect(dx + 8, dy + 10, 1, 1); g.fillRect(dx + 12, dy + 10, 1, 1); g.fillRect(dx + 16, dy + 10, 1, 1);
+        }
+      }
+      /* 위에 놓인 약초 다발 */
+      g.fillStyle = '#4f6b38'; g.fillRect(16, 2, 2, 10);
+      g.fillRect(24, 0, 2, 12); g.fillRect(32, 3, 2, 9);
+      g.fillStyle = '#6c8c4c'; g.fillRect(18, 4, 6, 2); g.fillRect(26, 6, 6, 2);
+      g.fillStyle = '#c9a86a'; g.fillRect(20, 10, 18, 2);
     } }
 };
 
