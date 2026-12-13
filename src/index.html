@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#150e0a">
 <title>🏮 이솜이 아지트 · 센과 치히로</title>
 <style>
@@ -10,7 +10,7 @@
   html,body{margin:0;height:100%;background:#0d0907;overflow:hidden}
   body{font-family:'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR','Noto Sans CJK KR',sans-serif;color:#f3e3c9;
        user-select:none;-webkit-user-select:none;touch-action:none}
-  #app{position:fixed;inset:0;display:flex;flex-direction:column;background:#0d0907}
+  #app{position:fixed;left:0;top:0;width:100%;height:var(--vvh,100%);display:flex;flex-direction:column;background:#0d0907}
 
   /* ── 상단 바 ── */
   #top{flex:0 0 46px;display:flex;align-items:center;gap:7px;padding:0 9px;
@@ -1856,6 +1856,16 @@ function drawLoginArt() {
 }
 
 resize();
+(function fitViewport() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const fit = () => {
+    document.documentElement.style.setProperty('--vvh', Math.round(vv.height) + 'px');
+  };
+  vv.addEventListener('resize', fit);
+  vv.addEventListener('scroll', fit);
+  fit();
+})();
 drawLoginArt();
 requestAnimationFrame(loop);
 (function boot() {
