@@ -1587,6 +1587,8 @@ $('#newMulti').addEventListener('change', () => {
   const on = $('#newMulti').checked;
   $('#newViews').classList.toggle('hidden', !on);
   $('#newImgBtn').classList.toggle('hidden', on);
+  const faceRow = document.querySelector('#atab-new .facing');
+  if (faceRow) faceRow.classList.toggle('hidden', on);
   $('#newCharMsg').textContent = on ? '앞면·왼쪽면·오른쪽면을 각각 넣어 주세요' : '';
 });
 $('#newDot').addEventListener('change', () => {

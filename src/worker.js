@@ -855,6 +855,12 @@ export class AgitRoom {
       this.send(ws, { t: "admin_bots", list: this.allBots().filter((b) => b.id !== "haku") });
       return;
     }
+    if (m.t === "admin_invites") {
+      if (role !== "haku") return;
+      const list = sql.exec("SELECT code, by, ts, used, used_by, revoked, refunded, expires FROM invites ORDER BY ts DESC LIMIT 40").toArray();
+      this.send(ws, { t: "admin_invites", list });
+      return;
+    }
     if (m.t === "star_reset_all") {
       if (role !== "haku") return;
       const rows = sql.exec("SELECT nick FROM players WHERE COALESCE(stars,0) <> 0 AND COALESCE(role,'') <> 'haku'").toArray();
