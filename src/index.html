@@ -1569,6 +1569,8 @@ function nameColor(nick) {
 }
 function appendChat(nick, txt, ts) {
   const log = $('#log');
+  const ph = document.getElementById('ph');
+  if (ph) ph.remove();
   const d = document.createElement('div');
   d.className = 'ln';
   const t = new Date(ts || Date.now());
