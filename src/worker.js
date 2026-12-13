@@ -1,6 +1,6 @@
 /* 이솜이 아지트 · 센과 치히로 2D 도트 채팅월드
    Cloudflare Worker + Durable Object (SQLite, Hibernation WebSocket)
-   빌드 시 build.py가 __HTML__ 자리에 클라이언트 HTML을 넣습니다. */
+   빌드 시 build.py가 아래 HTML 상수 자리에 클라이언트 HTML을 넣습니다. */
 
 const HTML = __HTML__;
 
@@ -163,7 +163,10 @@ export class AgitRoom {
       const exists = sql.exec("SELECT nick FROM players WHERE nick = ?", nick).toArray()[0];
       if (exists) return this.send(ws, { t: "err", code: "taken" });
       const pwHash = await hashPw(nick, pw);
-      const x = 430, y = 570, sid = crypto.randomUUID();
+      const spots = [[380, 470], [286, 500], [474, 500], [380, 400], [220, 470], [560, 470], [330, 520]];
+      const cnt = sql.exec("SELECT COUNT(*) AS c FROM players").toArray()[0].c || 0;
+      const spot = spots[cnt % spots.length];
+      const x = spot[0], y = spot[1], sid = crypto.randomUUID();
       sql.exec(
         "INSERT INTO players (nick, pw, prof, x, y, dir, walking, sleeping, sid, ts) VALUES (?,?,?,?,?,?,?,?,?,?)",
         nick, pwHash, profStr, x, y, "down", 0, 0, sid, Date.now()

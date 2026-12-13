@@ -75,6 +75,7 @@
   .screen.hidden{display:none}
   .paper{width:100%;max-width:330px;background:linear-gradient(#f6e8cd,#e9d5b0);border:2px solid #3a2416;
          border-radius:4px;padding:18px 16px 16px;box-shadow:0 8px 30px rgba(0,0,0,.6),inset 0 0 0 2px #c9a877;color:#2c1a10}
+  #loginArt{display:block;width:100%;height:58px;image-rendering:pixelated;border:2px solid #3a2416;border-radius:3px;margin-bottom:10px;background:#0b1020}
   .paper h1{margin:0 0 2px;font-size:17px;letter-spacing:-.6px;text-align:center;color:#7a2418}
   .paper h2{margin:0 0 14px;font-size:10px;font-weight:600;letter-spacing:2px;text-align:center;color:#8a6a4a}
   .field{margin-bottom:9px}
@@ -94,7 +95,7 @@
   .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:2px 0 10px}
   .card{border:2px solid #c8a877;border-radius:3px;background:#fdf4e2;padding:3px 2px 4px;text-align:center;cursor:pointer}
   .card.sel{border-color:#7a2418;background:#ffe9c9;box-shadow:0 0 0 2px rgba(122,36,24,.18)}
-  .card canvas{display:block;margin:0 auto;width:44px;height:60px;image-rendering:pixelated}
+  .card canvas{display:block;margin:0 auto;width:44px;height:62px;image-rendering:pixelated}
   .card span{display:block;font-size:9.5px;font-weight:700;color:#5b3a24;margin-top:2px}
   .sub{font-size:10px;font-weight:800;color:#6b4a30;margin:9px 0 5px;letter-spacing:-.2px}
   .up{display:flex;gap:6px}
@@ -143,6 +144,7 @@
 <!-- 로그인 -->
 <div id="login" class="screen">
   <div class="paper">
+    <canvas id="loginArt" width="272" height="58"></canvas>
     <h1>🏮 이솜이 아지트</h1>
     <h2>센과 치히로의 행방불명</h2>
     <div class="field"><label>닉네임</label><input id="lNick" maxlength="12" placeholder="예: 이솜이" autocomplete="off"></div>
@@ -1076,6 +1078,11 @@ function drawSleep(prof) {
   E(54, 33, 31, 15, outfit);
   E(52, 28, 22, 8, 'rgba(255,255,255,.16)');
   for (let x = 34; x < 84; x += 8) R(x, 28, 3, 12, 'rgba(0,0,0,.09)');
+  for (let y = 27; y < 42; y += 6) {
+    for (let x = 33; x < 84; x += 7) {
+      R(x + ((y % 12) ? 3 : 0), y, 2, 1, 'rgba(255,255,255,.18)');
+    }
+  }
   /* 이불 접힌 단 */
   R(30, 44, 56, 5, outfitD);
   R(30, 44, 56, 1, 'rgba(255,255,255,.18)');
@@ -1152,6 +1159,18 @@ function walkable(x, y) {
   return x > 26 && x < WORLD_W - 26 && y > FLOOR_Y + 8 && y < WORLD_H - 34 && !hitSolid(x, y);
 }
 
+function findSpot(x0, y0) {
+  const pts = [[380, 470], [286, 500], [474, 500], [380, 400], [220, 470], [560, 470], [330, 520]];
+  for (const [x, y] of pts) if (walkable(x, y)) return { x, y };
+  for (let r = 1; r < 30; r++) {
+    for (let a = 0; a < 12; a++) {
+      const x = x0 + Math.cos(a / 12 * 7) * r * 12, y = y0 + Math.sin(a / 12 * 7) * r * 10;
+      if (walkable(x, y)) return { x, y };
+    }
+  }
+  return { x: 380, y: 470 };
+}
+
 function moveBy(me, dx, dy) {
   if (dx) { const nx = me.x + dx; if (walkable(nx, me.y)) me.x = nx; }
   if (dy) { const ny = me.y + dy; if (walkable(me.x, ny)) me.y = ny; }
@@ -1194,6 +1213,10 @@ function send(obj) {
 }
 function connect(nick, pw, prof, mode) {
   S.logout = false;
+  if (S.ws) {
+    try { S.ws.onclose = null; S.ws.onmessage = null; S.ws.close(); } catch (e) {}
+    S.ws = null;
+  }
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
   const ws = new WebSocket(proto + location.host + '/ws');
   S.ws = ws;
@@ -1231,6 +1254,11 @@ function onMsg(m) {
       S.chat = m.chat || [];
       renderChat();
       S.joined = true;
+      if (!walkable(S.me.x, S.me.y)) {
+        const spot = findSpot(S.me.x, S.me.y);
+        S.me.x = S.me.rx = spot.x; S.me.y = S.me.ry = spot.y;
+        send({ t: 'move', x: spot.x, y: spot.y, d: 'down', w: 0 });
+      }
       hideScreens();
       sys(m.you.nick + '님이 아지트에 들어왔어요');
       updateBadge();
@@ -1264,8 +1292,8 @@ function onMsg(m) {
       S.chat.push({ nick: m.nick, txt: m.txt, ts: m.ts });
       if (S.chat.length > 80) S.chat.shift();
       appendChat(m.nick, m.txt, m.ts);
-      const p = S.players.get(m.nick);
-      if (p) p.bubble = { txt: m.txt, until: performance.now() + 5000 };
+      const who = (S.me && S.me.nick === m.nick) ? S.me : S.players.get(m.nick);
+      if (who) who.bubble = { txt: m.txt, until: performance.now() + 5000 };
       break;
     }
     case 'sleep': {
@@ -1703,8 +1731,8 @@ async function loadImg(file) {
 function processUpload(img) {
   /* 사람 형태 : 얼굴을 도트화 */
   const S1 = 88;
-  const sq = Math.min(img.width, img.height);
-  const sx = (img.width - sq) / 2, sy = Math.min(img.height - sq, img.height * 0.08);
+  const sq = Math.min(img.width, img.height * 0.88);
+  const sx = (img.width - sq) / 2, sy = Math.max(0, img.height * 0.05);
   const small = mk(22, 22);
   const sc = small.getContext('2d');
   sc.imageSmoothingEnabled = true;
@@ -1769,7 +1797,50 @@ $('#logout').addEventListener('click', () => {
 /* ══════════════════════════════════════════════════════════════
    10. 시작
    ══════════════════════════════════════════════════════════════ */
+function drawLoginArt() {
+  const c = document.getElementById('loginArt');
+  if (!c) return;
+  const x = c.getContext('2d');
+  x.imageSmoothingEnabled = false;
+  const W = c.width, H = c.height;
+  for (let y = 0; y < H; y++) {
+    const t = y / H;
+    x.fillStyle = 'rgb(' + Math.round(8 + t * 18) + ',' + Math.round(16 + t * 34) + ',' + Math.round(38 + t * 54) + ')';
+    x.fillRect(0, y, W, 1);
+  }
+  for (let i = 0; i < 40; i++) {
+    const sx = (Math.sin(i * 37.1) * 0.5 + 0.5) * W, sy = (Math.sin(i * 91.7) * 0.5 + 0.5) * H * 0.6;
+    x.fillStyle = i % 5 ? 'rgba(210,230,255,.55)' : '#ffffff';
+    x.fillRect(Math.round(sx), Math.round(sy), 1, 1);
+  }
+  /* 달 */
+  const mx = W - 54, my = 16, mr = 11;
+  x.fillStyle = 'rgba(250,246,220,.10)'; x.beginPath(); x.arc(mx, my, mr + 9, 0, 7); x.fill();
+  x.fillStyle = '#fdf7dc'; x.beginPath(); x.arc(mx, my, mr, 0, 7); x.fill();
+  x.fillStyle = '#fffbee'; x.beginPath(); x.arc(mx - 1, my - 1, mr - 3, 0, 7); x.fill();
+  /* 바다 */
+  x.fillStyle = '#0d2136'; x.fillRect(0, H - 12, W, 12);
+  for (let i = 0; i < 14; i++) {
+    x.fillStyle = 'rgba(240,240,205,' + (0.10 + (i % 3) * 0.05) + ')';
+    x.fillRect(mx - 6 + Math.round(Math.sin(i) * 3), H - 10 + i, 4 + (i % 4) * 2, 1);
+  }
+  /* 붉은 기둥 · 처마 */
+  x.fillStyle = '#7a2219'; x.fillRect(16, 8, 12, H - 8);
+  x.fillStyle = '#a53a29'; x.fillRect(17, 8, 4, H - 8);
+  x.fillStyle = '#2a1810'; x.fillRect(0, 6, W, 5);
+  x.fillStyle = '#4a2c1a'; x.fillRect(0, 6, W, 1);
+  /* 초롱 */
+  const lx = 46, ly = 26;
+  x.fillStyle = 'rgba(255,170,80,.18)'; x.beginPath(); x.arc(lx, ly, 16, 0, 7); x.fill();
+  x.fillStyle = '#e6933c'; x.beginPath(); x.ellipse(lx, ly, 7, 9, 0, 0, 7); x.fill();
+  x.fillStyle = '#c06a24';
+  for (let i = -6; i <= 6; i += 3) x.fillRect(lx - 6, ly + i, 12, 1);
+  x.fillStyle = '#2b1b12'; x.fillRect(lx - 3, ly - 12, 6, 3); x.fillRect(lx - 3, ly + 9, 6, 3);
+  x.fillStyle = 'rgba(255,235,190,.7)'; x.fillRect(lx - 5, ly - 4, 2, 5);
+}
+
 resize();
+drawLoginArt();
 requestAnimationFrame(loop);
 (function boot() {
   const saved = readProfile();
