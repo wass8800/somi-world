@@ -23,9 +23,10 @@ const S = {
   edit: false, sel: null, drag: null, edge: 0,
   vol: 0.55, muted: false, bgmVer: 0, phase: '',
   pickSent: new Set(), train: null, trainNext: 0, falling: [], emo: new Map(),
-  tab: 'rand'
+  tab: 'rand', changeMode: false, adminStars: [], adminUsers: [], adminBots: [], adminInvites: []
 };
 window.__somi = S;
+window.__spriteFor = (e, isBot) => spriteFor(e, !!isBot);
 S.map = MAP;
 
 const stage = $('#stage');
@@ -194,9 +195,14 @@ function onMsg(m) {
       (m.stars || []).forEach((s) => S.starMap.set(s.id, s));
       S.notes = m.notes || [];
       S.chars = m.chars || [];
+      registerCharSprites();
       S.invites = m.invites || [];
       S.rank = m.rank || [];
       S.counts = m.counts || S.counts;
+      S.adminStars = [];
+      S.adminUsers = [];
+      S.adminBots = [];
+      S.train = m.train ? { id: m.train.id, wi: m.train.wi, t0: performance.now() - Math.max(0, Date.now() - m.train.t0), dur: m.train.dur, tapped: false } : null;
       S.joined = true;
       if (!walkable(S.me.x, S.me.y)) {
         const spot = findSpot(S.me.x, S.me.y);
@@ -237,8 +243,10 @@ function onMsg(m) {
         : m.code === 'invite_max' ? '초대장은 한 번에 3장까지만 만들 수 있어요.'
         : m.code === 'stars' ? ('별이 ' + (m.need - (m.have || 0)) + '개 더 필요해요 (필요 ' + m.need + ' / 보유 ' + (m.have || 0) + ')')
         : m.code === 'dup' ? ((m.name || '그 캐릭터') + '는 이미 방에 있어요.')
-        : m.code === 'kick_protect' ? '이솜과 하쿠는 내보낼 수 없어요.'
+        : m.code === 'kick_protect' ? '이솜과 하쿠는 내보내거나 지울 수 없어요.'
         : m.code === 'kick_none' ? '그 사람은 방에 없어요.'
+        : m.code === 'note_perm' ? '본인이 쓴 메모만 지울 수 있어요.'
+        : m.code === 'haku_fixed' ? '하쿠는 원래 하쿠 모습으로 고정되어 있어요.'
         : '닉네임과 4자리 비밀번호를 다시 확인해 주세요.';
       if (!$('#create').classList.contains('hidden')) createErr(msg);
       else if (!$('#login').classList.contains('hidden')) loginErr(msg);
@@ -262,7 +270,7 @@ function onMsg(m) {
     }
     case 'chat': {
       S.chat.push({ nick: m.nick, txt: m.txt, ts: m.ts });
-      if (S.chat.length > 90) S.chat.shift();
+      if (S.chat.length > 240) S.chat.shift();
       appendChat(m.nick, m.txt, m.ts);
       const who = (S.me && S.me.nick === m.nick) ? S.me : S.players.get(m.nick);
       if (who) who.bubble = { txt: m.txt, until: performance.now() + 5200 };
@@ -285,8 +293,24 @@ function onMsg(m) {
     }
     case 'away': {
       S.players.delete(m.nick);
-      sys(m.nick + (m.why === 'kick' ? '님이 내보내졌어요' : '님이 48시간이 지나 방을 떠났어요'));
+      sys(m.nick + (m.why === 'kick' ? '님이 내보내졌어요' : m.why === 'deleted' ? '님의 계정이 하쿠에 의해 삭제됐어요' : '님이 48시간이 지나 방을 떠났어요'));
       updateCounts();
+      break;
+    }
+    case 'prof': {
+      if (S.me && S.me.nick === m.nick) S.me.prof = m.prof;
+      const p = S.players.get(m.nick);
+      if (p) p.prof = m.prof;
+      break;
+    }
+    case 'deleted':
+    case 'unregistered': {
+      S.logout = true;
+      S.joined = false;
+      localStorage.removeItem('somi.profile');
+      try { localStorage.setItem('somi.kicked', m.t === 'deleted' ? ('!' + (m.by || '하쿠') + '님이 계정을 삭제했어요') : '!탈퇴했어요. 다시 들어오려면 새 초대장이 필요해요.'); } catch (e) {}
+      toast(m.t === 'deleted' ? '계정이 삭제되었어요' : '탈퇴했어요. 다음에 또 봐요');
+      setTimeout(() => location.reload(), 900);
       break;
     }
     case 'gone': {
@@ -315,6 +339,33 @@ function onMsg(m) {
       updateCounts();
       break;
     }
+    case 'admin_bots': {
+      S.adminBots = m.list || [];
+      renderAdminBots();
+      break;
+    }
+    case 'admin_stars': {
+      S.adminStars = m.list || [];
+      renderAdminStars();
+      break;
+    }
+    case 'admin_users': {
+      S.adminUsers = m.list || [];
+      renderAdminUsers();
+      break;
+    }
+    case 'admin_invites': {
+      S.adminInvites = m.list || [];
+      renderAdminInvites();
+      break;
+    }
+    case 'invite_revoked':
+      toast(m.by + '님의 초대장 ' + m.code + '를 회수했어요');
+      break;
+    case 'stars_you':
+      if (S.role !== 'haku' && typeof m.n === 'number') { S.myStars = m.n; paintStars(); }
+      if (m.spent) toast('⭐ ' + m.spent + '개를 썼어요');
+      break;
     case 'bot_move': {
       const b = S.bots.get(m.id);
       if (!b) break;
@@ -366,12 +417,27 @@ function onMsg(m) {
       paintStars();
       if (m.why === 'invite_revoke' || m.why === 'invite_expired') toast('초대장 별 ' + m.n + '개를 돌려받았어요');
       break;
-    case 'train_ok':
-      toast('바다기차가 별사탕을 떨어뜨렸어요 ⭐');
+    case 'train': {
+      S.train = { id: m.id, wi: m.wi, t0: performance.now() - Math.max(0, Date.now() - m.t0), dur: m.dur || 12000, tapped: false };
+      showTrainMsg();
+      break;
+    }
+    case 'train_ok': {
+      if (typeof m.total === 'number') S.myStars = m.total;
+      paintStars();
+      trainFall(m.win);
+      toast('바다기차가 별사탕을 하나 줬어요 ⭐');
       SFX.chime();
       break;
-    case 'train_event':
-      if (m.nick !== (S.me && S.me.nick)) toast('🚂 ' + m.nick + '님이 바다기차를 봤어요!');
+    }
+    case 'train_already':
+      toast('이번 기차에서는 이미 별을 받았어요');
+      break;
+    case 'train_no':
+      toast('하쿠는 별을 받지 않아요');
+      break;
+    case 'train_over':
+      toast('기차가 이미 지나갔어요');
       break;
     case 'notes':
       S.notes = m.list || [];
@@ -379,6 +445,7 @@ function onMsg(m) {
       break;
     case 'chars':
       S.chars = m.list || [];
+      registerCharSprites();
       buildDojo();
       buildInvite();
       buildAdminRows();
@@ -453,13 +520,12 @@ function inRect(p, r) { return r && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y
 canvas.addEventListener('pointerdown', (e) => {
   BGM.unlock();
   const p = screenToWorld(e.clientX, e.clientY);
-  /* 창밖 바다기차 터치 */
+  /* 창밖 바다기차 터치 (한 편에 한 번만) */
   if (S.train && !S.train.tapped) {
     const wd = MAP.windows[S.train.wi];
     if (wd && inRect(p, { x: wd.x, y: wd.y + wd.h * 0.5, w: wd.w, h: wd.h * 0.5 })) {
       S.train.tapped = true;
-      send({ t: 'train_bonus' });
-      trainBurst(wd);
+      send({ t: 'train_bonus', tid: S.train.id });
       return;
     }
   }
@@ -591,8 +657,8 @@ function update(dt, now) {
   separate(me, dt);
   me.rx = me.x; me.ry = me.y;
 
-  /* 별사탕 줍기 : 가까이 가면 자동으로 주워진다 */
-  for (const st of S.starMap.values()) {
+  /* 별사탕 줍기 : 가까이 가면 자동으로 주워진다 (하쿠는 별을 먹지 않는다) */
+  if (S.role !== 'haku') for (const st of S.starMap.values()) {
     if (S.pickSent.has(st.id)) continue;
     if (dist(me.x, me.y, st.x, st.y) < 38) {
       S.pickSent.add(st.id);
@@ -644,20 +710,37 @@ function updateBots(dt, now) {
   }
 }
 
-/* ═══════════ 바다기차 이벤트 ═══════════ */
+/* ═══════════ 바다기차 이벤트 (서버가 띄우는 한 편을 모두가 함께 본다) ═══════════ */
 function scheduleTrain(now) {
-  if (!S.trainNext) S.trainNext = now + 40000 + Math.random() * 50000;
-  if (S.train) {
-    if (now - S.train.t0 > S.train.dur) S.train = null;
-    return;
+  if (S.train && now - S.train.t0 > S.train.dur) {
+    S.train = null;
+    const el = $('#trainMsg');
+    if (el) el.classList.add('hidden');
   }
-  if (now < S.trainNext) return;
-  S.train = { wi: Math.floor(Math.random() * MAP.windows.length), t0: now, dur: 9000, tapped: false };
-  S.trainNext = now + 75000 + Math.random() * 85000;
 }
-function trainBurst(wd) {
-  for (let i = 0; i < 7; i++) {
-    S.falling.push({ x: wd.x + 10 + Math.random() * (wd.w - 20), y: wd.y + wd.h * 0.6, t0: performance.now() + i * 90, vy: 40 + Math.random() * 30 });
+let trainMsgTimer = 0;
+function showTrainMsg() {
+  const el = $('#trainMsg');
+  if (!el) return;
+  el.classList.add('hidden');
+  void el.offsetWidth;
+  el.classList.remove('hidden');
+  clearTimeout(trainMsgTimer);
+  trainMsgTimer = setTimeout(() => el.classList.add('hidden'), 5200);
+}
+function trainFall(wi) {
+  const wd = MAP.windows[typeof wi === 'number' ? wi : (S.train ? S.train.wi : 0)] || MAP.windows[0];
+  if (!wd || !S.me) return;
+  const x0 = wd.x + wd.w * 0.5, y0 = wd.y + wd.h * 0.58;
+  const x1 = S.me.rx, y1 = S.me.ry - 8;
+  for (let i = 0; i < 8; i++) {
+    S.falling.push({
+      x0: x0 + (Math.random() * 40 - 20), y0: y0 + (Math.random() * 10 - 5),
+      x1: x1 + (Math.random() * 80 - 40), y1: y1 + (Math.random() * 46 - 23),
+      arc: -150 - Math.random() * 110,
+      t0: performance.now() + i * 70, dur: 1050 + Math.random() * 280,
+      spin: Math.random() * 6.28
+    });
   }
 }
 
@@ -802,40 +885,77 @@ function draw(now) {
   drawFalling(now);
 
   positionBubbles(now);
+  positionBoardTag();
+}
+
+/* 게시판 이름표를 화면 좌표로 얹어 어떤 줌에서도 또렷하게 */
+function positionBoardTag() {
+  const el = $('#boardTag');
+  if (!el || !MAP.board) return;
+  const b = MAP.board;
+  const px = sx(b.x + b.w / 2), py = sy(b.y + 11);
+  if (px < -70 || px > VW + 70 || py < -16 || py > VH + 16) { el.style.display = 'none'; return; }
+  el.style.display = 'block';
+  el.style.left = clamp(px, 40, VW - 40) + 'px';
+  el.style.top = Math.max(10, py) + 'px';
 }
 
 function drawTrain(wx, wy, ww, wh, now) {
   const p = clamp((now - S.train.t0) / S.train.dur, 0, 1);
-  const trY = wy + wh * 0.56;
-  const carW = ww * 0.19, carH = wh * 0.13;
-  const total = carW * 5;
-  const x0 = wx - total + p * (ww + total + 10);
-  for (let i = 0; i < 5; i++) {
+  const carH = wh * 0.215;               /* 예전보다 훨씬 큰 바다기차 */
+  const carW = ww * 0.30;
+  const cars = 4;
+  const total = carW * cars;
+  const railY = wy + wh * 0.60;
+  const trY = railY - carH;
+  const x0 = wx - total - 12 + p * (ww + total + 24);
+  /* 선로 위 그늘 */
+  g2.fillStyle = 'rgba(6,12,20,.34)';
+  g2.fillRect(wx, railY - 1, ww, 3);
+  for (let i = 0; i < cars; i++) {
     const cx = x0 + i * carW;
     if (cx > wx + ww || cx + carW < wx) continue;
-    g2.fillStyle = '#101a26';
-    g2.fillRect(cx, trY, carW - 1.5, carH);
-    g2.fillStyle = '#26374a';
-    g2.fillRect(cx, trY, carW - 1.5, Math.max(1, carH * 0.12));
-    for (let k = 0; k < 3; k++) {
-      g2.fillStyle = 'rgba(255,214,138,.92)';
-      g2.fillRect(cx + carW * (0.12 + k * 0.3), trY + carH * 0.34, carW * 0.17, carH * 0.34);
+    const cw = carW - 2;
+    g2.fillStyle = '#0e1824';
+    g2.fillRect(cx, trY, cw, carH);
+    g2.fillStyle = '#243548';
+    g2.fillRect(cx - 1, trY - carH * 0.10, cw + 2, carH * 0.12);
+    const wy2 = trY + carH * 0.26, wht = carH * 0.34;
+    for (let k = 0; k < 4; k++) {
+      const ww2 = cw * 0.18;
+      const wx2 = cx + cw * (0.06 + k * 0.235);
+      g2.fillStyle = (i === 0 && k === 0) ? 'rgba(255,246,200,.95)' : 'rgba(255,214,138,.92)';
+      g2.fillRect(wx2, wy2, ww2, wht);
+      g2.fillStyle = 'rgba(255,255,255,.32)';
+      g2.fillRect(wx2, wy2, ww2, 1);
     }
-    g2.fillStyle = 'rgba(255,236,190,.55)';
-    g2.fillRect(cx, trY + carH, carW - 1.5, 1);
+    g2.fillStyle = '#1b2836';
+    g2.fillRect(cx, trY + carH * 0.68, cw, carH * 0.10);
+    g2.fillStyle = '#070d14';
+    for (let k = 0; k < 3; k++) g2.fillRect(cx + cw * (0.12 + k * 0.32), trY + carH * 0.80, cw * 0.10, carH * 0.14);
+    if (i < cars - 1) { g2.fillStyle = '#101a26'; g2.fillRect(cx + cw, trY + carH * 0.34, 2, carH * 0.36); }
+    g2.fillStyle = 'rgba(150,196,238,.20)';
+    g2.fillRect(cx, railY + 2, cw, 1);
   }
-  /* 흰 김 */
+  const headX = x0 + total;
+  if (headX > wx - 20 && headX < wx + ww + 20) {
+    const hg = g2.createRadialGradient(headX, trY + carH * 0.5, 1, headX, trY + carH * 0.5, carH * 0.9);
+    hg.addColorStop(0, 'rgba(255,246,200,.75)');
+    hg.addColorStop(1, 'rgba(255,220,140,0)');
+    g2.fillStyle = hg;
+    g2.beginPath(); g2.arc(headX, trY + carH * 0.5, carH * 0.9, 0, 7); g2.fill();
+  }
   g2.fillStyle = 'rgba(220,232,244,.22)';
-  for (let i = 0; i < 8; i++) {
-    const cx = x0 + i * carW * 0.7 + Math.sin(now / 400 + i) * 4;
-    const cy = trY - 5 - ((now / 300 + i * 7) % 8);
-    g2.fillRect(cx, cy, 3, 2);
+  for (let i = 0; i < 10; i++) {
+    const cx = x0 + i * carW * 0.5 + Math.sin(now / 400 + i) * 5;
+    const cy = trY - carH * 0.18 - ((now / 260 + i * 7) % 10);
+    g2.fillRect(cx, cy, 4, 2);
   }
 }
 
 const STAR_COLORS = [['#ffe9a8', '#ffc44d', '#e8981f'], ['#ffd0e0', '#ff8fb4', '#e05a86'], ['#cdf3d8', '#7fe0a8', '#33b070'], ['#d6e6ff', '#8fbaff', '#4a76d8']];
 function drawStar(st, now) {
-  const k = Math.max(0.9, ZOOM);
+  const k = Math.max(0.9, ZOOM) * 1.62;   /* 별사탕을 1.6배 크게 */
   const px = sx(st.x), py = sy(st.y) + Math.sin(now / 620 + st.id * 1.7) * 3.2 * k;
   if (px < -30 || px > VW + 30 || py < -30 || py > VH + 30) return;
   const col = STAR_COLORS[st.id % STAR_COLORS.length];
@@ -886,19 +1006,48 @@ function drawStar(st, now) {
 }
 function drawFalling(now) {
   if (!S.falling.length) return;
-  S.falling = S.falling.filter((f) => now - f.t0 < 1500);
+  S.falling = S.falling.filter((f) => now - f.t0 < f.dur);
   for (const f of S.falling) {
     if (now < f.t0) continue;
-    const t = (now - f.t0) / 1000;
-    const px = sx(f.x), py = sy(f.y + f.vy * t * 3);
-    g2.fillStyle = 'rgba(255,236,150,' + (1 - t / 1.5).toFixed(2) + ')';
-    g2.beginPath(); g2.arc(px, py, 3, 0, 7); g2.fill();
+    const t = clamp((now - f.t0) / f.dur, 0, 1);
+    const e = t * (2 - t);                    /* 포물선 : 빠르게 떠올랐다가 천천히 떨어진다 */
+    const x = f.x0 + (f.x1 - f.x0) * e;
+    const y = f.y0 + (f.y1 - f.y0) * e + f.arc * Math.sin(Math.PI * e);
+    const px = sx(x), py = sy(y);
+    if (px < -26 || px > VW + 26 || py < -26 || py > VH + 26) continue;
+    drawDropStar(px, py, 1 - t * 0.12, f.spin + t * 3.4);
   }
 }
-
+function drawDropStar(px, py, alpha, rot) {
+  const R = 6.4 * Math.max(0.95, ZOOM);
+  g2.save();
+  g2.globalAlpha = Math.max(0, alpha);
+  g2.translate(px, py);
+  g2.rotate(rot);
+  const halo = g2.createRadialGradient(0, 0, 1, 0, 0, R * 2.4);
+  halo.addColorStop(0, 'rgba(255,238,170,.55)');
+  halo.addColorStop(1, 'rgba(255,214,110,0)');
+  g2.fillStyle = halo;
+  g2.beginPath(); g2.arc(0, 0, R * 2.4, 0, 7); g2.fill();
+  g2.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + i * Math.PI / 5;
+    const rr = i % 2 ? R * 0.45 : R;
+    const x = Math.cos(a) * rr, y = Math.sin(a) * rr;
+    if (i === 0) g2.moveTo(x, y); else g2.lineTo(x, y);
+  }
+  g2.closePath();
+  const gd = g2.createLinearGradient(-R, -R, R, R);
+  gd.addColorStop(0, '#fff3c4'); gd.addColorStop(0.5, '#ffd766'); gd.addColorStop(1, '#e89a22');
+  g2.fillStyle = gd;
+  g2.fill();
+  g2.restore();
+}
 function spriteFor(e, isBot) {
-  if (isBot) return SPR[e.char] || null;
-  return spriteOf(e.prof);
+  const d = e.dir || 'down';
+  const key = d === 'left' ? '|L' : d === 'right' ? '|R' : '';
+  if (isBot) return SPR[e.char + key] || SPR[e.char] || null;
+  return spriteOfDir(e.prof, d);
 }
 
 function drawChar(e, isBot, now) {
@@ -936,8 +1085,8 @@ function drawChar(e, isBot, now) {
     if (isBot && e.char === 'soot') float = -Math.abs(Math.sin(now / 230)) * 7 * ZOOM;
     const w = spr.w * ZOOM;
     /* 캐릭터이미지가 바라보는 방향과 이동 방향을 맞춘다 */
-    const base = isBot ? 'right' : ((e.prof && e.prof.facing) || 'right');
-    const flip = (e.dir === 'left' && base === 'right') || (e.dir === 'right' && base === 'left');
+    const base = isBot ? ((spr && spr.facing) || 'right') : ((e.prof && e.prof.facing) || 'right');
+    const flip = !(spr && spr.noFlip) && ((e.dir === 'left' && base === 'right') || (e.dir === 'right' && base === 'left'));
     g2.save();
     g2.translate(px, py + bob + float + jump);
     if (flip) g2.scale(-1, 1);
@@ -1058,10 +1207,7 @@ function nameColor(nick) {
 }
 
 /* ═══════════ 채팅 ═══════════ */
-function appendChat(nick, txt, ts) {
-  const log = $('#log');
-  const ph = document.getElementById('ph');
-  if (ph) ph.remove();
+function chatLine(nick, txt, ts) {
   const d = document.createElement('div');
   d.className = 'ln';
   const t = new Date(ts || Date.now());
@@ -1069,10 +1215,72 @@ function appendChat(nick, txt, ts) {
   const crown = nick === '이솜' ? '👑' : nick === '하쿠' ? '🐉' : '';
   d.innerHTML = crown + '<b style="color:' + nameColor(nick) + '">' + esc(nick) + '</b> ' + esc(txt) +
     ' <span style="color:#7a5a44;font-size:9px">' + hh + ':' + mm + '</span>';
-  log.appendChild(d);
+  return d;
+}
+function appendChat(nick, txt, ts) {
+  const log = $('#log');
+  const ph = document.getElementById('ph');
+  if (ph) ph.remove();
+  log.appendChild(chatLine(nick, txt, ts));
   trimLog();
   log.scrollTop = log.scrollHeight;
+  /* 전체 채팅이 열려 있으면 거기에도 이어 붙인다 */
+  if ($('#chatFull').classList.contains('open')) {
+    const full = $('#chatFullLog');
+    full.appendChild(chatLine(nick, txt, ts));
+    while (full.children.length > 260) full.removeChild(full.firstChild);
+    full.scrollTop = full.scrollHeight;
+  }
 }
+function renderChatFull() {
+  const box = $('#chatFullLog');
+  box.innerHTML = '';
+  (S.chat || []).forEach((m) => box.appendChild(chatLine(m.nick, m.txt, m.ts)));
+  while (box.children.length > 260) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+function openChatFull() {
+  renderChatFull();
+  $('#chatFull').classList.add('open');
+}
+function closeChatFull() { $('#chatFull').classList.remove('open'); }
+$('#chatOpen').addEventListener('click', openChatFull);
+$('#chatFullClose').addEventListener('click', closeChatFull);
+/* 최근 채팅 글 영역을 손가락으로 왼쪽으로 밀면 전체 채팅이 오른쪽에서 슬라이드한다 */
+(function chatSwipe() {
+  const zone = $('#chatMain');
+  let x0 = 0, y0 = 0, act = false;
+  zone.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button,input')) return;
+    x0 = e.clientX; y0 = e.clientY; act = true;
+  });
+  zone.addEventListener('pointermove', (e) => {
+    if (!act) return;
+    const dx = e.clientX - x0, dy = e.clientY - y0;
+    if (Math.abs(dx) > 46 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+      act = false;
+      if (dx < 0) openChatFull(); else closeChatFull();
+    }
+  });
+  zone.addEventListener('pointerup', () => { act = false; });
+  zone.addEventListener('pointercancel', () => { act = false; });
+})();
+/* 전체 채팅을 오른쪽으로 밀면 닫힌다 */
+(function fullSwipe() {
+  const zone = $('#chatFullLog');
+  let x0 = 0, y0 = 0, act = false;
+  zone.addEventListener('pointerdown', (e) => { x0 = e.clientX; y0 = e.clientY; act = true; });
+  zone.addEventListener('pointermove', (e) => {
+    if (!act) return;
+    const dx = e.clientX - x0, dy = e.clientY - y0;
+    if (Math.abs(dx) > 46 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+      act = false;
+      if (dx > 0) closeChatFull();
+    }
+  });
+  zone.addEventListener('pointerup', () => { act = false; });
+  zone.addEventListener('pointercancel', () => { act = false; });
+})();
 function sys(txt) {
   const log = $('#log');
   const d = document.createElement('div');
@@ -1113,7 +1321,7 @@ document.querySelectorAll('.emo').forEach((b) => {
 let chatFolded = false;
 $('#chatFold').addEventListener('click', () => {
   chatFolded = !chatFolded;
-  $('#chatPanel').style.flexBasis = chatFolded ? '21px' : '196px';
+  $('#chatPanel').style.flexBasis = chatFolded ? '28px' : '208px';
   $('#log').classList.toggle('hidden', chatFolded);
   $('#inputRow').classList.toggle('hidden', chatFolded);
   $('#emoRow').classList.toggle('hidden', chatFolded);
@@ -1152,19 +1360,327 @@ function applyRole() {
   const isSomi = role === 'somi';
   const isHaku = role === 'haku';
   const admin = isSomi || isHaku;
-  $('#tools').classList.remove('hidden');
-  $('#btnDojo').classList.toggle('hidden', !isHaku);
-  $('#btnBgm').classList.toggle('hidden', !isHaku);
-  $('#btnInvite').classList.toggle('hidden', !admin);
-  $('#btnDeco').classList.toggle('hidden', !admin);
-  $('#btnTicket').classList.toggle('hidden', !admin);
-  $('#btnKick').classList.toggle('hidden', !admin);
+  const show = (sel, on) => { const el = $(sel); if (el) el.classList.toggle('hidden', !on); };
+  /* 하단 최근 채팅 오른쪽 끝 세로 1열 — 화면을 가리던 위쪽 도구 줄은 없앴다 */
+  show('#btnChar', true);
+  show('#btnRank', true);
+  show('#btnNotes', true);
+  show('#btnInvite', admin);
+  show('#btnDeco', admin);
+  show('#btnTicket', admin);
+  show('#btnKick', admin);
+  show('#btnAdmin', isHaku);
   $('#inviteField').classList.remove('hidden');
   if (!admin && S.edit) setEdit(false);
   buildInvite();
   buildDojo();
   renderTickets();
 }
+
+/* ═══════════ 내 캐릭터 · 캐릭터 변경 · 탈퇴 ═══════════ */
+function openMe() {
+  if (!S.me) return;
+  const roleTxt = S.role === 'haku' ? ' · 하쿠(관리자)' : S.role === 'somi' ? ' · 이솜(주인공)' : '';
+  $('#meNick').textContent = S.me.nick + roleTxt;
+  $('#meChange').classList.toggle('hidden', S.role === 'haku');
+  $('#meDelete').classList.toggle('hidden', S.role === 'haku' || S.me.nick === '이솜');
+  $('#meNote').classList.toggle('hidden', S.role !== 'haku');
+  $('#me').classList.remove('hidden');
+}
+function startChange() {
+  if (!S.me || S.role === 'haku') return;
+  S.changeMode = true;
+  $('#me').classList.add('hidden');
+  $('#create').classList.remove('hidden');
+  $('#crWho').textContent = S.me.nick + ' 의 새 캐릭터';
+  $('#crGo').textContent = '캐릭터 저장';
+  S.pending = { nick: S.me.nick, pw: (readProfile() || {}).pw || '', invite: '' };
+  drawRandPreview();
+  paintFacing();
+}
+$('#btnChar').addEventListener('click', openMe);
+$('#meClose').addEventListener('click', () => $('#me').classList.add('hidden'));
+$('#meChange').addEventListener('click', startChange);
+$('#meLogout').addEventListener('click', () => { $('#me').classList.add('hidden'); $('#logout').click(); });
+$('#meDelete').addEventListener('click', () => {
+  askConfirm('계정을 삭제할까요?', '닉네임·캐릭터·내 별 기록이 모두 지워지고 되돌릴 수 없어요.', () => send({ t: 'unregister' }));
+});
+
+/* ═══════════ 확인창 (실수 방지 1회) ═══════════ */
+let cfFn = null;
+function askConfirm(title, body, fn) {
+  $('#cfTitle').textContent = title;
+  $('#cfBody').textContent = body;
+  cfFn = fn;
+  $('#confirm').classList.remove('hidden');
+}
+$('#cfYes').addEventListener('click', () => {
+  const f = cfFn; cfFn = null;
+  $('#confirm').classList.add('hidden');
+  if (f) f();
+});
+$('#cfNo').addEventListener('click', () => { cfFn = null; $('#confirm').classList.add('hidden'); });
+
+/* ═══════════ 하쿠 관리 : 별 수치 · 이용자 · 소환 캐릭터 ═══════════ */
+function openAdmin() {
+  if (S.role !== 'haku') return;
+  $('#admin').classList.remove('hidden');
+  setAdminTab(adminTab);
+  send({ t: 'admin_stars' });
+  send({ t: 'admin_users' });
+  send({ t: 'admin_bots' });
+  send({ t: 'admin_invites' });
+}
+let adminTab = 'stars';
+function setAdminTab(t) {
+  adminTab = t;
+  document.querySelectorAll('#admin .tabs button').forEach((b) => b.classList.toggle('sel', b.dataset.atab === t));
+  $('#atab-stars').classList.toggle('hidden', t !== 'stars');
+  $('#atab-users').classList.toggle('hidden', t !== 'users');
+  $('#atab-bots').classList.toggle('hidden', t !== 'bots');
+  $('#atab-invites').classList.toggle('hidden', t !== 'invites');
+  $('#atab-new').classList.toggle('hidden', t !== 'new');
+}
+function smallBtn(txt, fn, danger) {
+  const b = document.createElement('button');
+  b.textContent = txt;
+  if (danger) b.className = 'danger';
+  b.addEventListener('click', fn);
+  return b;
+}
+function renderAdminStars() {
+  const box = $('#starAdminList');
+  if (!box) return;
+  box.innerHTML = '';
+  const list = S.adminStars || [];
+  const sum = list.reduce((n, u) => n + (u.stars || 0), 0);
+  const head = document.createElement('div');
+  head.className = 'li';
+  head.innerHTML = '<span class="nm">월드 별 합계</span><span class="st">⭐ ' + sum + '</span>' +
+    '<span class="tm">이용자 ' + list.length + '명</span>';
+  const zeroAll = smallBtn('모두 0으로', () => askConfirm('모든 이용자의 별을 0으로?', '월드의 별을 모두 지워요. 되돌릴 수 없어요.', () => send({ t: 'star_reset_all' })), true);
+  head.appendChild(zeroAll);
+  box.appendChild(head);
+  if (!list.length) {
+    const p = document.createElement('p');
+    p.className = 'modalSub';
+    p.textContent = '아직 이용자가 없어요.';
+    box.appendChild(p);
+    return;
+  }
+  list.forEach((u) => {
+    const d = document.createElement('div');
+    d.className = 'li';
+    const nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.textContent = (u.role === 'somi' ? '👑 ' : '') + u.nick;
+    const st = document.createElement('span');
+    st.className = 'st';
+    st.textContent = '⭐ ' + (u.stars || 0);
+    const inp = document.createElement('input');
+    inp.type = 'number'; inp.min = '0'; inp.max = '9999'; inp.value = String(u.stars || 0);
+    inp.style.width = '54px'; inp.style.height = '28px'; inp.style.textAlign = 'center';
+    inp.style.fontFamily = 'inherit'; inp.style.fontSize = '12px';
+    inp.style.background = '#fffaf0'; inp.style.border = '1.5px solid #b89468'; inp.style.borderRadius = '3px';
+    d.appendChild(nm); d.appendChild(st); d.appendChild(inp);
+    d.appendChild(smallBtn('저장', () => send({ t: 'star_set', nick: u.nick, n: Number(inp.value) || 0 })));
+    d.appendChild(smallBtn('0으로', () => send({ t: 'star_set', nick: u.nick, n: 0 })));
+    box.appendChild(d);
+  });
+}
+function renderAdminUsers() {
+  const box = $('#userAdminList');
+  if (!box) return;
+  box.innerHTML = '';
+  const label = { online: '접속 중', sleeping: '수면 중', away: '퇴장', offline: '오프라인' };
+  const list = S.adminUsers || [];
+  if (!list.length) {
+    const p = document.createElement('p');
+    p.className = 'modalSub';
+    p.textContent = '아직 가입한 이용자가 없어요.';
+    box.appendChild(p);
+    return;
+  }
+  list.forEach((u) => {
+    const d = document.createElement('div');
+    d.className = 'li';
+    const nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.textContent = (u.role === 'somi' ? '👑 ' : u.role === 'haku' ? '🐉 ' : '') + u.nick;
+    const st = document.createElement('span');
+    st.className = 'zz';
+    st.textContent = label[u.state] || u.state;
+    if (u.state === 'online') st.style.color = '#3f8a5a';
+    d.appendChild(nm); d.appendChild(st);
+    if (u.nick !== '하쿠' && u.nick !== '이솜') {
+      d.appendChild(smallBtn('계정 삭제', () => askConfirm(u.nick + ' 계정을 삭제할까요?', '계정·캐릭터·별 기록이 완전히 지워져요. 되돌릴 수 없어요.', () => send({ t: 'admin_user_del', nick: u.nick })), true));
+    }
+    box.appendChild(d);
+  });
+}
+function renderAdminBots() {
+  const box = $('#botAdminList');
+  if (!box) return;
+  box.innerHTML = '';
+  const list = S.adminBots || [];
+  if (!list.length) {
+    const p = document.createElement('p');
+    p.className = 'modalSub';
+    p.textContent = '지금 방에 소환된 캐릭터가 없어요.';
+    box.appendChild(p);
+    return;
+  }
+  list.forEach((b) => {
+    const d = document.createElement('div');
+    d.className = 'li';
+    const nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.textContent = b.name || b.char;
+    const st = document.createElement('span');
+    st.className = 'zz';
+    st.textContent = b.mode === 'test' ? '하쿠 테스트' : '소환됨';
+    d.appendChild(nm); d.appendChild(st);
+    d.appendChild(smallBtn('제거', () => send({ t: 'bot_remove', id: b.id }), true));
+    box.appendChild(d);
+  });
+}
+/* ── 하쿠 : 사진으로 새 소환 캐릭터 만들기 ── */
+let newCut = null, newFacing = 'right', newCutL = null, newCutR = null;
+function paintNewPrev() {
+  const cv = $('#newPrev');
+  if (!cv) return;
+  const c = cv.getContext('2d');
+  c.clearRect(0, 0, cv.width, cv.height);
+  if (!newCut) return;
+  const k = clamp((Number($('#newScale').value) || 100) / 100, 0.5, 2);
+  const w = newCut.width * k, h = newCut.height * k;
+  const scale = Math.min(cv.width / w, cv.height / h);
+  c.imageSmoothingEnabled = false;
+  c.save();
+  if (newFacing === 'left') { c.translate(cv.width, 0); c.scale(-1, 1); }
+  c.drawImage(newCut, (cv.width - w * scale) / 2, cv.height - h * scale, w * scale, h * scale);
+  c.restore();
+}
+$('#newImgBtn').addEventListener('click', () => $('#newImgIn').click());
+$('#newFrontBtn').addEventListener('click', () => $('#newImgIn').click());
+$('#newLeftBtn').addEventListener('click', () => $('#newLeftIn').click());
+$('#newRightBtn').addEventListener('click', () => $('#newRightIn').click());
+async function handleNewImg(file, which) {
+  try {
+    const img = await loadImgFile(file);
+    let cv = cutout(img);
+    if ($('#newDot').checked) cv = dotify(cv);
+    if (which === 'left') newCutL = cv;
+    else if (which === 'right') newCutR = cv;
+    else newCut = cv;
+    paintNewPrev();
+    const label = which === 'left' ? '왼쪽면' : which === 'right' ? '오른쪽면' : '앞면';
+    $('#newCharMsg').textContent = label + '을 넣었어요. 이름과 별을 정해 주세요';
+  } catch (err) {
+    $('#newCharMsg').textContent = '사진을 읽지 못했어요. 다른 사진으로 해 주세요.';
+  }
+}
+$('#newImgIn').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; if (f) handleNewImg(f, 'front'); });
+$('#newLeftIn').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; if (f) handleNewImg(f, 'left'); });
+$('#newRightIn').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; if (f) handleNewImg(f, 'right'); });
+$('#newMulti').addEventListener('change', () => {
+  const on = $('#newMulti').checked;
+  $('#newViews').classList.toggle('hidden', !on);
+  $('#newImgBtn').classList.toggle('hidden', on);
+  $('#newCharMsg').textContent = on ? '앞면·왼쪽면·오른쪽면을 각각 넣어 주세요' : '';
+});
+$('#newDot').addEventListener('change', () => {
+  $('#newCharMsg').textContent = $('#newDot').checked ? '2D 도트 필터를 켰어요' : '';
+});
+$('#newFaceR').addEventListener('click', () => { newFacing = 'right'; $('#newFaceR').classList.add('sel'); $('#newFaceL').classList.remove('sel'); paintNewPrev(); });
+$('#newFaceL').addEventListener('click', () => { newFacing = 'left'; $('#newFaceL').classList.add('sel'); $('#newFaceR').classList.remove('sel'); paintNewPrev(); });
+$('#newScale').addEventListener('input', () => { $('#newScaleV').textContent = $('#newScale').value; paintNewPrev(); });
+$('#newCharAdd').addEventListener('click', () => {
+  if (!newCut) return toast('[캐릭터이미지]를 먼저 넣어 주세요');
+  const name = $('#newCharName').value.trim();
+  if (!name) return toast('이름을 적어 주세요');
+  const cost = Math.max(0, Math.min(99, Number($('#newCharCost').value) || 0));
+  const scale = clamp((Number($('#newScale').value) || 100) / 100, 0.5, 2);
+  const msg = { t: 'char_add', name, cost, img: newCut.toDataURL('image/png'), facing: newFacing, scale };
+  if ($('#newMulti').checked) {
+    if (newCutL) msg.left = newCutL.toDataURL('image/png');
+    if (newCutR) msg.right = newCutR.toDataURL('image/png');
+    msg.facing = 'right';
+  }
+  send(msg);
+  $('#newCharName').value = '';
+  newCut = null; newCutL = null; newCutR = null;
+  paintNewPrev();
+  $('#newCharMsg').textContent = '추가했어요. [✨ 친구 초대하기] 카드에 나타나요';
+  toast(name + ' 캐릭터를 추가했어요');
+});
+
+/* 하쿠가 올린 캐릭터 그림(앞·왼쪽·오른쪽)을 그릴 수 있게 SPR 에 등록한다 */
+function registerCharSprites() {
+  (S.chars || []).forEach((c) => {
+    if (!c.img) return;
+    const k = clamp(Number(c.scale) || 1, 0.5, 2);
+    const reg = (key, src, noFlip) => {
+      if (!src) return;
+      const tag = src.length + '|' + src.slice(-28) + '|' + k;
+      const old = SPR[key];
+      if (old && old._key === tag) return;
+      const im = new Image();
+      const rec = { img: im, cv: null, w: 100, h: 196, face: null, facing: c.facing || 'right', noFlip: !!noFlip, _key: tag };
+      im.onload = () => {
+        const cv = mk(Math.max(1, Math.round(im.width * k)), Math.max(1, Math.round(im.height * k)));
+        const g = cv.getContext('2d');
+        g.imageSmoothingEnabled = false;
+        g.drawImage(im, 0, 0, cv.width, cv.height);
+        rec.cv = cv; rec.w = cv.width; rec.h = cv.height;
+        buildInvite(); buildDojo();
+      };
+      im.src = src;
+      SPR[key] = rec;
+    };
+    const multi = !!(c.left || c.right);
+    reg(c.art, c.img, multi);
+    reg(c.art + '|L', c.left || c.img, multi);
+    reg(c.art + '|R', c.right || c.img, multi);
+  });
+}
+
+function renderAdminInvites() {
+  const box = $('#invAdminList');
+  if (!box) return;
+  box.innerHTML = '';
+  const list = S.adminInvites || [];
+  if (!list.length) {
+    const p = document.createElement('p');
+    p.className = 'modalSub';
+    p.textContent = '아직 만든 초대장이 없어요.';
+    box.appendChild(p);
+    return;
+  }
+  list.forEach((inv) => {
+    const d = document.createElement('div');
+    d.className = 'li';
+    const nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.textContent = inv.code + ' · ' + (inv.by || '?');
+    const st = document.createElement('span');
+    st.className = 'zz';
+    st.textContent = inv.used ? ('사용됨 ' + (inv.used_by || '')) : inv.revoked ? '회수·만료' : '사용 전';
+    d.appendChild(nm); d.appendChild(st);
+    if (!inv.used && !inv.revoked) {
+      d.appendChild(smallBtn('회수', () => askConfirm(inv.code + ' 초대장을 회수할까요?', (inv.by || '만든 사람') + '에게 별 ' + ((S.meta && S.meta.starRules && S.meta.starRules.inviteCost) || 5) + '개가 돌려가요.', () => send({ t: 'invite_revoke', code: inv.code })), true));
+    }
+    box.appendChild(d);
+  });
+}
+$('#btnAdmin').addEventListener('click', openAdmin);
+$('#adminClose').addEventListener('click', () => $('#admin').classList.add('hidden'));
+$('#adminRefresh').addEventListener('click', () => { send({ t: 'admin_stars' }); send({ t: 'admin_users' }); send({ t: 'admin_bots' }); send({ t: 'admin_invites' }); });
+$('#adminDojo').addEventListener('click', () => { buildDojo(); $('#dojo').classList.remove('hidden'); });
+$('#adminBgm').addEventListener('click', () => $('#bgmFile').click());
+document.querySelectorAll('#admin .tabs button').forEach((b) => {
+  b.addEventListener('click', () => setAdminTab(b.dataset.atab));
+});
 
 /* ═══════════ 도감 (하쿠) · 소환 캐릭터 관리 ═══════════ */
 function buildDojo() {
@@ -1251,7 +1767,6 @@ $('#newAdd').addEventListener('click', () => {
   send({ t: 'char_add', name, art: $('#newArt').value, cost: Number($('#newCost').value) || 0 });
   $('#newName').value = '';
 });
-$('#btnDojo').addEventListener('click', () => { buildDojo(); $('#dojo').classList.remove('hidden'); });
 $('#dojoClose').addEventListener('click', () => $('#dojo').classList.add('hidden'));
 
 /* ═══════════ 친구 초대 (이솜·하쿠) ═══════════ */
@@ -1390,7 +1905,8 @@ function setEdit(on) {
   $('#decoBar').classList.toggle('hidden', !on);
   $('#pad').classList.toggle('hidden', on);
   $('#btnDeco').classList.toggle('on', on);
-  $('#btnDeco').textContent = on ? '🛋️ 꾸미기 중' : '🛋️ 방 꾸미기';
+  const dlab = $('#btnDeco').querySelector('b');
+  if (dlab) dlab.textContent = on ? '꾸미기중' : '꾸미기';
   if (on) buildDecoBar();
 }
 $('#btnDeco').addEventListener('click', () => setEdit(!S.edit));
@@ -1411,7 +1927,7 @@ $('#decoDone').addEventListener('click', () => setEdit(false));
 
 /* ═══════════ 소리 ═══════════ */
 const BGM = {
-  ac: null, master: null, timer: null, step: 0, audio: null, custom: false, buf: null, src: null, want: false,
+  ac: null, master: null, amb: null, timer: null, step: 0, audio: null, custom: false, want: false, live: new Set(),
   ensure() {
     if (this.ac) return;
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -1419,6 +1935,10 @@ const BGM = {
     this.ac = new AC();
     this.master = this.ac.createGain();
     this.master.gain.value = (S.muted ? 0 : S.vol) * 0.42;
+    /* 앰비언트 멜로디는 전용 gain 을 거친다 — 업로드 음악이 나오면 이 gain 을 0 으로 끊는다 */
+    this.amb = this.ac.createGain();
+    this.amb.gain.value = 1;
+    this.amb.connect(this.master);
     const lp = this.ac.createBiquadFilter();
     lp.type = 'lowpass'; lp.frequency.value = 2400;
     const delay = this.ac.createDelay(1.0);
@@ -1431,21 +1951,36 @@ const BGM = {
     this.ensure();
     if (this.ac && this.ac.state === 'suspended') this.ac.resume();
     this.want = true;
-    if (this.custom && !this.src) this.playCustom();
+    if ((this.custom || S.bgmVer) && this.audio && this.audio.paused) this.playFile(S.bgmVer);
   },
   start() {
     this.ensure();
     if (!this.ac) return;
     this.want = true;
     if (this.ac.state === 'suspended') this.ac.resume();
-    if (this.custom) { this.playCustom(); return; }
+    if (this.custom || S.bgmVer) { this.playFile(S.bgmVer); return; }
+    this.startAmbient();
+  },
+  /* 앰비언트 : 타이머와 살아 있는 오디오 노드를 즉시 모두 끊는다 */
+  stopAmbient() {
+    if (this.timer) { clearInterval(this.timer); this.timer = null; }
+    for (const n of this.live) { try { n.stop(0); } catch (e) {} }
+    this.live.clear();
+    if (this.amb) {
+      try { this.amb.gain.cancelScheduledValues(this.ac.currentTime); } catch (e) {}
+      try { this.amb.gain.setValueAtTime(0, this.ac.currentTime); } catch (e) { this.amb.gain.value = 0; }
+    }
+  },
+  startAmbient() {
+    if (!this.ac || this.custom || S.bgmVer) return;
     if (this.timer) return;
+    try { this.amb.gain.setValueAtTime(1, this.ac.currentTime); } catch (e) { this.amb.gain.value = 1; }
     this.step = 0;
     this.timer = setInterval(() => this.tick(), 470);
   },
   note(freq, when, dur, gain, type) {
     const ac = this.ac;
-    if (!ac) return;
+    if (!ac || !this.amb) return;
     const o = ac.createOscillator();
     const o2 = ac.createOscillator();
     const gn = ac.createGain();
@@ -1459,14 +1994,17 @@ const BGM = {
     const g2n = ac.createGain();
     g2n.gain.value = 0.22;
     o.connect(gn); o2.connect(g2n); g2n.connect(gn);
-    gn.connect(this.master);
+    gn.connect(this.amb);
+    o.onended = () => { try { this.live.delete(o); } catch (e) {} };
+    this.live.add(o); this.live.add(o2);
     o.start(when); o2.start(when);
     o.stop(when + dur + 0.05); o2.stop(when + dur + 0.05);
   },
   tick() {
     const ac = this.ac;
     if (!ac || ac.state !== 'running') return;
-    if (this.src) return;
+    /* 업로드 음악이 나오는 동안에는 앰비언트를 절대 울리지 않는다 */
+    if (this.custom || (this.audio && !this.audio.paused)) return;
     const t = ac.currentTime + 0.05;
     const night = SKY.phase === 'night';
     const scale = night ? [0, 3, 5, 7, 10] : [0, 2, 4, 7, 9];
@@ -1493,57 +2031,34 @@ const BGM = {
     if (this.master) this.master.gain.value = (S.muted ? 0 : v) * 0.42;
     if (this.audio) this.audio.volume = S.muted ? 0 : v;
   },
+  /* 업로드 BGM : <audio> 한 갈래로만 재생한다 (WebAudio 디코딩·앰비언트와 절대 겹치지 않게) */
   async loadCustom(ver) {
     this.custom = true;
-    if (this.timer) { clearInterval(this.timer); this.timer = null; }
-    try {
-      this.ensure();
-      const r = await fetch('/api/bgm?v=' + ver);
-      if (!r.ok) throw new Error('bgm');
-      const ab = await r.arrayBuffer();
-      if (!ab.byteLength) throw new Error('empty');
-      if (this.ac) {
-        try {
-          const buf = await new Promise((res, rej) => {
-            const p = this.ac.decodeAudioData(ab.slice(0), res, rej);
-            if (p && p.then) p.then(res, rej);
-          });
-          this.buf = buf;
-          this.playCustom();
-          return;
-        } catch (e) { /* 디코딩 실패 → <audio> 로 */ }
-      }
-    } catch (e) { /* 아래 <audio> 로 재시도 */ }
-    this.fallbackAudio(ver);
+    this.stopAmbient();
+    this.playFile(ver);
   },
-  playCustom() {
-    if (!this.ac || !this.buf) { this.fallbackAudio(S.bgmVer); return; }
-    if (this.ac.state === 'suspended') this.ac.resume();
-    try {
-      if (this.src) { try { this.src.stop(); } catch (e) {} this.src = null; }
-      const src = this.ac.createBufferSource();
-      src.buffer = this.buf;
-      src.loop = true;
-      src.connect(this.master);
-      src.start();
-      this.src = src;
-    } catch (e) { this.fallbackAudio(S.bgmVer); }
-  },
-  fallbackAudio(ver) {
+  playFile(ver) {
+    this.custom = true;
+    this.stopAmbient();
     if (!this.audio) {
       this.audio = new Audio();
       this.audio.loop = true;
       this.audio.preload = 'auto';
-      this.audio.crossOrigin = 'anonymous';
+      this.audio.setAttribute('playsinline', '');
     }
-    if (this.audio.dataset.v !== String(ver)) {
-      this.audio.dataset.v = String(ver);
-      this.audio.src = '/api/bgm?v=' + ver;
+    const v = String(ver || S.bgmVer || 0);
+    if (this.audio.dataset.v !== v) {
+      this.audio.dataset.v = v;
+      this.audio.src = '/api/bgm?v=' + v;
       this.audio.load();
     }
     this.audio.volume = S.muted ? 0 : S.vol;
-    this.audio.play().catch(() => {});
-  }
+    try {
+      const p = this.audio.play();
+      if (p && p.catch) p.catch(() => {});
+    } catch (e) {}
+  },
+  fallbackAudio(ver) { this.playFile(ver); }
 };
 window.__bgm = BGM;
 const SFX = {
@@ -1634,7 +2149,6 @@ $('#bgmFile').addEventListener('change', async (e) => {
     } else sys('BGM을 올리지 못했어요');
   } catch (err) { sys('BGM을 올리지 못했어요'); }
 });
-$('#btnBgm').addEventListener('click', () => $('#bgmFile').click());
 
 /* ═══════════ 로그인 · 캐릭터 ═══════════ */
 function readProfile() {
@@ -1892,19 +2406,39 @@ function cutout(img) {
   oc.putImageData(od, 0, 0);
   return out;
 }
-let cutCanvas = null;
-async function handleCutFile(file) {
+let cutCanvas = null, cutLeft = null, cutRight = null;
+async function handleCutFile(file, which) {
   try {
     const img = await loadImgFile(file);
-    cutCanvas = cutout(img);
-    drawPreviewInto('#cutPrev', cutCanvas);
-    $('#cutMsg').textContent = '[캐릭터이미지]로 만들었어요 (다른 사진을 넣어도 돼요)';
+    let cv = cutout(img);
+    if ($('#cutDot').checked) cv = dotify(cv);
+    if (which === 'left') cutLeft = cv;
+    else if (which === 'right') cutRight = cv;
+    else cutCanvas = cv;
+    paintFacing();
+    const label = which === 'left' ? '왼쪽면' : which === 'right' ? '오른쪽면' : '앞면';
+    $('#cutMsg').textContent = '[캐릭터이미지] ' + label + '으로 만들었어요' + ($('#cutDot').checked ? ' (2D 도트 필터)' : '');
   } catch (e) {
     $('#cutMsg').textContent = '[캐릭터이미지]를 읽지 못했어요.';
   }
 }
 $('#cutBtn').addEventListener('click', () => $('#cutIn').click());
-$('#cutIn').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) handleCutFile(f); });
+$('#cutFrontBtn').addEventListener('click', () => $('#cutIn').click());
+$('#cutLeftBtn').addEventListener('click', () => $('#cutLeftIn').click());
+$('#cutRightBtn').addEventListener('click', () => $('#cutRightIn').click());
+$('#cutIn').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) handleCutFile(f, 'front'); });
+$('#cutLeftIn').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) handleCutFile(f, 'left'); });
+$('#cutRightIn').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) handleCutFile(f, 'right'); });
+$('#cutMulti').addEventListener('change', () => {
+  const on = $('#cutMulti').checked;
+  $('#cutViews').classList.toggle('hidden', !on);
+  $('#cutFacing').classList.toggle('hidden', on);
+  $('#cutBtn').classList.toggle('hidden', on);
+  $('#cutMsg').textContent = on ? '앞면·왼쪽면·오른쪽면을 각각 넣어 주세요' : '';
+});
+$('#cutDot').addEventListener('change', () => {
+  $('#cutMsg').textContent = $('#cutDot').checked ? '2D 도트 필터를 켰어요 — 다시 넣으면 도트로 바뀌어요' : '';
+});
 
 /* 캐릭터이미지가 바라보는 방향 */
 let facing = 'right';
@@ -1938,6 +2472,11 @@ function showCreate() {
 }
 $('#crBack').addEventListener('click', () => {
   $('#create').classList.add('hidden');
+  if (S.changeMode) {
+    S.changeMode = false;
+    $('#crGo').textContent = '아지트로 입장';
+    return;
+  }
   $('#login').classList.remove('hidden');
 });
 $('#crGo').addEventListener('click', () => {
@@ -1949,10 +2488,24 @@ $('#crGo').addEventListener('click', () => {
   } else if (tab === 'cut') {
     if (!cutCanvas) return createErr('[캐릭터이미지]를 먼저 넣어 주세요.');
     prof = { kind: 'cut', img: cutCanvas.toDataURL('image/png'), facing };
+    if ($('#cutMulti').checked) {
+      if (cutLeft) prof.left = cutLeft.toDataURL('image/png');
+      if (cutRight) prof.right = cutRight.toDataURL('image/png');
+      prof.facing = 'right';
+    }
   } else {
     prof = { kind: 'kit', kit: RAND.kit, hair: RAND.hair, outfit: RAND.outfit, facing: 'right' };
   }
   createErr('');
+  if (S.changeMode) {
+    S.changeMode = false;
+    $('#crGo').textContent = '아지트로 입장';
+    hideScreens();
+    S.me.prof = prof;
+    send({ t: 'prof_set', prof });
+    toast('캐릭터를 바꿨어요');
+    return;
+  }
   writeProfile(S.pending.nick, S.pending.pw);
   S.pending.prof = prof;
   connect(S.pending.nick, S.pending.pw, prof, 'register', S.claimSomi);
@@ -2038,6 +2591,14 @@ function renderNotes() {
     d.innerHTML = '<span class="nm"><b style="color:' + nameColor(n.nick) + '">' + esc(n.nick) + '</b> ' +
       '<span class="txt" style="display:inline">' + esc(n.txt) + '</span></span>' +
       '<span class="tm">' + fmtTime(n.ts) + '</span>';
+    /* 본인 글은 본인이, 하쿠는 모든 글을 지울 수 있다 */
+    const mine = S.me && (n.nick === S.me.nick || S.role === 'haku');
+    if (mine) {
+      const del = document.createElement('button');
+      del.textContent = '🗑 삭제';
+      del.addEventListener('click', () => send({ t: 'note_del', id: n.id }));
+      d.appendChild(del);
+    }
     box.appendChild(d);
   });
 }
@@ -2181,7 +2742,8 @@ requestAnimationFrame(loop);
   try { kickedBy = localStorage.getItem('somi.kicked') || ''; localStorage.removeItem('somi.kicked'); } catch (e) {}
   if (kickedBy) {
     $('#login').classList.remove('hidden');
-    loginErr('방에서 내보내졌어요' + (kickedBy && kickedBy !== '1' ? ' (' + kickedBy + ')' : '') + '. 다시 들어가려면 닉네임과 비밀번호를 넣어 주세요.');
+    if (kickedBy.charAt(0) === '!') loginErr(kickedBy.slice(1));
+    else loginErr('방에서 내보내졌어요' + (kickedBy !== '1' ? ' (' + kickedBy + ')' : '') + '. 다시 들어가려면 닉네임과 비밀번호를 넣어 주세요.');
   }
   const saved = readProfile();
   if (saved && !kickedBy) {

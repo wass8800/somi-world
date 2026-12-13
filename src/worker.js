@@ -24,6 +24,8 @@ const DEFAULT_CHARS = [
 ];
 /* 별사탕(콘페이토) 리스폰 규칙 */
 const STAR = { maxLive: 30, perHour: 5, per12h: 15, per24h: 30, minGap: 60000, inviteCost: 5, inviteHours: 48 };
+/* 창밖 바다기차 : 접속자가 있을 때만 서버가 한 편씩 띄운다 (1편당 1인 1회) */
+const TRAIN = { dur: 12000, gapMin: 100000, gapMax: 240000 };
 /* 봇이 걷지 못하는 자리 (방의 벽 · 고정 가구) : 클라이언트 MAP.solids 와 같은 값 */
 const SOLIDS = [
   { x: 0, y: 0, w: 1160, h: 406 },
@@ -104,6 +106,8 @@ export class AgitRoom {
     sql.exec("CREATE TABLE IF NOT EXISTS stars (id INTEGER PRIMARY KEY AUTOINCREMENT, x REAL, y REAL, born INTEGER, taken INTEGER DEFAULT 0, by TEXT DEFAULT '', taken_ts INTEGER DEFAULT 0, src TEXT DEFAULT 'timer')");
     sql.exec("CREATE TABLE IF NOT EXISTS invites (code TEXT PRIMARY KEY, by TEXT, ts INTEGER, used INTEGER DEFAULT 0, used_by TEXT DEFAULT '', revoked INTEGER DEFAULT 0, refunded INTEGER DEFAULT 0, expires INTEGER)");
     sql.exec("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, nick TEXT, txt TEXT, ts INTEGER)");
+    /* v4 : 기차 한 편당 한 사람 한 번 */
+    sql.exec("CREATE TABLE IF NOT EXISTS train_take (tid TEXT, nick TEXT, ts INTEGER, PRIMARY KEY (tid, nick))");
     /* 기존 DB 에 v3 열을 더한다 */
     const add = [
       ["players", "stars", "INTEGER DEFAULT 0"],
@@ -116,7 +120,12 @@ export class AgitRoom {
       ["bots", "cost", "INTEGER DEFAULT 0"],
       ["bots", "tx", "REAL DEFAULT 0"],
       ["bots", "ty", "REAL DEFAULT 0"],
-      ["bots", "next_ts", "INTEGER DEFAULT 0"]
+      ["bots", "next_ts", "INTEGER DEFAULT 0"],
+      ["chars", "img", "TEXT DEFAULT ''"],
+      ["chars", "facing", "TEXT DEFAULT 'right'"],
+      ["chars", "scale", "REAL DEFAULT 1"],
+      ["chars", "left_img", "TEXT DEFAULT ''"],
+      ["chars", "right_img", "TEXT DEFAULT ''"]
     ];
     for (const [t, c, d] of add) {
       try { sql.exec("ALTER TABLE " + t + " ADD COLUMN " + c + " " + d); } catch (e) {}
@@ -222,6 +231,19 @@ export class AgitRoom {
     }
   }
 
+  /* 하쿠만 보는 테스트 캐릭터의 움직임·대사는 하쿠 세션에만 보낸다 */
+  sendBot(id, obj) {
+    const b = this.sql().exec("SELECT owner, mode FROM bots WHERE id = ?", id).toArray()[0];
+    if (b && b.mode === "test") {
+      for (const ws of this.ctx.getWebSockets()) {
+        const a = this.me(ws);
+        if (a && a.sid && a.sid === b.owner) this.send(ws, obj);
+      }
+      return;
+    }
+    this.broadcast(obj);
+  }
+
   sendTo(nick, obj) {
     for (const ws of this.ctx.getWebSockets()) {
       const a = this.me(ws);
@@ -263,16 +285,24 @@ export class AgitRoom {
   }
 
   syncBots() {
+    const adminList = this.allBots().filter((b) => b.id !== "haku");
     for (const ws of this.ctx.getWebSockets()) {
       const a = this.me(ws);
       if (!a) continue;
       this.send(ws, { t: "bots", list: this.botListFor(a) });
+      if (a.role === "haku") this.send(ws, { t: "admin_bots", list: adminList });
     }
   }
 
   charList() {
-    return this.sql().exec("SELECT id, name, art, cost FROM chars ORDER BY sort ASC, ts ASC").toArray()
-      .map((c) => ({ id: c.id, name: c.name, art: c.art, cost: c.cost }));
+    return this.sql()
+      .exec("SELECT id, name, art, cost, COALESCE(img,'') AS img, COALESCE(left_img,'') AS left_img, COALESCE(right_img,'') AS right_img, COALESCE(facing,'right') AS facing, COALESCE(scale,1) AS scale FROM chars ORDER BY sort ASC, ts ASC")
+      .toArray()
+      .map((c) => ({
+        id: c.id, name: c.name, art: c.art, cost: c.cost,
+        img: c.img || "", left: c.left_img || "", right: c.right_img || "",
+        facing: c.facing || "right", scale: c.scale || 1
+      }));
   }
 
   furnList() {
@@ -326,9 +356,47 @@ export class AgitRoom {
 
   recentChat() {
     return this.sql()
-      .exec("SELECT nick, txt, ts FROM chat ORDER BY id DESC LIMIT 40")
+      .exec("SELECT nick, txt, ts FROM chat ORDER BY id DESC LIMIT 120")
       .toArray()
       .reverse();
+  }
+
+  /* ── 창밖 바다기차 ── */
+  trainPayload() {
+    const t = this.trainState;
+    if (!t) return null;
+    if (Date.now() - t.t0 > TRAIN.dur) return null;
+    return { id: t.id, wi: t.wi, t0: t.t0, dur: TRAIN.dur };
+  }
+
+  maybeTrain() {
+    const now = Date.now();
+    if (this.trainState && now - this.trainState.t0 < TRAIN.dur) return;
+    if (!this.humans().length) return;
+    if (now < (this.trainNext || 0)) return;
+    const wi = Math.floor(Math.random() * 3);
+    this.trainState = { id: "T" + now.toString(36), wi, t0: now };
+    this.trainNext = now + TRAIN.dur + TRAIN.gapMin + Math.random() * (TRAIN.gapMax - TRAIN.gapMin);
+    this.broadcast({ t: "train", id: this.trainState.id, wi, t0: now, dur: TRAIN.dur });
+  }
+
+  /* 하쿠 관리 : 전체 이용자 상태 */
+  adminUsers() {
+    const humans = new Set(this.humans());
+    return this.sql()
+      .exec("SELECT nick, COALESCE(role,'') AS role, sleeping, COALESCE(away,0) AS away, COALESCE(stars,0) AS stars, ts FROM players")
+      .toArray()
+      .map((r) => ({
+        nick: r.nick,
+        role: r.role || "",
+        stars: r.stars || 0,
+        state: r.away ? "away" : (r.sleeping ? "sleeping" : (humans.has(r.nick) ? "online" : "offline")),
+        ts: r.ts || 0
+      }))
+      .sort((a, b) => {
+        const rank = (s) => (s === "online" ? 0 : s === "sleeping" ? 1 : s === "offline" ? 2 : 3);
+        return rank(a.state) - rank(b.state) || a.nick.localeCompare(b.nick);
+      });
   }
 
   attach(ws, nick, sid, role) {
@@ -375,6 +443,7 @@ export class AgitRoom {
       invites: role === "somi" || role === "haku" ? this.inviteList(nick) : [],
       rank: this.rankList(),
       counts: this.counts(),
+      train: this.trainPayload(),
       meta: { somi: isSomi, bgm: this.bgmVer(), starRules: STAR }
     };
   }
@@ -440,7 +509,7 @@ export class AgitRoom {
       if (d < 4) {
         if (b.walking) {
           this.sql().exec("UPDATE bots SET walking = 0, ts = ? WHERE id = ?", now, b.id);
-          this.broadcast({ t: "bot_move", id: b.id, x: b.x, y: b.y, d: b.dir || "down", w: 0 });
+          this.sendBot(b.id, { t: "bot_move", id: b.id, x: b.x, y: b.y, d: b.dir || "down", w: 0 });
         }
         continue;
       }
@@ -456,10 +525,10 @@ export class AgitRoom {
       ny = Math.max(WORLD.minY + 10, Math.min(WORLD.maxY - 6, ny));
       const dir = Math.abs(nx - b.x) > Math.abs(ny - b.y) ? (nx < b.x ? "left" : "right") : (ny < b.y ? "up" : "down");
       this.sql().exec("UPDATE bots SET x = ?, y = ?, dir = ?, walking = 1, ts = ? WHERE id = ?", nx, ny, dir, now, b.id);
-      this.broadcast({ t: "bot_move", id: b.id, x: nx, y: ny, d: dir, w: 1 });
+      this.sendBot(b.id, { t: "bot_move", id: b.id, x: nx, y: ny, d: dir, w: 1 });
       if (Math.random() < 0.1) {
         const lines = BOT_LINES[art] || ["…"];
-        this.broadcast({ t: "bot_say", id: b.id, txt: lines[Math.floor(Math.random() * lines.length)] });
+        this.sendBot(b.id, { t: "bot_say", id: b.id, txt: lines[Math.floor(Math.random() * lines.length)] });
       }
     }
   }
@@ -490,17 +559,6 @@ export class AgitRoom {
     return list[list.length - 1];
   }
 
-  trainStar() {
-    const st = this.starStats();
-    if (st.live >= STAR.maxLive) return null;
-    if (st.last && st.now - st.last < 8000) return null;
-    const spot = this.randomSpot(this.furnList(), 0, 0, 0, 0);
-    this.sql().exec("INSERT INTO stars (x, y, born, taken, by, taken_ts, src) VALUES (?,?,?,0,'',0,'train')", spot.x, spot.y, st.now);
-    const list = this.starList();
-    this.broadcast({ t: "stars", list });
-    return list[list.length - 1];
-  }
-
   /* ── 48시간 잠든 캐릭터 내보내기 · 초대장 만료 환불 ── */
   upkeep() {
     const now = Date.now();
@@ -512,14 +570,18 @@ export class AgitRoom {
       this.broadcast({ t: "away", nick: g.nick, why: "48h" });
     }
     if (gone.length) this.pushCounts();
+    try { this.sql().exec("DELETE FROM train_take WHERE ts < ?", now - 3600000); } catch (e) {}
     const exp = this.sql()
       .exec("SELECT code, by FROM invites WHERE used = 0 AND revoked = 0 AND expires < ?", now)
       .toArray();
     for (const e of exp) {
       this.sql().exec("UPDATE invites SET revoked = 1, refunded = 1 WHERE code = ?", e.code);
-      this.sql().exec("UPDATE players SET stars = COALESCE(stars,0) + ? WHERE nick = ?", STAR.inviteCost, e.by);
+      const byRow = this.sql().exec("SELECT COALESCE(role,'') AS role FROM players WHERE nick = ?", e.by).toArray()[0];
+      if (!byRow || byRow.role !== "haku") {
+        this.sql().exec("UPDATE players SET stars = COALESCE(stars,0) + ? WHERE nick = ?", STAR.inviteCost, e.by);
+        this.sendTo(e.by, { t: "star_gain", n: STAR.inviteCost, why: "invite_expired" });
+      }
       this.sendTo(e.by, { t: "invites", list: this.inviteList(e.by) });
-      this.sendTo(e.by, { t: "star_gain", n: STAR.inviteCost, why: "invite_expired" });
     }
   }
 
@@ -531,6 +593,7 @@ export class AgitRoom {
       const humans = this.humans();
       if (humans.length) {
         this.moveBots(this.furnList());
+        this.maybeTrain();
         next = 1800 + Math.random() * 1400;
       }
     } catch (e) {
@@ -583,11 +646,11 @@ export class AgitRoom {
           const inv = sql.exec("SELECT * FROM invites WHERE code = ?", inviteCode).toArray()[0];
           if (!inv || inv.used || inv.revoked || inv.expires < Date.now()) return this.send(ws, { t: "err", code: "invite_bad" });
         }
-        if (nick === "하쿠") prof.role = "haku";
+        if (nick === "하쿠") { prof.role = "haku"; prof.kind = "spr"; prof.spr = "haku"; }
         if (nick === "이솜") prof.role = "somi";
         if (!prof.facing) prof.facing = "right";
         const profStr = JSON.stringify(prof);
-        if (profStr.length > 300000) return this.send(ws, { t: "err", code: "big" });
+        if (profStr.length > 1200000) return this.send(ws, { t: "err", code: "big" });
         const exists = sql.exec("SELECT nick FROM players WHERE nick = ?", nick).toArray()[0];
         if (exists) return this.send(ws, { t: "err", code: "taken" });
         const pwHash = await hashPw(nick, pw);
@@ -645,6 +708,13 @@ export class AgitRoom {
       }
       const prof = JSON.parse(row.prof);
       const role = row.role || prof.role || "";
+      /* 하쿠는 늘 원래 하쿠 모습(흰 기모노·남색 하카마) 그대로 */
+      if (role === "haku") {
+        prof.kind = "spr"; prof.spr = "haku"; prof.facing = prof.facing || "right"; prof.role = "haku";
+        sql.exec("UPDATE players SET prof = ? WHERE nick = ?", JSON.stringify(prof), nickIn);
+        /* 하쿠는 별을 쓰지도 받지도 않는다 : 보유 별은 늘 0 */
+        sql.exec("UPDATE players SET stars = 0 WHERE nick = ?", nickIn);
+      }
       /* 하쿠가 로그인하면 지난 세션의 테스트 캐릭터는 정리 */
       if (role === "haku") {
         sql.exec("DELETE FROM bots WHERE mode = 'test'");
@@ -655,6 +725,7 @@ export class AgitRoom {
       this.attach(ws, nickIn, sid, role);
       const payload = this.welcomePayload(nickIn, prof, row.x, row.y, role, isSomi, ws);
       this.send(ws, payload);
+      this.broadcast({ t: "prof", nick: nickIn, prof }, ws);
       this.broadcast({ t: "wake", nick: nickIn, prof, x: row.x, y: row.y, role }, ws);
       this.syncBots();
       this.pushCounts();
@@ -724,19 +795,113 @@ export class AgitRoom {
       return;
     }
 
+    /* ── 내 캐릭터 바꾸기 (이솜·일반 이용자) ── */
+    if (m.t === "prof_set") {
+      if (role === "haku") return this.send(ws, { t: "err", code: "haku_fixed" });
+      const prof = m.prof && typeof m.prof === "object" ? m.prof : null;
+      if (!prof || !["kit", "face", "cut"].includes(prof.kind)) return this.send(ws, { t: "err", code: "form" });
+      if (!prof.facing) prof.facing = "right";
+      if (JSON.stringify(prof).length > 1200000) return this.send(ws, { t: "err", code: "big" });
+      sql.exec("UPDATE players SET prof = ? WHERE nick = ?", JSON.stringify(prof), nick);
+      this.broadcast({ t: "prof", nick, prof });
+      return;
+    }
+
+    /* ── 본인 계정(캐릭터) 삭제 : 탈퇴 ── */
+    if (m.t === "unregister") {
+      if (role === "haku" || nick === "이솜") return this.send(ws, { t: "err", code: "protect" });
+      sql.exec("DELETE FROM notes WHERE nick = ?", nick);
+      sql.exec("DELETE FROM players WHERE nick = ?", nick);
+      for (const other of this.ctx.getWebSockets()) {
+        const oa = this.me(other);
+        if (oa && oa.nick === nick) {
+          this.send(other, { t: "unregistered" });
+          this.attach(other, null, null, "");
+          try { other.close(4004, "unregister"); } catch (e) {}
+        }
+      }
+      this.broadcast({ t: "gone", nick, why: "unregister" });
+      this.pushCounts();
+      return;
+    }
+
+    /* ── 하쿠 관리 : 별 수치 조회 · 수정 · 초기화 ── */
+    if (m.t === "admin_stars") {
+      if (role !== "haku") return;
+      this.send(ws, { t: "admin_stars", list: this.adminUsers().filter((u) => u.role !== "haku") });
+      return;
+    }
+    if (m.t === "star_set") {
+      if (role !== "haku") return;
+      const target = String(m.nick || "").trim();
+      if (!target || target === "하쿠") return this.send(ws, { t: "err", code: "protect" });
+      const n = Math.max(0, Math.min(99999, Math.floor(Number(m.n) || 0)));
+      const ex = sql.exec("SELECT nick FROM players WHERE nick = ?", target).toArray()[0];
+      if (!ex) return this.send(ws, { t: "err", code: "kick_none" });
+      sql.exec("UPDATE players SET stars = ? WHERE nick = ?", n, target);
+      this.sendTo(target, { t: "star_gain", total: n, why: "admin" });
+      this.send(ws, { t: "admin_stars", list: this.adminUsers().filter((u) => u.role !== "haku") });
+      return;
+    }
+
+    /* ── 하쿠 관리 : 전체 이용자 목록 · 계정 삭제 ── */
+    if (m.t === "admin_users") {
+      if (role !== "haku") return;
+      this.send(ws, { t: "admin_users", list: this.adminUsers() });
+      return;
+    }
+    if (m.t === "admin_bots") {
+      if (role !== "haku") return;
+      this.send(ws, { t: "admin_bots", list: this.allBots().filter((b) => b.id !== "haku") });
+      return;
+    }
+    if (m.t === "star_reset_all") {
+      if (role !== "haku") return;
+      const rows = sql.exec("SELECT nick FROM players WHERE COALESCE(stars,0) <> 0 AND COALESCE(role,'') <> 'haku'").toArray();
+      sql.exec("UPDATE players SET stars = 0 WHERE COALESCE(role,'') <> 'haku'");
+      for (const r of rows) this.sendTo(r.nick, { t: "star_gain", total: 0, why: "admin" });
+      this.send(ws, { t: "admin_stars", list: this.adminUsers().filter((u) => u.role !== "haku") });
+      return;
+    }
+    if (m.t === "admin_user_del") {
+      if (role !== "haku") return;
+      const target = String(m.nick || "").trim();
+      if (!target) return;
+      if (target === "하쿠" || target === "이솜") return this.send(ws, { t: "err", code: "kick_protect" });
+      const ex = sql.exec("SELECT nick FROM players WHERE nick = ?", target).toArray()[0];
+      if (!ex) return this.send(ws, { t: "err", code: "kick_none" });
+      for (const other of this.ctx.getWebSockets()) {
+        const oa = this.me(other);
+        if (oa && oa.nick === target) {
+          this.send(other, { t: "deleted", by: nick });
+          this.attach(other, null, null, "");
+          try { other.close(4003, "deleted"); } catch (e) {}
+        }
+      }
+      sql.exec("DELETE FROM notes WHERE nick = ?", target);
+      sql.exec("DELETE FROM players WHERE nick = ?", target);
+      this.broadcast({ t: "gone", nick: target, why: "deleted" });
+      this.pushCounts();
+      this.send(ws, { t: "admin_users", list: this.adminUsers() });
+      return;
+    }
+
     /* ── 소환 · 해제 (하쿠 도감 / 이솜 친구 초대) ── */
     if (m.t === "bot_spawn") {
       if (!isAdmin) return;
       const cid = String(m.char || "");
-      const c = sql.exec("SELECT id, name, art, cost FROM chars WHERE id = ?", cid).toArray()[0];
+      const c = sql.exec("SELECT id, name, art, cost, COALESCE(img,'') AS img FROM chars WHERE id = ?", cid).toArray()[0];
       if (!c) return;
       const art = c.art;
-      if (!ARTS[art]) return;
+      if (!ARTS[art] && !c.img) return;
       /* 이미 소환된 캐릭터는 다른 사람도 중복 소환 불가 */
       const already = sql.exec("SELECT id FROM bots WHERE (art = ? OR char = ?) AND id <> 'haku'", art, art).toArray()[0];
       if (already) return this.send(ws, { t: "err", code: "dup", name: c.name });
-      const test = role === "haku" && m.test === 1;
-      if (!test) {
+      /* 하쿠가 소환한 캐릭터는 도감·친구 초대 어느 쪽이든 하쿠 본인 세션에만 보인다 */
+      const hakuOnly = role === "haku";
+      const free = hakuOnly;   /* 하쿠는 별을 쓰지 않는다 */
+      const test = hakuOnly;
+      if (!free) {
         if ((row.stars || 0) < c.cost) return this.send(ws, { t: "err", code: "stars", need: c.cost, have: row.stars || 0 });
         sql.exec("UPDATE players SET stars = COALESCE(stars,0) - ? WHERE nick = ?", c.cost, nick);
       }
@@ -749,7 +914,7 @@ export class AgitRoom {
       );
       this.syncBots();
       this.pushCounts();
-      this.send(ws, { t: "stars_you", n: row.stars - (test ? 0 : c.cost), spent: test ? 0 : c.cost });
+      this.send(ws, { t: "stars_you", n: free ? (row.stars || 0) : row.stars - c.cost, spent: 0 });
       this.ensureAlarm();
       return;
     }
@@ -793,8 +958,9 @@ export class AgitRoom {
       return;
     }
 
-    /* ── 별사탕 줍기 ── */
+    /* ── 별사탕 줍기 (하쿠는 별을 먹지 않는다) ── */
     if (m.t === "star_take") {
+      if (role === "haku") return;
       const id = Number(m.id) || 0;
       const st = sql.exec("SELECT id, x, y FROM stars WHERE id = ? AND taken = 0 AND taken_ts = 0", id).toArray()[0];
       if (!st) return;
@@ -810,13 +976,17 @@ export class AgitRoom {
       return;
     }
 
-    /* ── 창밖 바다기차 보너스 ── */
+    /* ── 창밖 바다기차 보너스 : 한 편에 한 사람 한 번, 하쿠는 제외 ── */
     if (m.t === "train_bonus") {
-      const s = this.trainStar();
-      if (s) {
-        this.send(ws, { t: "train_ok", id: s.id });
-        this.broadcast({ t: "train_event", nick });
-      }
+      const tr = this.trainPayload();
+      if (!tr || String(m.tid || "") !== tr.id) return this.send(ws, { t: "train_over" });
+      if (role === "haku") return this.send(ws, { t: "train_no" });
+      const dup = sql.exec("SELECT tid FROM train_take WHERE tid = ? AND nick = ?", tr.id, nick).toArray()[0];
+      if (dup) return this.send(ws, { t: "train_already" });
+      sql.exec("INSERT OR IGNORE INTO train_take (tid, nick, ts) VALUES (?,?,?)", tr.id, nick, Date.now());
+      sql.exec("UPDATE players SET stars = COALESCE(stars,0) + 1 WHERE nick = ?", nick);
+      const total = sql.exec("SELECT COALESCE(stars,0) AS s FROM players WHERE nick = ?", nick).toArray()[0].s;
+      this.send(ws, { t: "train_ok", tid: tr.id, total, win: tr.wi });
       return;
     }
 
@@ -830,12 +1000,24 @@ export class AgitRoom {
       return;
     }
 
+    /* ── 메모장 : 본인 글은 본인이, 하쿠는 모든 글 삭제 ── */
+    if (m.t === "note_del") {
+      const id = Number(m.id) || 0;
+      const n = sql.exec("SELECT id, nick FROM notes WHERE id = ?", id).toArray()[0];
+      if (!n) return;
+      if (n.nick !== nick && role !== "haku") return this.send(ws, { t: "err", code: "note_perm" });
+      sql.exec("DELETE FROM notes WHERE id = ?", id);
+      this.broadcast({ t: "notes", list: this.noteList() });
+      return;
+    }
+
     /* ── 초대장 (이솜 · 하쿠) ── */
     if (m.t === "invite_new") {
       if (!isAdmin) return;
       const cur = sql.exec("SELECT COUNT(*) AS c FROM invites WHERE by = ? AND used = 0 AND revoked = 0", nick).toArray()[0].c;
       if (cur >= 3) return this.send(ws, { t: "err", code: "invite_max" });
-      if ((row.stars || 0) < STAR.inviteCost) return this.send(ws, { t: "err", code: "stars", need: STAR.inviteCost, have: row.stars || 0 });
+      const free = role === "haku";
+      if (!free && (row.stars || 0) < STAR.inviteCost) return this.send(ws, { t: "err", code: "stars", need: STAR.inviteCost, have: row.stars || 0 });
       let code = makeCode();
       for (let i = 0; i < 5; i++) {
         if (!sql.exec("SELECT code FROM invites WHERE code = ?", code).toArray()[0]) break;
@@ -843,21 +1025,28 @@ export class AgitRoom {
       }
       const now = Date.now();
       sql.exec("INSERT INTO invites (code, by, ts, used, used_by, revoked, refunded, expires) VALUES (?,?,?,0,'',0,0,?)", code, nick, now, now + STAR.inviteHours * 3600000);
-      sql.exec("UPDATE players SET stars = COALESCE(stars,0) - ? WHERE nick = ?", STAR.inviteCost, nick);
+      if (!free) sql.exec("UPDATE players SET stars = COALESCE(stars,0) - ? WHERE nick = ?", STAR.inviteCost, nick);
       this.sendTo(nick, { t: "invites", list: this.inviteList(nick) });
-      this.send(ws, { t: "star_gain", n: -(STAR.inviteCost), total: (row.stars || 0) - STAR.inviteCost, why: "invite_new" });
+      this.send(ws, { t: "star_gain", n: free ? 0 : -(STAR.inviteCost), total: free ? (row.stars || 0) : (row.stars || 0) - STAR.inviteCost, why: "invite_new" });
       return;
     }
 
     if (m.t === "invite_revoke") {
       if (!isAdmin) return;
       const code = String(m.code || "").trim().toUpperCase();
-      const inv = sql.exec("SELECT * FROM invites WHERE code = ? AND by = ?", code, nick).toArray()[0];
+      const inv = sql.exec("SELECT * FROM invites WHERE code = ?", code).toArray()[0];
       if (!inv || inv.used || inv.revoked) return this.send(ws, { t: "err", code: "invite_gone" });
+      /* 하쿠는 전체 초대장을 회수, 이용자는 자기 것만 */
+      if (inv.by !== nick && role !== "haku") return this.send(ws, { t: "err", code: "invite_gone" });
       sql.exec("UPDATE invites SET revoked = 1, refunded = 1 WHERE code = ?", code);
-      sql.exec("UPDATE players SET stars = COALESCE(stars,0) + ? WHERE nick = ?", STAR.inviteCost, nick);
-      this.sendTo(nick, { t: "invites", list: this.inviteList(nick) });
-      this.send(ws, { t: "star_gain", n: STAR.inviteCost, total: (row.stars || 0) + STAR.inviteCost, why: "invite_revoke" });
+      const issuerRow = sql.exec("SELECT COALESCE(role,'') AS role FROM players WHERE nick = ?", inv.by).toArray()[0];
+      const freeIssuer = !issuerRow || issuerRow.role === "haku";
+      if (!freeIssuer) {
+        sql.exec("UPDATE players SET stars = COALESCE(stars,0) + ? WHERE nick = ?", STAR.inviteCost, inv.by);
+        this.sendTo(inv.by, { t: "star_gain", n: STAR.inviteCost, why: "invite_revoke" });
+      }
+      this.sendTo(inv.by, { t: "invites", list: this.inviteList(inv.by) });
+      if (role === "haku" && inv.by !== nick) this.send(ws, { t: "invite_revoked", code, by: inv.by });
       return;
     }
 
@@ -873,9 +1062,27 @@ export class AgitRoom {
     if (m.t === "char_add") {
       if (role !== "haku") return;
       const name = String(m.name || "").trim().slice(0, 10);
-      const art = String(m.art || "");
       const cost = Math.max(0, Math.min(99, Number(m.cost) || 0));
-      if (!name || !ARTS[art] || art === "haku") return this.send(ws, { t: "err", code: "form" });
+      if (!name) return this.send(ws, { t: "err", code: "form" });
+      /* 이미지 파일로 새 소환 캐릭터 만들기 (배경 제거·방향·크기는 클라이언트에서 다듬어 보낸다) */
+      const img = typeof m.img === "string" && m.img.startsWith("data:image/") ? m.img : "";
+      if (img) {
+        const clean = (v) => (typeof v === "string" && v.startsWith("data:image/") ? v : "");
+        const left = clean(m.left);
+        const right = clean(m.right);
+        if (img.length > 900000 || left.length > 900000 || right.length > 900000) return this.send(ws, { t: "err", code: "big" });
+        const id = "cm" + Math.random().toString(36).slice(2, 7);
+        const facing = (left || right) ? "right" : (m.facing === "left" ? "left" : "right");
+        const scale = Math.max(0.5, Math.min(2, Number(m.scale) || 1));
+        sql.exec(
+          "INSERT INTO chars (id, name, art, cost, sort, ts, img, facing, scale, left_img, right_img) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+          id, name, id, cost, 60, Date.now(), img, facing, scale, left, right
+        );
+        this.broadcast({ t: "chars", list: this.charList() });
+        return;
+      }
+      const art = String(m.art || "");
+      if (!ARTS[art] || art === "haku") return this.send(ws, { t: "err", code: "form" });
       const id = "c" + Math.random().toString(36).slice(2, 7);
       sql.exec("INSERT INTO chars (id, name, art, cost, sort, ts) VALUES (?,?,?,?,?,?)", id, name, art, cost, 50, Date.now());
       this.broadcast({ t: "chars", list: this.charList() });
@@ -885,8 +1092,13 @@ export class AgitRoom {
       if (role !== "haku") return;
       const id = String(m.id || "");
       if (DEFAULT_CHARS.some((c) => c.id === id)) return;
+      const c = sql.exec("SELECT art FROM chars WHERE id = ?", id).toArray()[0];
       sql.exec("DELETE FROM chars WHERE id = ?", id);
+      /* 그 캐릭터가 소환되어 있으면 함께 내린다 */
+      if (c && c.art && c.art !== "haku") sql.exec("DELETE FROM bots WHERE char = ? AND id <> 'haku'", c.art);
       this.broadcast({ t: "chars", list: this.charList() });
+      this.syncBots();
+      this.pushCounts();
       return;
     }
 

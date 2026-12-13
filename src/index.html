@@ -37,14 +37,49 @@
   .cnt b{font-size:10px;color:#ffe0b0}
   .cnt.soft{opacity:.66}
 
-  /* ── 역할별 도구 줄 ── */
-  #tools{flex:0 0 auto;display:flex;align-items:center;gap:4px;padding:4px 8px;flex-wrap:wrap;
-         background:#1a0f0a;border-bottom:1px solid #3a241a;z-index:6;scrollbar-width:none}
-  #tools::-webkit-scrollbar{display:none}
-  .chip{flex:0 0 auto;background:#3a2318;border:1px solid #6b4227;border-radius:12px;color:#ffdcaa;
-        font-size:10px;font-weight:700;padding:4px 8px;font-family:inherit;white-space:nowrap}
-  .chip:active{background:#55311f}
-  .chip.on{background:#c8813c;color:#2a1408;border-color:#8a4f1e}
+  /* ── 하단 채팅 : 왼쪽 글 영역 + 오른쪽 도구 기둥(세로 1열) ── */
+  #chatPanel{flex:0 0 208px;display:flex;flex-direction:row;background:linear-gradient(#20130d,#170d09);
+             border-top:2px solid #0a0604;box-shadow:inset 0 1px 0 #46281a;z-index:6}
+  #chatMain{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
+  #rail{flex:0 0 58px;display:flex;flex-direction:column;gap:3px;padding:4px 3px 6px;overflow-y:auto;
+        background:linear-gradient(#241610,#170d09);border-left:1px solid #3a241a;scrollbar-width:none;
+        touch-action:pan-y}
+  #rail::-webkit-scrollbar{display:none}
+  .rbtn{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;
+        background:#3a2318;border:1px solid #6b4227;border-radius:5px;color:#ffdcaa;font-family:inherit;
+        padding:3px 0 2px;min-height:29px}
+  .rbtn i{font-style:normal;font-size:12px;line-height:1.05}
+  .rbtn b{font-size:8px;font-weight:800;letter-spacing:-.35px;line-height:1.15;margin-top:1px}
+  .rbtn:active{background:#55311f}
+  .rbtn.on{background:#c8813c;color:#2a1408;border-color:#8a4f1e}
+  #chatHead #chatOpen{margin-left:auto;background:#3a2318;border:1px solid #6b4227;border-radius:8px;color:#ffdcaa;
+        font-size:9px;font-weight:800;font-family:inherit;padding:1px 6px}
+  /* ── 전체 채팅 슬라이드 ── */
+  #chatFull{position:fixed;left:0;right:0;top:0;bottom:0;z-index:36;transform:translateX(106%);
+            transition:transform .26s cubic-bezier(.3,.7,.4,1);display:flex;flex-direction:column;
+            background:linear-gradient(#22140d,#140c08);border-left:2px solid #6b4227;
+            box-shadow:-10px 0 30px rgba(0,0,0,.55)}
+  #chatFull.open{transform:translateX(0)}
+  #chatFullHead{flex:0 0 42px;display:flex;align-items:center;gap:8px;padding:0 12px;font-size:12.5px;font-weight:800;
+                color:#ffdcaa;background:linear-gradient(#2a1710,#1c0f0a);border-bottom:1px solid #3a241a}
+  #chatFullHead button{margin-left:auto;background:#40251a;border:1px solid #6b3d26;border-radius:4px;color:#ffcf9a;
+                font-size:11px;font-weight:800;font-family:inherit;padding:5px 10px}
+  #chatFullHint{font-size:9.5px;font-weight:600;color:#9a7a5a}
+  #chatFullLog{flex:1 1 auto;overflow-y:auto;padding:10px 12px 18px;font-size:12.5px;line-height:1.65;color:#ecdcc4;touch-action:pan-y}
+  #chatFullLog .ln{padding:2px 0;border-bottom:1px solid rgba(90,56,38,.18);word-break:break-all}
+  #chatFullLog .ln.sys{color:#8a6f57;font-size:10.5px}
+
+  /* ── 기차 안내 (화면 중앙) ── */
+  #boardTag{position:absolute;left:0;top:0;transform:translate(-50%,-50%);z-index:4;pointer-events:none;
+            font-size:11px;font-weight:900;letter-spacing:-.3px;color:#5a2a10;white-space:nowrap;
+            text-shadow:0 1px 0 rgba(255,255,255,.65),0 0 6px rgba(255,236,190,.5)}
+  #trainMsg{position:absolute;left:50%;top:34%;transform:translate(-50%,-50%);z-index:9;pointer-events:none;
+            width:max-content;max-width:82%;text-align:center;background:rgba(24,13,8,.9);
+            border:2px solid #c8813c;border-radius:10px;padding:10px 14px;color:#ffe9c4;
+            font-size:12.5px;font-weight:800;line-height:1.45;box-shadow:0 8px 24px rgba(0,0,0,.55);
+            animation:trpop .32s ease-out}
+  #trainMsg span{display:block;margin-top:3px;font-size:10.5px;font-weight:700;color:#ffd98a}
+  @keyframes trpop{from{transform:translate(-50%,-40%) scale(.86);opacity:0}to{transform:translate(-50%,-50%) scale(1);opacity:1}}
 
   /* ── 무대 ── */
   #stage{position:relative;flex:1 1 auto;overflow:hidden;background:#100b08;touch-action:none}
@@ -92,15 +127,13 @@
          font-size:11px;font-weight:700;padding:8px 12px;font-family:inherit}
   #decoAct button.primary{background:#c8813c;color:#2a1408;border-color:#8a4f1e}
 
-  /* ── 채팅 ── */
-  #chatPanel{flex:0 0 196px;display:flex;flex-direction:column;background:linear-gradient(#20130d,#170d09);
-             border-top:2px solid #0a0604;box-shadow:inset 0 1px 0 #46281a;z-index:6}
+  /* ── 채팅 글 ── */
   #chatHead{flex:0 0 20px;padding:4px 11px 0;font-size:9.5px;font-weight:700;letter-spacing:.4px;color:#a98868;
             display:flex;align-items:center;gap:6px}
   #chatHint{font-weight:500;letter-spacing:-.1px;color:#7a5a44;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  #chatFold{margin-left:auto;background:transparent;border:0;color:#a98868;font-size:10px;font-family:inherit}
+  #chatFold{background:transparent;border:0;color:#a98868;font-size:10px;font-family:inherit}
   #log{flex:1 1 auto;overflow-y:auto;padding:5px 11px 2px;font-size:12px;line-height:1.6;
-       scrollbar-width:thin;color:#ecdcc4}
+       scrollbar-width:thin;color:#ecdcc4;touch-action:pan-y}
   #log::-webkit-scrollbar{width:4px}
   #log::-webkit-scrollbar-thumb{background:#5a3826}
   .ln{letter-spacing:-.2px}
@@ -179,6 +212,11 @@
   .facing button{flex:1;background:#e3d3b2;border:1.5px solid #b89468;border-radius:3px;color:#6b4a30;
                  font-size:11px;font-weight:800;padding:7px 0;font-family:inherit}
   .facing button.sel{background:#7a2418;border-color:#5a1a12;color:#ffe9c9}
+  .cutOpts{display:flex;flex-wrap:wrap;gap:10px;margin:2px 0 6px;font-size:10.5px;font-weight:800;color:#6b4a30;align-items:center}
+  .cutOpts label{display:flex;align-items:center;gap:4px}
+  .cutOpts input{accent-color:#7a2418;width:15px;height:15px}
+  .cutViews{display:flex;gap:5px;margin-bottom:6px}
+  .cutViews .btn{flex:1;height:34px;font-size:10.5px;padding:0 2px}
 
   /* ── 모달 ── */
   .modal{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;padding:16px;
@@ -303,21 +341,12 @@
     <div class="cnt soft hidden" id="cAiWrap">AI <b id="cAi">0</b></div>
   </div>
 
-  <div id="tools">
-    <button id="btnInvite" class="chip hidden">✨ 친구 초대하기</button>
-    <button id="btnDeco" class="chip hidden">🛋️ 방 꾸미기</button>
-    <button id="btnDojo" class="chip hidden">🐉 도감</button>
-    <button id="btnTicket" class="chip hidden">🎟️ 초대장</button>
-    <button id="btnBgm" class="chip hidden">🎵 BGM 업로드</button>
-    <button id="btnNotes" class="chip">📜 쪽지판</button>
-    <button id="btnRank" class="chip">⭐ 별 순위</button>
-    <button id="btnKick" class="chip hidden">🚪 강퇴</button>
-  </div>
-
   <div id="stage">
     <canvas id="game"></canvas>
     <div id="bubbles"></div>
     <div id="toast"></div>
+    <div id="boardTag">📜 메모장</div>
+    <div id="trainMsg" class="hidden">🚂 기차가 지나가요!<span>창밖 기차를 터치하면 별을 받을 수 있어요 ⭐</span></div>
     <div id="pad">
       <div class="key blank"></div><div class="key" data-dir="up">▲</div><div class="key blank"></div>
       <div class="key" data-dir="left">◀</div><div class="key blank"></div><div class="key" data-dir="right">▶</div>
@@ -335,22 +364,42 @@
   </div>
 
   <div id="chatPanel">
-    <div id="chatHead">최근 채팅 <span id="chatHint">· 아래에 적으면 머리 위에 말풍선이 떠요</span>
-      <button id="chatFold">접기</button></div>
-    <div id="log"><div class="ln sys" id="ph">아직 대화가 없어요. 먼저 인사해 볼까요?</div></div>
-    <div id="emoRow">
-      <span>감정 표현</span>
-      <button class="emo" data-e="❤️">❤️</button>
-      <button class="emo" data-e="👋">👋</button>
-      <button class="emo" data-e="🎵">🎵</button>
-      <button class="emo" data-e="😮">😮</button>
+    <div id="chatMain">
+      <div id="chatHead">최근 채팅 <span id="chatHint">· 아래에 적으면 머리 위에 말풍선이 떠요</span>
+        <button id="chatOpen">전체</button>
+        <button id="chatFold">접기</button></div>
+      <div id="log"><div class="ln sys" id="ph">아직 대화가 없어요. 먼저 인사해 볼까요?</div></div>
+      <div id="emoRow">
+        <span>감정 표현</span>
+        <button class="emo" data-e="❤️">❤️</button>
+        <button class="emo" data-e="👋">👋</button>
+        <button class="emo" data-e="🎵">🎵</button>
+        <button class="emo" data-e="😮">😮</button>
+      </div>
+      <div id="inputRow">
+        <input id="msg" maxlength="120" placeholder="메시지를 입력하세요…" autocomplete="off">
+        <button id="send">전송</button>
+      </div>
+      <div id="chatPad"></div>
     </div>
-    <div id="inputRow">
-      <input id="msg" maxlength="120" placeholder="메시지를 입력하세요…" autocomplete="off">
-      <button id="send">전송</button>
+    <div id="rail">
+      <button id="btnChar" class="rbtn"><i>🎭</i><b>캐릭터</b></button>
+      <button id="btnRank" class="rbtn"><i>⭐</i><b>순위</b></button>
+      <button id="btnNotes" class="rbtn"><i>📜</i><b>메모장</b></button>
+      <button id="btnInvite" class="rbtn hidden"><i>✨</i><b>친구초대</b></button>
+      <button id="btnDeco" class="rbtn hidden"><i>🛋️</i><b>꾸미기</b></button>
+      <button id="btnTicket" class="rbtn hidden"><i>🎟️</i><b>초대장</b></button>
+      <button id="btnKick" class="rbtn hidden"><i>🚪</i><b>강퇴</b></button>
+      <button id="btnAdmin" class="rbtn hidden"><i>⚙️</i><b>관리</b></button>
     </div>
-    <div id="chatPad"></div>
   </div>
+</div>
+
+<!-- 전체 채팅 (최근 채팅 글을 왼쪽으로 스와이프하면 열린다) -->
+<div id="chatFull">
+  <div id="chatFullHead">🐾 전체 채팅 <span id="chatFullHint">오른쪽으로 스와이프하면 닫혀요</span>
+    <button id="chatFullClose">닫기</button></div>
+  <div id="chatFullLog"></div>
 </div>
 
 <!-- 로그인 -->
@@ -418,9 +467,20 @@
 
     <div id="tab-cut" class="hidden">
       <input type="file" id="cutIn" accept="image/*" hidden>
-      <div class="guide">[캐릭터이미지]의 배경이 투명하거나 단색이면 깔끔한 캐릭터가 돼요.<br>그림이 바라보는 방향을 골라 주세요 — 월드에서 왼쪽·오른쪽 이동과 정확히 맞춰집니다.</div>
+      <input type="file" id="cutLeftIn" accept="image/*" hidden>
+      <input type="file" id="cutRightIn" accept="image/*" hidden>
+      <div class="guide">[캐릭터이미지]의 배경이 투명하거나 단색이면 깔끔한 캐릭터가 돼요.<br>1장만 넣으면 그림이 바라보는 방향을 골라 주세요. 3장을 넣으면 서 있을 때·왼쪽·오른쪽 이동에 각각 맞춰 보여요.</div>
       <div class="prevBox"><canvas id="cutPrev" width="130" height="196"></canvas></div>
-      <div class="facing">
+      <div class="cutOpts">
+        <label><input type="checkbox" id="cutMulti"> 3장(앞·왼쪽·오른쪽)</label>
+        <label><input type="checkbox" id="cutDot"> 2D 도트 필터</label>
+      </div>
+      <div class="cutViews hidden" id="cutViews">
+        <button class="btn ghost" id="cutFrontBtn">[앞면]</button>
+        <button class="btn ghost" id="cutLeftBtn">[왼쪽면]</button>
+        <button class="btn ghost" id="cutRightBtn">[오른쪽면]</button>
+      </div>
+      <div class="facing" id="cutFacing">
         <button id="faceR" class="sel">오른쪽 보기</button>
         <button id="faceL">왼쪽 보기</button>
       </div>
@@ -533,6 +593,96 @@
 </div>
 
 <input type="file" id="bgmFile" accept="audio/*" hidden>
+
+<!-- 내 캐릭터 · 캐릭터 변경 · 탈퇴 -->
+<div id="me" class="modal hidden">
+  <div class="paper">
+    <p class="modalTitle">🎭 내 캐릭터</p>
+    <p class="modalSub" id="meNick"></p>
+    <button class="btn" id="meChange">🎭 캐릭터 변경</button>
+    <button class="btn ghost" id="meLogout" style="margin-top:6px">로그아웃</button>
+    <button class="btn" id="meDelete" style="margin-top:6px;background:#a8321f;color:#fff6e4;box-shadow:inset 0 -3px 0 #7a2014">🗑️ 계정 삭제(탈퇴)</button>
+    <p class="tiny" id="meNote">하쿠는 원래 하쿠 모습으로 고정되어 있어요.</p>
+    <div class="row2"><button class="btn ghost" id="meClose">닫기</button></div>
+  </div>
+</div>
+
+<!-- 하쿠 관리 : 별 수치 · 이용자 -->
+<div id="admin" class="modal hidden">
+  <div class="paper">
+    <p class="modalTitle">⚙️ 하쿠 관리</p>
+    <p class="modalSub">별 수치를 고치거나 초기화하고, 가입한 모든 이용자를 보고 계정을 지울 수 있어요.</p>
+    <div class="tabs">
+      <button data-atab="stars" class="sel">⭐ 별</button>
+      <button data-atab="users">👥 이용자</button>
+      <button data-atab="bots">🐾 소환</button>
+      <button data-atab="invites">🎟️ 초대</button>
+      <button data-atab="new">➕ 캐릭터</button>
+    </div>
+    <div id="atab-stars">
+      <div class="list" id="starAdminList"></div>
+    </div>
+    <div id="atab-users" class="hidden">
+      <div class="list" id="userAdminList"></div>
+    </div>
+    <div id="atab-bots" class="hidden">
+      <p class="modalSub" style="margin-bottom:6px">하쿠 테스트 소환·이솜이 소환한 캐릭터 모두 여기서 내릴 수 있어요.</p>
+      <div class="list" id="botAdminList"></div>
+    </div>
+    <div id="atab-invites" class="hidden">
+      <p class="modalSub" style="margin-bottom:6px">하쿠가 만든 초대장과 이솜이 만든 초대장이 함께 보여요.</p>
+      <div class="list" id="invAdminList"></div>
+    </div>
+    <div id="atab-new" class="hidden">
+      <p class="modalSub" style="margin-bottom:6px">사진을 넣으면 배경을 지우고 캐릭터로 등록해요. 등록하면 이솜의 [✨ 친구 초대하기] 카드에 바로 나타나요.</p>
+      <input type="file" id="newImgIn" accept="image/*" hidden>
+      <input type="file" id="newLeftIn" accept="image/*" hidden>
+      <input type="file" id="newRightIn" accept="image/*" hidden>
+      <div class="prevBox" style="min-height:124px"><canvas id="newPrev" width="120" height="150"></canvas></div>
+      <div class="cutOpts">
+        <label><input type="checkbox" id="newMulti"> 3장(앞·왼쪽·오른쪽)</label>
+        <label><input type="checkbox" id="newDot"> 2D 도트 필터</label>
+      </div>
+      <div class="cutViews hidden" id="newViews">
+        <button class="btn ghost" id="newFrontBtn">[앞면]</button>
+        <button class="btn ghost" id="newLeftBtn">[왼쪽면]</button>
+        <button class="btn ghost" id="newRightBtn">[오른쪽면]</button>
+      </div>
+      <button class="btn" id="newImgBtn">[캐릭터이미지 선택]</button>
+      <div class="facing"><button id="newFaceR" class="sel">오른쪽 보기</button><button id="newFaceL">왼쪽 보기</button></div>
+      <div class="faceCtl">
+        <div class="r"><span>크기</span><input id="newScale" type="range" min="60" max="160" value="100"><i class="v" id="newScaleV">100</i></div>
+      </div>
+      <div class="adminRow">
+        <input id="newCharName" placeholder="이름" style="width:96px;height:30px;text-align:left;padding:0 6px">
+        <label style="flex:0 0 auto;font-size:10px">별</label>
+        <input id="newCharCost" type="number" min="0" max="99" value="5">
+      </div>
+      <button class="btn" id="newCharAdd">이 캐릭터 추가</button>
+      <div class="tiny" id="newCharMsg">배경이 투명하거나 단색인 그림이 깔끔해요</div>
+    </div>
+    <div class="row2">
+      <button class="btn ghost" id="adminDojo">🐉 도감</button>
+      <button class="btn ghost" id="adminBgm">🎵 BGM</button>
+    </div>
+    <div class="row2">
+      <button class="btn ghost" id="adminRefresh">🔄 새로고침</button>
+      <button class="btn ghost" id="adminClose">닫기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 확인창 (실수 방지 1회) -->
+<div id="confirm" class="modal hidden">
+  <div class="paper">
+    <p class="modalTitle" id="cfTitle">삭제할까요?</p>
+    <p class="modalSub" id="cfBody"></p>
+    <div class="row2">
+      <button class="btn ghost" id="cfNo">취소</button>
+      <button class="btn" id="cfYes" style="background:#a8321f;color:#fff6e4;box-shadow:inset 0 -3px 0 #7a2014">삭제</button>
+    </div>
+  </div>
+</div>
 
 <script>__SPRITES__</script>
 <script>__MAP__</script>

@@ -145,14 +145,19 @@ function buildMap(W, H, FLOOR_Y) {
       P(X + Math.round(pw2 / 2), Y + 1, '#c44132');
       if (i % 3 === 0) R(X + 3, Y + 9, pw2 - 10, 1, 'rgba(80,50,30,.12)');
     });
-    /* 작은 제목 패 */
-    R(bx + 16, by - 16, bw - 32, 12, '#3b2416');
-    R(bx + 17, by - 15, bw - 34, 1, '#6b4527');
-    g.fillStyle = '#f0dcae';
-    g.font = '700 7px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
-    g.textAlign = 'center';
-    g.fillText('쪽지판', bx + bw / 2, by - 7);
-    areas.board = { x: bx - 6, y: by - 18, w: bw + 12, h: bh + 24 };
+    /* 이름표 : 밝고 크게 — 한눈에 '메모장'으로 보이게 */
+    ell(bx + bw / 2, by - 26, 48, 6, 'rgba(255,220,150,.20)');
+    R(bx - 20, by - 41, bw + 40, 32, '#2a160c');
+    R(bx - 18, by - 39, bw + 36, 28, '#f3d79a');
+    R(bx - 17, by - 38, bw + 34, 26, '#fff2cc');
+    R(bx - 17, by - 38, bw + 34, 1, '#fffdf0');
+    R(bx - 17, by - 13, bw + 34, 1, '#e2c084');
+    R(bx - 18, by - 39, 2, 28, '#c9a25e');
+    R(bx + bw + 16, by - 39, 2, 28, '#c9a25e');
+    /* 이름 글자는 화면 좌표(#boardTag)에서 또렷하게 얹는다 */
+    g.fillStyle = 'rgba(255,255,255,.35)';
+    g.fillRect(bx - 2, by - 33, 6, 16);
+    areas.board = { x: bx - 8, y: by - 36, w: bw + 16, h: bh + 42 };
   })();
 
   /* ══ 목욕탕 나무 약탕패 ══ */

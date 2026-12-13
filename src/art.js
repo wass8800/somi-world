@@ -169,6 +169,75 @@ function spriteOf(prof) {
   return { cv, w: s.w, h: s.h, face: s.face };
 }
 
+/* ── 그림 한 장 → 그릴 수 있는 레코드 (앞·왼·오른쪽 3장 모드에서 쓴다) ── */
+const IMGREC = new Map();
+function imgRec(src) {
+  if (!src) return null;
+  const key = (src.length || 0) + '|' + src.slice(-28);
+  let rec = IMGREC.get(key);
+  if (rec) return rec;
+  rec = { cv: null, w: 100, h: 196, face: null, noFlip: true };
+  IMGREC.set(key, rec);
+  const img = new Image();
+  img.onload = () => {
+    const cv = mk(img.width, img.height);
+    const c = cv.getContext('2d');
+    c.imageSmoothingEnabled = false;
+    c.drawImage(img, 0, 0);
+    rec.cv = cv; rec.w = img.width; rec.h = img.height;
+  };
+  img.src = src;
+  return rec;
+}
+
+/* prof 를 이동 방향에 맞는 그림으로 : 3장이 있으면 앞·왼·오른쪽을 골라 쓴다 */
+function spriteOfDir(prof, dir) {
+  if (prof && prof.kind === 'cut' && (prof.left || prof.right)) {
+    const src = dir === 'left' ? (prof.left || prof.img) : dir === 'right' ? (prof.right || prof.img) : prof.img;
+    return imgRec(src);
+  }
+  return spriteOf(prof);
+}
+
+/* ── 2D 도트 필터 : 작게 줄였다가 픽셀 단위로 되살리고 색을 줄인 뒤 얇은 외곽선 ── */
+function dotify(cv) {
+  const targetH = 64;
+  const k = Math.max(1, Math.round(cv.height / targetH));
+  const w = Math.max(1, Math.round(cv.width / k)), h = Math.max(1, Math.round(cv.height / k));
+  const small = mk(w, h);
+  const sc = small.getContext('2d');
+  sc.imageSmoothingEnabled = true;
+  sc.drawImage(cv, 0, 0, w, h);
+  const sid = sc.getImageData(0, 0, w, h);
+  const sd = sid.data;
+  for (let i = 0; i < sd.length; i += 4) {
+    if (sd[i + 3] < 60) { sd[i + 3] = 0; continue; }
+    for (let c = 0; c < 3; c++) sd[i + c] = Math.round(sd[i + c] / 26) * 26;
+    sd[i + 3] = 255;
+  }
+  sc.putImageData(sid, 0, 0);
+  const out = mk(cv.width, cv.height);
+  const oc = out.getContext('2d');
+  oc.imageSmoothingEnabled = false;
+  oc.drawImage(small, 0, 0, w, h, 0, 0, out.width, out.height);
+  /* 얇은 외곽선 */
+  const W = out.width, H = out.height;
+  const id = oc.getImageData(0, 0, W, H);
+  const d = id.data;
+  const solid = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) solid[i] = d[i * 4 + 3] > 70 ? 1 : 0;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (solid[i]) continue;
+      const near = (x > 0 && solid[i - 1]) || (x < W - 1 && solid[i + 1]) || (y > 0 && solid[i - W]) || (y < H - 1 && solid[i + W]);
+      if (near) { d[i * 4] = 26; d[i * 4 + 1] = 18; d[i * 4 + 2] = 14; d[i * 4 + 3] = 235; }
+    }
+  }
+  oc.putImageData(id, 0, 0);
+  return out;
+}
+
 /* ── 얼굴 합성 : 사진 얼굴을 SD 얼굴 자리에 (adj 로 위치·크기 미세 조정) ── */
 function composeFace(kit, photo, adj) {
   adj = adj || {};
@@ -294,15 +363,24 @@ function sleepCanvas(spr) {
     if (c.roundRect) c.roundRect(ex, ey, ew, eh, Math.max(2, eh * 0.4));
     else c.rect(ex, ey, ew, eh);
     c.fill();
-    /* 눈꺼풀 */
-    const ly = ey + eh * 0.62;
-    c.fillStyle = '#4a3038';
-    const lw = Math.max(3, ew * 0.26);
-    const gap = ew * 0.16;
-    c.fillRect(ex + ew / 2 - gap / 2 - lw, ly, lw, 1);
-    c.fillRect(ex + ew / 2 + gap / 2, ly, lw, 1);
-    c.fillRect(ex + ew / 2 - gap / 2 - lw, ly + 1, 1, 1);
-    c.fillRect(ex + ew / 2 + gap / 2 + lw - 1, ly + 1, 1, 1);
+    /* 편안히 감은 눈 : ◡ ◡ */
+    const ly = ey + eh * 0.60;
+    const lw = Math.max(4, ew * 0.30);
+    const gap = ew * 0.14;
+    const eye = (cx) => {
+      c.strokeStyle = '#4a3038';
+      c.lineWidth = 1.3;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(cx - lw / 2, ly - 1.2);
+      c.quadraticCurveTo(cx, ly + 2.0, cx + lw / 2, ly - 1.2);
+      c.stroke();
+      c.fillStyle = 'rgba(120,80,80,.30)';
+      c.fillRect(Math.round(cx - lw / 2), Math.round(ly + 1), 1, 1);
+      c.fillRect(Math.round(cx + lw / 2), Math.round(ly + 1), 1, 1);
+    };
+    eye(ex + ew / 2 - gap / 2 - lw / 2);
+    eye(ex + ew / 2 + gap / 2 + lw / 2);
     /* 입 (작게) */
     c.fillStyle = 'rgba(190,110,110,.75)';
     c.fillRect(ex + ew / 2 - 2, ey + eh * 0.78, 4, 1);
@@ -436,26 +514,47 @@ function buildSky(w, h, si) {
       R(mx - len / 2 + wob, y, len, 1, 'rgba(244,242,208,' + (0.24 - (y - hy) / h * 0.12).toFixed(3) + ')');
     }
   }
+  /* 바다 위 기찻길(선로) — 창밖에 또렷하게 보이도록 크게 */
+  R(0, hy - 3, w, 1, 'rgba(160,190,220,.55)');
+  R(0, hy - 2, w, 3, '#26374a');
+  R(0, hy + 1, w, 2, '#101a26');
+  for (let x = 0; x < w; x += 7) R(x, hy + 2, 3, 1, '#40586f');
+  /* 다리 기둥 */
+  for (let x = 6; x < w; x += 34) R(x, hy + 3, 3, Math.max(6, Math.round((h - hy) * 0.26)), '#16222f');
   /* 먼 기슭 + 불빛 */
   for (let i = 0; i < 7; i++) {
     const bx = 8 + i * (w / 7) + rnd(i) * 6;
     const bw = 8 + Math.round(rnd(i + 3) * 10);
     const bh = 3 + Math.round(rnd(i + 7) * 7);
-    R(bx, hy - bh, bw, bh, phase === 'night' ? '#101a26' : 'rgba(50,60,80,.6)');
-    if (i % 2 === 0 && phase !== 'day') R(bx + 2, hy - Math.round(bh / 2), 1, 1, '#ffc978');
+    R(bx, hy - 4 - bh, bw, bh, phase === 'night' ? '#101a26' : 'rgba(50,60,80,.6)');
+    if (i % 2 === 0 && phase !== 'day') R(bx + 2, hy - 3 - Math.round(bh / 2), 1, 1, '#ffc978');
   }
-  /* 바다 위 기차 */
+  /* 바다 위 기차 : 멀리 지나가는 작은 기차 (크게 지나가는 기차는 이벤트로 따로 그린다) */
   if (phase !== 'day') {
-    const tx = 12, ty = hy + 4;
-    R(tx - 2, ty + 9, w - 26, 1, 'rgba(140,160,180,.35)');
-    for (let car = 0; car < Math.floor((w - 26) / 26); car++) {
-      const cx0 = tx + car * 26;
-      R(cx0, ty, 23, 10, '#141e2c');
-      R(cx0, ty, 23, 1, '#2a3a4e');
-      for (let k = 0; k < 4; k++) R(cx0 + 3 + k * 5, ty + 3, 3, 3, '#ffd27a');
-      R(cx0 + 2, ty + 8, 19, 1, '#0a1119');
+    const carW = Math.round(Math.min(26, Math.max(18, w / 9)));
+    const carH = 12;
+    const ty = hy - carH - 3;
+    const off = Math.round(Math.sin(si * 1.7) * 8) - 4;
+    for (let car = 0; car < 9; car++) {
+      const cx0 = off + car * (carW + 2);
+      if (cx0 > w) break;
+      R(cx0, ty, carW, carH, '#141e2c');
+      R(cx0 - 1, ty - 2, carW + 2, 2, '#22303f');
+      R(cx0, ty, carW, 1, '#33465c');
+      for (let k = 0; k < 3; k++) R(cx0 + 2 + k * Math.round(carW / 3), ty + 3, Math.round(carW / 3) - 2, 4, 'rgba(255,214,138,.90)');
+      R(cx0 + 2, ty + carH - 3, carW - 4, 1, '#070d14');
+      R(cx0 + 3, ty + carH, 2, 1, '#0a1119');
+      R(cx0 + carW - 5, ty + carH, 2, 1, '#0a1119');
     }
-    R(tx - 4, ty + 2, 2, 3, '#fff3c4');
+    /* 기차 앞 불빛 */
+    const hx = off + 9 * (carW + 2) - 2;
+    if (hx < w + 10) {
+      const g2r = g.createRadialGradient(hx, ty + 6, 1, hx, ty + 6, 14);
+      g2r.addColorStop(0, 'rgba(255,247,205,.9)');
+      g2r.addColorStop(1, 'rgba(255,220,140,0)');
+      g.fillStyle = g2r;
+      g.beginPath(); g.arc(hx, ty + 6, 14, 0, 7); g.fill();
+    }
   }
   /* 비 / 눈 : 하늘색만 살짝 어둡게 */
   if (wx !== 'none') {
