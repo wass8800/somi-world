@@ -1,2 +1,6 @@
 dist/worker-reset.js
+dist/worker-debug.js
+dist/worker-final.js
+dist/worker-reset-final.js
+.backup-before-v2/
 __pycache__/
