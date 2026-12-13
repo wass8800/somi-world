@@ -10,7 +10,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/ws") {
-      const id = env.AGIT_ROOM.idFromName("sen-chihiro-agit");
+      const id = env.AGIT_ROOM.idFromName("sen-chihiro-agit-main");
       return env.AGIT_ROOM.get(id).fetch(request);
     }
     if (url.pathname === "/" || url.pathname === "/index.html") {
