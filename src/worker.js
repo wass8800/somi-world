@@ -28,7 +28,7 @@ const AI_CHARS = { asrarada: { name: '아스라다', desc: '하늘색 ㅁ 피클
 /* 하쿠가 다실을 돌아다니며 차례대로 알려 주는 이용 방법·규칙·팁 (순환 · 중복 없음) */
 const HAKU_TIPS = [
   '다실 바닥에 떨어지는 별을 주워서 모아 봐!',
-  '별이 5개 모이면 오른쪽 문으로 바깥 온천 거리에 나갈 수 있어!',
+  '별이 3개 모이면 오른쪽 문으로 바깥 온천 거리에 언제든 나갈 수 있어!',
   '바깥엔 무서운 그림자 요괴가 있으니 금빛 안전 구역으로 피하렴.',
   '바깥 다리 위에 가끔 뜨는 황금 별은 무려 별 3개짜리야!',
   '별을 모으면 [스킬]에서 가구로 방을 꾸미거나 친구를 부를 수 있어.',
@@ -91,9 +91,8 @@ const SOLIDS = [
 const FURN_SOLID = { cushion: [70, 30], table: [150, 40], plant: [44, 26], shelf: [108, 32], lamp: [26, 22], bear: [34, 20], drawers: [96, 30], snack: [98, 34], dragon: [52, 26], footbath: [98, 30] };
 /* 바깥 맵(밤의 온천 거리) 경계 */
 const OUT = { minX: 46, maxX: 2274, minY: 452, maxY: 1216, W: 2320, H: 1260 };
-const OUT_RULES = { gate: 5, dailyCap: 20, normal: 18, gold: 2, max: 20, respawnMs: 15000 };
-/* 하루에 바깥으로 나갈 수 있는 횟수 (하쿠는 제한 없음) */
-const OUT_TRIPS_MAX = 2;
+const OUT_RULES = { gate: 3, dailyCap: 20, normal: 18, gold: 2, max: 20, respawnMs: 15000 };
+/* 외출 횟수 제한은 v13 에서 없어졌다 (별 3개 이상이면 언제든 재입장, 하루 무제한) */
 const OUT_ENTRY = { x: 1160, y: 1072 };   /* 바깥으로 나왔을 때 서는 자리 (다실 입구 문 앞) */
 
 export default {
@@ -780,11 +779,11 @@ export class AgitRoom {
       you: { nick, prof, x, y, role, stars: row ? row.stars : 0 },
       tut: row ? (role === "haku" || role === "ai" ? 1 : row.tut) : 1,
       rel: row ? row.rel : "",
-      outBan: row ? row.out_ban : 0,
+      outBan: 0,
       outGain: row ? row.out_gain : 0,
       outDay: row ? row.out_day : "",
-      outTrips: row ? (row.out_trip_day === this.kstDay(Date.now()) ? row.out_trips : 0) : 0,
-      outTripMax: OUT_TRIPS_MAX,
+      outTrips: 0,
+      outTripMax: 0,
       players: this.roster(),
       bots: this.botListFor(a),
       chat: this.recentChat(this.zoneOfNick(nick)),
@@ -1383,24 +1382,19 @@ export class AgitRoom {
     /* ── v6 : 바깥(밤의 온천 거리) 나가기 · 돌아오기 ── */
     if (m.t === "out_enter") {
       if (role === "ai") return;
-      const cur = sql.exec("SELECT COALESCE(stars,0) AS stars, COALESCE(out_ban,0) AS ban, COALESCE(out_gain,0) AS gain, COALESCE(out_day,'') AS day, COALESCE(out_trips,0) AS trips, COALESCE(out_trip_day,'') AS tripDay FROM players WHERE nick = ?", nick).toArray()[0];
+      const cur = sql.exec("SELECT COALESCE(stars,0) AS stars, COALESCE(out_gain,0) AS gain, COALESCE(out_day,'') AS day FROM players WHERE nick = ?", nick).toArray()[0];
       if (!cur) return;
       const today = this.kstDay(Date.now());
       let gain = cur.day === today ? cur.gain : 0;
-      let trips = cur.tripDay === today ? cur.trips : 0;
+      /* 별 3개 이상이면 횟수 제한 없이 언제든 나간다 (하쿠는 별 조건도 없음) */
       if (role !== "haku") {
-        if (cur.ban && cur.ban > Date.now()) return this.send(ws, { t: "out_ban", ban: cur.ban });
         if ((cur.stars || 0) < OUT_RULES.gate) return this.send(ws, { t: "err", code: "stars", need: OUT_RULES.gate, have: cur.stars || 0 });
-        /* 하루 2회까지 : 오늘 다 썼으면 나가지 못한다 (자정에 저절로 초기화) */
-        if (trips >= OUT_TRIPS_MAX) return this.send(ws, { t: "out_limit", trips, max: OUT_TRIPS_MAX });
-        trips += 1;
       }
-      sql.exec("UPDATE players SET zone = 'out', out_gain = ?, out_day = ?, out_trips = ?, out_trip_day = ? WHERE nick = ?", gain, today, trips, today, nick);
-      this.send(ws, { t: "out_trips", trips, max: OUT_TRIPS_MAX });
+      sql.exec("UPDATE players SET zone = 'out', out_gain = ?, out_day = ?, out_ban = 0 WHERE nick = ?", gain, today, nick);
       const list = this.ensureOutStars();
       /* 나를 뺀 모두에게 '바깥으로 나왔다'를 알린다 — 같은 장면(zone)에 있는 사람끼리만 서로 보인다 */
       this.zoneAnnounce(nick, "out", { x: OUT_ENTRY.x, y: OUT_ENTRY.y, dir: "down" }, ws);
-      this.send(ws, { t: "out_state", zone: "out", list, stars: cur.stars || 0, ban: cur.ban || 0, players: this.roster(), chat: this.recentChat("out") });
+      this.send(ws, { t: "out_state", zone: "out", list, stars: cur.stars || 0, ban: 0, players: this.roster(), chat: this.recentChat("out") });
       this.send(ws, { t: "out_stars", list });
       return;
     }
@@ -1416,13 +1410,12 @@ export class AgitRoom {
       if (role === "haku") return;   /* 하쿠는 깎이지 않는다 */
       const hits = Math.max(1, Math.min(9, Number(m.hits) || 1));
       const stars = Math.max(0, (cur.stars || 0) - 1);
-      const rescue = hits >= 3 || stars <= 0;
-      const ban = rescue ? this.nextKstMidnight() : 0;
+      const rescue = hits >= 3 || stars <= 0;   /* 3번 닿거나 별 0개 → 다실로 강제 귀환 (재입장 금지 없음) */
       if (rescue) {
-        sql.exec("UPDATE players SET stars = ?, zone = '', out_ban = ? WHERE nick = ?", stars, ban, nick);
+        sql.exec("UPDATE players SET stars = ?, zone = '', out_ban = 0 WHERE nick = ?", stars, nick);
         this.zoneAnnounce(nick, "", null, ws);
-        this.send(ws, { t: "out_rescue", total: stars, ban });
-        this.send(ws, { t: "out_state", zone: "in", list: this.outList(), stars, ban, players: this.roster(), chat: this.recentChat("") });
+        this.send(ws, { t: "out_rescue", total: stars, ban: 0 });
+        this.send(ws, { t: "out_state", zone: "in", list: this.outList(), stars, ban: 0, players: this.roster(), chat: this.recentChat("") });
       } else {
         sql.exec("UPDATE players SET stars = ? WHERE nick = ?", stars, nick);
         this.send(ws, { t: "out_hit_ok", total: stars, hits });
@@ -1679,6 +1672,14 @@ export class AgitRoom {
       if (role !== "haku") return;
       const list = sql.exec("SELECT code, by, ts, used, used_by, revoked, refunded, expires FROM invites ORDER BY ts DESC LIMIT 40").toArray();
       this.send(ws, { t: "admin_invites", list });
+      return;
+    }
+
+    /* ── 하쿠 : 채팅 전체 비우기 (다실·바깥 모든 접속자 화면에서 즉시 지운다) ── */
+    if (m.t === "chat_clear") {
+      if (role !== "haku") return this.send(ws, { t: "err", code: "protect" });
+      sql.exec("DELETE FROM chat");
+      this.broadcast({ t: "chat_clear" });
       return;
     }
 

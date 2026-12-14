@@ -41,7 +41,8 @@ const S = {
   /* v6 */
   scene: 'in', outStars: [], outBan: 0, outHits: 0, outInv: 0, outGain: 0, outDay: '',
   posIn: null, yokai: [], tut: 1, tutRel: '', tutKind: '', tutStep: 0, tutPreview: false,
-  outFx: [], outPop: null, outFlash: 0, outTrips: 0, outTripMax: 2, starRules: null, starStats: null,
+  outFx: [], outPop: null, outFlash: 0, outTrips: 0, outTripMax: 0, starRules: null, starStats: null,
+  outKnock: null, outLock: 0, shakeT0: 0, shakeDur: 0, shakeAmp: 0,
   tutTimers: [], joy: { x: 0, y: 0, on: false }, joyId: null, secretSeen: [], photoData: '', sleepDrag: null
 };
 window.__somi = S;
@@ -80,9 +81,11 @@ function camera() {
   S.cam.x += (tx - S.cam.x) * 0.14;
   S.cam.y += (ty - S.cam.y) * 0.14;
 }
-const sx = (wx) => (wx - S.cam.x) * ZOOM;
+/* 화면 흔들림(카메라 셰이크) : 순간마다 sx/sy 가 더해지는 미세 오프셋 */
+let SHX = 0, SHY = 0;
+const sx = (wx) => (wx - S.cam.x) * ZOOM + SHX;
 
-const sy = (wy) => (wy - S.cam.y) * ZOOM;
+const sy = (wy) => (wy - S.cam.y) * ZOOM + SHY;
 S.sx = sx; S.sy = sy;
 Object.defineProperty(S, 'zoom', { get: () => ZOOM });
 
@@ -304,11 +307,11 @@ function onMsg(m) {
       /* v6 : 오프닝 튜토리얼 상태 */
       S.tut = (typeof m.tut === 'number') ? m.tut : 1;
       S.tutRel = m.rel || '';
-      S.outBan = Number(m.outBan) || 0;
+      S.outBan = 0;   /* v13 : 자정까지 재입장 금지 폐지 */
       S.outGain = Number(m.outGain) || 0;
       S.outDay = m.outDay || '';
-      S.outTrips = Number(m.outTrips) || 0;
-      S.outTripMax = Number(m.outTripMax) || 2;
+      S.outTrips = 0;
+      S.outTripMax = 0;
       if (m.meta && m.meta.starRules) S.starRules = m.meta.starRules;
       S.scene = 'in';
       S.outStars = [];
@@ -385,6 +388,16 @@ function onMsg(m) {
       if ((m.zone || '') !== (S.scene === 'out' ? 'out' : '')) break;
       p.tx = m.x; p.ty = m.y; p.dir = m.d || p.dir; p.walking = !!m.w;
       if (Math.abs(p.rx - m.x) > 90 || Math.abs(p.ry - m.y) > 90) { p.rx = m.x; p.ry = m.y; }
+      break;
+    }
+    case 'chat_clear': {
+      /* 하쿠의 [🗑️ 채팅 비우기] : 모든 접속자의 채팅창을 즉시 깨끗하게 */
+      S.chat = [];
+      S.players.forEach((p) => { p.bubble = null; });
+      S.bots.forEach((b) => { b.bubble = null; });
+      if (S.me) S.me.bubble = null;
+      renderChat();
+      toast('🧹 채팅을 모두 비웠어요');
       break;
     }
     case 'chat': {
@@ -685,7 +698,7 @@ function onMsg(m) {
       if (Array.isArray(m.players)) applyRoster(m.players);
       if (Array.isArray(m.chat)) { S.chat = m.chat; renderChat(); }
       if (typeof m.stars === 'number') setStars(m.stars, true);
-      if (m.ban) S.outBan = m.ban;
+      S.outBan = 0;
       if (m.zone === 'out') { if (S.scene !== 'out') enterOutScene(); }
       else if (S.scene === 'out') leaveOutScene(true);
       paintOutHud();
@@ -700,25 +713,24 @@ function onMsg(m) {
       break;
     case 'out_rescue':
       if (typeof m.total === 'number') setStars(m.total, true);
-      S.outBan = Number(m.ban) || S.outBan;
+      S.outBan = 0;
       outRescued();
       break;
     case 'out_cap':
       toast('오늘 바깥에서 모을 수 있는 별을 다 모았어요 (하루 20개)');
       break;
     case 'out_ban':
-      S.outBan = Number(m.ban) || S.outBan;
-      toast('오늘은 밖에 나갈 수 없어요. 내일 다시 오자.');
+      S.outBan = 0;
+      toast('지금은 언제든 바깥에 나갈 수 있어요.');
       break;
     case 'out_limit':
-      S.outTrips = Number(m.trips) || (S.outTripMax || 2);
-      S.outTripMax = Number(m.max) || 2;
-      hakuSay('오늘은 바깥에 다녀올 수 있는 횟수(하루 2회)를 모두 썼어. 내일 다시 도전해 봐!', 5600);
-      toast('오늘은 바깥에 다녀올 수 있는 횟수(하루 2회)를 모두 썼어요. 내일 다시 도전해 봐요!');
+      S.outTrips = 0;
+      S.outTripMax = 0;
+      toast('지금은 횟수 제한 없이 언제든 나갈 수 있어요.');
       break;
     case 'out_trips':
-      S.outTrips = Number(m.trips) || 0;
-      S.outTripMax = Number(m.max) || 2;
+      S.outTrips = 0;
+      S.outTripMax = 0;
       break;
     case 'tut_reset':
       S.tut = 0;
@@ -990,7 +1002,11 @@ function update(dt, now) {
   if (!me || me.sleeping) { updateBots(dt, now); scheduleTrain(now); return; }
   let vx = 0, vy = 0;
   let analog = 1;
-  if (S.joy.on) {
+  const knockLock = !!(S.outLock && now < S.outLock);
+  if (knockLock) {
+    /* 넉백 직후 짧은 경직 : 입력을 받지 않아 밀려나는 모습이 그대로 보인다 */
+    vx = 0; vy = 0;
+  } else if (S.joy.on) {
     /* 360도 가상 조이스틱 : 기울인 방향으로 그대로 */
     const jm = Math.hypot(S.joy.x, S.joy.y);
     vx = S.joy.x; vy = S.joy.y;
@@ -1008,7 +1024,7 @@ function update(dt, now) {
     moveBy(me, (vx / len) * speed * analog * dt, (vy / len) * speed * analog * dt);
     me.dir = Math.abs(vx) > Math.abs(vy) ? (vx < 0 ? 'left' : 'right') : (vy < 0 ? 'up' : 'down');
     me.walking = true;
-  } else if (S.target) {
+  } else if (S.target && !knockLock) {
     const dx = S.target.x - me.x, dy = S.target.y - me.y;
     const d = Math.hypot(dx, dy);
     if (d < 3) { S.target = null; me.walking = false; }
@@ -1027,6 +1043,7 @@ function update(dt, now) {
   } else me.walking = false;
 
   separate(me, dt);
+  updateKnock(now);
   me.rx = me.x; me.ry = me.y;
 
   /* 출입문 : 가까이 가면 안내 팝업 (다실 → 바깥 / 바깥 → 다실) */
@@ -1172,6 +1189,14 @@ function draw(now) {
   g2.fillStyle = '#0d0907';
   g2.fillRect(0, 0, VW, VH);
   camera();
+  /* 요괴에게 맞은 직후 0.3초 남짓 화면이 가볍게 흔들린다 */
+  const sk = now - (S.shakeT0 === undefined ? -1e9 : S.shakeT0);
+  if (sk >= 0 && sk < (S.shakeDur || 0)) {
+    const k = 1 - sk / S.shakeDur;
+    const amp = (S.shakeAmp || 6) * k * k;
+    SHX = Math.sin(sk * 0.21) * amp;
+    SHY = Math.cos(sk * 0.27) * amp * 0.8;
+  } else { SHX = 0; SHY = 0; }
   g2.imageSmoothingEnabled = ZOOM < 0.98;
 
   const CM = curMap();
@@ -1180,7 +1205,7 @@ function draw(now) {
   const cxs = Math.max(0, S.cam.x), cys = Math.max(0, S.cam.y);
   const sw = Math.min(CW.W - cxs, viewW), sh = Math.min(CW.H - cys, viewH);
   if (sw > 0 && sh > 0) {
-    g2.drawImage(CM.cv, cxs, cys, sw, sh, (cxs - S.cam.x) * ZOOM, (cys - S.cam.y) * ZOOM, sw * ZOOM, sh * ZOOM);
+    g2.drawImage(CM.cv, cxs, cys, sw, sh, (cxs - S.cam.x) * ZOOM + SHX, (cys - S.cam.y) * ZOOM + SHY, sw * ZOOM, sh * ZOOM);
   }
 
   /* 창밖 */
@@ -2538,6 +2563,7 @@ $('#btnAdmin').addEventListener('click', openAdmin);
 $('#adminClose').addEventListener('click', () => $('#admin').classList.add('hidden'));
 $('#adminRefresh').addEventListener('click', () => { send({ t: 'admin_stars' }); send({ t: 'admin_users' }); send({ t: 'admin_bots' }); send({ t: 'admin_invites' }); });
 $('#adminDojo').addEventListener('click', () => { buildDojo(); $('#dojo').classList.remove('hidden'); });
+$('#adminChatClear').addEventListener('click', () => askConfirm('채팅을 모두 비울까요?', '다실·바깥의 모든 채팅 기록이 지금 접속한 모두의 화면에서 즉시 사라져요. 되돌릴 수 없어요.', () => send({ t: 'chat_clear' })));
 $('#adminBgm').addEventListener('click', () => $('#bgmFile').click());
 document.querySelectorAll('#admin .tabs button').forEach((b) => {
   b.addEventListener('click', () => setAdminTab(b.dataset.atab));
@@ -4359,25 +4385,15 @@ function openOutGate() {
     $('#outGuide').classList.remove('hidden');
     return;
   }
-  if (S.outBan && Date.now() < S.outBan) {
-    hakuSay('오늘은 밖에 나갈 수 없어... 내일 ' + kstBanText(S.outBan) + '에 다시 오자.', 5200);
-    return;
-  }
-  /* 하루 외출 횟수(2회)를 다 썼는지 먼저 확인한다 */
-  const tripsLeft = Math.max(0, (S.outTripMax || 2) - (S.outTrips || 0));
-  if (tripsLeft <= 0) {
-    hakuSay('오늘은 바깥에 다녀올 수 있는 횟수(하루 2회)를 모두 썼어. 내일 다시 도전해 봐!', 5600);
-    toast('오늘은 바깥에 다녀올 수 있는 횟수(하루 2회)를 모두 썼어요. 내일 다시 도전해 봐요!');
-    return;
-  }
-  const gate = (S.meta && S.meta.starRules && S.meta.starRules.outGate) || 5;
+  /* 별 3개 이상이면 횟수 제한 없이 언제든 나간다 (하루 2회 제한·강제귀환 후 재입장 금지 폐지) */
+  const gate = (S.meta && S.meta.starRules && S.meta.starRules.outGate) || 3;
   if ((S.myStars || 0) < gate) {
     hakuSay('별이 최소 ' + gate + '개 있어야 바깥으로 나갈 수 있어! (현재 ' + (S.myStars || 0) + '개)', 5200);
     toast('별이 최소 ' + gate + '개 있어야 바깥으로 나갈 수 있어! (현재 ' + (S.myStars || 0) + '개)');
     return;
   }
-  $('#outGuideSay').textContent = '밖에 나가면 별을 얻을 수 있지만 요괴를 조심해. 닿으면 별이 1개씩 깎이고, 3번 깎이면 내가 구해 줄게.';
-  $('#outGuideTip').textContent = '지금 별 ' + S.myStars + '개 · 오늘 남은 외출 횟수: ' + tripsLeft + ' / ' + (S.outTripMax || 2) + '회 · 바깥에서는 하루 20개까지 모을 수 있어요';
+  $('#outGuideSay').textContent = '밖에 나가면 별을 얻을 수 있지만 요괴를 조심해. 닿으면 별이 1개씩 깎이고, 3번 깎이거나 별이 다 떨어지면 내가 구해 줄게.';
+  $('#outGuideTip').textContent = '지금 별 ' + S.myStars + '개 · 별 ' + gate + '개만 있으면 횟수 제한 없이 언제든 나갈 수 있어요 · 바깥에서는 하루 20개까지 모을 수 있어요';
   $('#outGuide').classList.remove('hidden');
 }
 /* 하단 [외출] 버튼은 없앴다 : 다실의 출입문으로만 나가고 들어온다 */
@@ -4398,6 +4414,7 @@ $('#outGo').addEventListener('click', () => {
 function enterOutScene() {
   if (!S.me) return;
   clearWorldBubbles();
+  S.outKnock = null; S.outLock = 0;
   const tm = $('#trainMsg');
   if (tm) tm.classList.add('hidden');
   S.outArriveAt = performance.now();
@@ -4417,6 +4434,7 @@ function enterOutScene() {
 }
 function leaveOutScene(silent) {
   clearWorldBubbles();
+  S.outKnock = null; S.outLock = 0;
   S.scene = 'in';
   S.yokai = [];
   S.outHits = 0;
@@ -4433,9 +4451,9 @@ function leaveOutScene(silent) {
 }
 function outRescued() {
   leaveOutScene(true);
-  const line = '위험했어! 내가 구해 줬어. 오늘은 여기까지야 — 내일 다시 나가 보자.';
+  const line = '위험했어! 내가 구해 줬어. 별을 다시 모으면 언제든 또 나가 보자.';
   $('#outGuideSay').textContent = line;
-  $('#outGuideTip').textContent = S.outBan ? ('다음 외출: ' + kstBanText(S.outBan) + ' 이후') : '';
+  $('#outGuideTip').textContent = '강제 귀환 뒤에도 별 ' + ((S.meta && S.meta.starRules && S.meta.starRules.outGate) || 3) + '개만 모으면 바로 다시 나갈 수 있어요';
   $('#outGuide').classList.remove('hidden');
   $('#outGo').classList.add('hidden');
   setTimeout(() => { $('#outGo').classList.remove('hidden'); }, 900);
@@ -4937,39 +4955,69 @@ function outHit(y) {
         c: i % 3 === 0 ? '255,196,96' : i % 3 === 1 ? '255,92,60' : '255,244,220' });
     }
     S.outPop = { txt: '-1 ⭐', t0: now, x: S.me.rx, y: S.me.ry - 150 };
-    /* 2) 서로 넉백 : 플레이어는 요괴 반대 방향으로 46px, 요괴는 플레이어 반대 방향으로 28px */
-    const jump = 46;
-    let nx = S.me.x + ux * jump, ny = S.me.y + uy * jump;
-    if (!walkable(nx, ny)) {
-      /* 벽·물을 뚫지 않는다 : 축을 나눠 가능한 만큼만 */
-      nx = S.me.x + ux * jump; ny = S.me.y;
-      if (!walkable(nx, ny)) nx = S.me.x;
-      const ny2 = S.me.y + uy * jump;
-      if (walkable(nx, ny2)) ny = ny2;
-    }
-    S.me.x = S.me.rx = nx;
-    S.me.y = S.me.ry = ny;
+    /* 2) 서로 넉백 : 순간이동 대신 0.28초 감속(ease-out) 슬라이드로
+          플레이어 75px · 요괴 55px 가 서로 반대 방향으로 미끄러진다.
+          이동은 updateKnock() 이 프레임마다 조금씩 옮기며 벽·강물·안전구역을 검사한다. */
+    S.outKnock = {
+      t0: now, dur: 280,
+      ux, uy,
+      pDist: 75, yDist: 55,
+      pDone: 0, yDone: 0,
+      y: y || null, pBlocked: false, yBlocked: false
+    };
+    /* 충돌 직후 0.2초는 조이스틱 입력을 받지 않는다 (넉백이 조작에 묻히지 않게) */
+    S.outLock = now + 200;
+    /* 가벼운 화면 흔들림 */
+    S.shakeT0 = now; S.shakeDur = 320; S.shakeAmp = 7;
     S.target = null;
-    send({ t: 'move', x: Math.round(nx), y: Math.round(ny), d: S.me.dir || 'down', w: 0 });
     if (y) {
-      const back = 28;
-      let yx = y.x - ux * back, yy = y.y - uy * back;
-      if (!walkableR(yx, yy, 15) || inSafeZone(yx, yy)) {
-        if (walkableR(yx, y.y, 15) && !inSafeZone(yx, y.y)) yy = y.y;
-        else if (walkableR(y.x, yy, 15) && !inSafeZone(y.x, yy)) yx = y.x;
-        else { yx = y.x; yy = y.y; }
-      }
-      y.x = y.rx = yx;
-      y.y = y.ry = yy;
-      /* 잠깐 숨을 고르게 한다 : 바로 다시 달려들지 않아 도망칠 틈이 생긴다 */
+      /* 넉백이 도는 동안 요괴는 제자리에서 밀려나기만 한다 (바로 다시 달려들지 않는다) */
       y.chase = false;
-      y.tx = yx; y.ty = yy;
-      y.next = now + 1100;
+      y.tx = y.x; y.ty = y.y;
+      y.next = now + 1400 + 280;
       y.walking = false;
       y.step = 0;
     }
   }
   toast('💥 요괴에게 닿았어! 별 1개를 잃었어요 (' + S.outHits + '/3)');
+}
+
+/* ── 넉백 슬라이드 ──
+   충돌 순간순간이 아니라 0.28초 동안 ease-out 으로 부드럽게 미끄러진다.
+   한 번에 조금씩(5px 이하) 옮기며 매 스텝 벽·강물·안전구역을 검사해 뚫고 나가지 않는다. */
+function slideBy(ent, ux, uy, dist, ok) {
+  let moved = 0;
+  while (dist - moved > 0.0001) {
+    const st = Math.min(5, dist - moved);
+    const nx = ent.x + ux * st, ny = ent.y + uy * st;
+    if (!ok(nx, ny)) break;
+    ent.x = nx; ent.y = ny;
+    moved += st;
+  }
+  return moved;
+}
+function updateKnock(now) {
+  const K = S.outKnock;
+  if (!K) return;
+  const p = clamp((now - K.t0) / K.dur, 0, 1);
+  /* ease-out : 처음엔 빠르게 튕겨 나가고 끝으로 갈수록 미끄러지며 멈춘다 */
+  const ease = 1 - Math.pow(1 - p, 3);
+  if (S.me && !K.pBlocked) {
+    const want = K.pDist * ease - K.pDone;
+    const got = slideBy(S.me, K.ux, K.uy, want, (x, y) => walkable(x, y));
+    K.pDone += got;
+    if (got < want - 0.001) K.pBlocked = true;   /* 벽·물·지도 끝 */
+    S.me.walking = p < 1;
+  }
+  const y = K.y;
+  if (y && !K.yBlocked) {
+    const want = K.yDist * ease - K.yDone;
+    const got = slideBy(y, -K.ux, -K.uy, want, (x, yy) => walkableR(x, yy, 15) && !inSafeZone(x, yy));
+    K.yDone += got;
+    if (got < want - 0.001) K.yBlocked = true;
+    y.tx = y.x; y.ty = y.y;
+  }
+  if (p >= 1 || (K.pBlocked && (!y || K.yBlocked))) S.outKnock = null;
 }
 
 /* ── 하쿠에게 말 걸기 ── */
@@ -4985,7 +5033,7 @@ function hakuHit(wx, wy) {
   }
   return null;
 }
-const HAKU_NIGHT = ['밤이 깊었어. 창밖 기차 소리가 들리지?', '이 시간엔 다실이 제일 조용해.', '늦게까지 깨어 있으면 요괴가 좋아한단다.']; const HAKU_DAY = ['오늘은 바깥이 밝구나. 별을 모으기 좋은 날이야.', '차 한 잔 하고 갈래?', '심심하면 나한테 말을 걸어.']; const HAKU_DUSK = ['해가 지고 있어. 노을이 예쁘지?', '저녁에는 기차가 자주 지나가.']; const HAKU_TIPS = ['별이 5개만 모으면 바깥으로 나갈 수 있어.', '다리 위 황금 별은 3개씩 줘. 대신 요괴가 많아.', '별 30개를 모으면 비밀 가구가 열려.', '이름을 잊으면 돌아갈 길도 잊는단다.']; const HAKU_RAIN = ['비가 오네. 창밖 바다가 더 깊어 보여.', '비 오는 날엔 요괴도 조용해.']; const HAKU_SNOW = ['눈이 와! 다실이 따뜻해 보이지?'];
+const HAKU_NIGHT = ['밤이 깊었어. 창밖 기차 소리가 들리지?', '이 시간엔 다실이 제일 조용해.', '늦게까지 깨어 있으면 요괴가 좋아한단다.']; const HAKU_DAY = ['오늘은 바깥이 밝구나. 별을 모으기 좋은 날이야.', '차 한 잔 하고 갈래?', '심심하면 나한테 말을 걸어.']; const HAKU_DUSK = ['해가 지고 있어. 노을이 예쁘지?', '저녁에는 기차가 자주 지나가.']; const HAKU_TIPS = ['별이 3개만 모으면 바깥으로 나갈 수 있어.', '다리 위 황금 별은 3개씩 줘. 대신 요괴가 많아.', '별 30개를 모으면 비밀 가구가 열려.', '이름을 잊으면 돌아갈 길도 잊는단다.']; const HAKU_RAIN = ['비가 오네. 창밖 바다가 더 깊어 보여.', '비 오는 날엔 요괴도 조용해.']; const HAKU_SNOW = ['눈이 와! 다실이 따뜻해 보이지?'];
 function hakuSay(txt, ms) {
   const t = txt || '';
   const ent = S.players.get('하쿠') || S.bots.get('haku');

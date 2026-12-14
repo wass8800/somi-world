@@ -572,11 +572,27 @@ function backOf(spr, hair) {
     rxc = fw / 2 + 1; ryc = Math.max(fh / 2 + 1, 6);
     cy = (headTop + headBot) / 2;
   }
+  /* ── 턱선·목선 위로 엄격히 제한 ──
+     headBot 이 흰 셔츠 깃·목 아래까지 내려가면 턱 밑 셔츠 위에 갈색 삼각형이 번진다.
+     얼굴 상자(face)가 있으면 그 아래 끝(턱선)을, 없으면 headTop + H*0.35 를 한계로 둔다. */
+  const faceBox = (Array.isArray(spr.face) && spr.face.length === 4) ? spr.face : null;
+  const chinY = faceBox ? Math.round(faceBox[3]) : Math.round(headTop + H * 0.35);
+  if (!pet) headBot = Math.min(headBot, Math.max(headTop + Math.round(H * 0.18), chinY));
   const img = c.getImageData(0, 0, W, H);
   const d = img.data;
   const whiteish = (r, g, b) => Math.max(r, g, b) - Math.min(r, g, b) < 16 && Math.min(r, g, b) > 196;
   const dist2 = (r, g, b, q) => (r - q[0]) * (r - q[0]) + (g - q[1]) * (g - q[1]) + (b - q[2]) * (b - q[2]);
   const hairLike = (r, g, b) => dist2(r, g, b, col) < 74 * 74;
+  /* 얼굴 안쪽 중심부(눈·눈썹·입) : 머리색이 어두우면 까만 눈·눈썹도 hairLike 에 걸린다.
+     여기서는 예외를 두지 않고 불투명하게 두상 색으로 덮어 뒤통수 너머로 절대 비치지 않게 한다. */
+  const inCore = (x, y) => {
+    if (faceBox) {
+      const mx = (faceBox[2] - faceBox[0]) * 0.10, my = (faceBox[3] - faceBox[1]) * 0.08;
+      if (x > faceBox[0] + mx && x < faceBox[2] - mx && y > faceBox[1] + my && y < faceBox[3] - my) return true;
+    }
+    const nx = (x - cx) / Math.max(1, rxc), ny = (y - cy) / Math.max(1, ryc);
+    return Math.abs(nx) < 0.62 && ny > -0.62 && ny < 0.72;
+  };
   const spanY = Math.max(1, headBot - headTop);
   /* ── 1단계 : 얼굴을 지우고 두상(둥근 볼륨)을 칠한다 ── */
   for (let y = Math.max(0, Math.floor(headTop)); y <= Math.min(H - 1, Math.ceil(headBot)); y++) {
@@ -590,14 +606,16 @@ function backOf(spr, hair) {
       const nrr = Math.sqrt(nx * nx + ny * ny);
       if (useCircle && nrr > 1.03) continue;
       /* 사람 캐릭터의 흰 깃(옷깃)만 목선 바로 아래 얇은 띠에서 남긴다
-         (동물·정령은 흰색이 털·눈이라 그대로 덮어 뒤통수를 만든다) */
-      if (!pet && whiteish(d[i], d[i + 1], d[i + 2]) && y > headBot - fh * 0.12) continue;
+         (동물·정령은 흰색이 털·눈이라 그대로 덮어 뒤통수를 만든다)
+         headBot 이 턱선 위로 제한된 뒤로는 깃이 두상 안에 들어오지 않으므로,
+         흰색 예외는 최소한만 둔다 (턱 밑에 흰 줄이 남지 않게) */
+      if (!pet && whiteish(d[i], d[i + 1], d[i + 2]) && y > headBot - fh * 0.03) continue;
       /* 동물의 귀(검은 판다 귀 등) : 머리 위쪽에서 털색과 뚜렷이 다른 픽셀은 남긴다 */
       if (pet && y < headTop + H * 0.30) {
         const dr = d[i] - col[0], dg = d[i + 1] - col[1], dbb = d[i + 2] - col[2];
         if (dr * dr + dg * dg + dbb * dbb > 70 * 70) continue;
       }
-      if (!useCircle && !pet && hairLike(d[i], d[i + 1], d[i + 2])) continue;
+      if (!useCircle && !pet && !inCore(x, y) && hairLike(d[i], d[i + 1], d[i + 2])) continue;
       /* 동물·정령의 장식(숯검댕이의 노란 별사탕 등)은 덮지 않는다 */
       if (pet && !useCircle) {
         const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]);
@@ -614,7 +632,7 @@ function backOf(spr, hair) {
       const tb = Math.min(255, Math.round(col[2] * f));
       /* 머리카락이던 자리는 조금 덜 덮어 머릿결이 부드럽게 이어지게 한다.
          테두리 가까이는 원래 그림에 서서히 섞어 칠한 자리의 경계선이 보이지 않게 한다 */
-      let w = hairLike(d[i], d[i + 1], d[i + 2]) ? 0.52 : 1;
+      let w = (hairLike(d[i], d[i + 1], d[i + 2]) && !inCore(x, y)) ? 0.52 : 1;
       if (useCircle) w *= clamp((1.03 - nrr) / 0.13, 0, 1);
       d[i] = Math.round(d[i] * (1 - w) + tr * w);
       d[i + 1] = Math.round(d[i + 1] * (1 - w) + tg * w);
