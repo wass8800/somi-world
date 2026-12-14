@@ -16,7 +16,9 @@ const OUT_SPAWN = { x: 1160, y: 1072 };      /* 바깥 입구 문 앞 */
 const curWorld = () => (S.scene === 'out' ? OUTWORLD : WORLD);
 const curMap = () => (S.scene === 'out' ? OMAP : MAP);
 
-const BOTDESC = { chihiro: '포니테일 소녀', lin: '탕집 언니', noface: '가면 손님', soot: '작고 부지런한 친구' };
+const BOTDESC = { chihiro: '포니테일 소녀', lin: '탕집 언니', noface: '가면 손님', soot: '작고 부지런한 친구',
+  dalgu: '복슬복슬 스피츠', koko: '초록빛 사마귀', fubao: '동글동글 아기 판다',
+  chiikawa: '눈망울 촉촉한 작은 친구', hachiware: '씩씩하고 다정한 파란 가르마', usagi: '자유로운 영혼 노란 토끼' };
 /* 그림이 원래 바라보는 방향 (하쿠 그림은 왼쪽을 보고 그려져 있어 좌·우가 뒤집히지 않게 한다) */
 const SPR_FACING = { haku: 'left' };
 const NAME_COLORS = ['#ffb3c8', '#ffd98a', '#9be3b4', '#a9c9ff', '#e0b0ff', '#ffc09b'];
@@ -39,6 +41,7 @@ const S = {
   /* v6 */
   scene: 'in', outStars: [], outBan: 0, outHits: 0, outInv: 0, outGain: 0, outDay: '',
   posIn: null, yokai: [], tut: 1, tutRel: '', tutKind: '', tutStep: 0, tutPreview: false,
+  outFx: [], outPop: null, outFlash: 0, outTrips: 0, outTripMax: 2, starRules: null, starStats: null,
   tutTimers: [], joy: { x: 0, y: 0, on: false }, joyId: null, secretSeen: [], photoData: '', sleepDrag: null
 };
 window.__somi = S;
@@ -304,6 +307,9 @@ function onMsg(m) {
       S.outBan = Number(m.outBan) || 0;
       S.outGain = Number(m.outGain) || 0;
       S.outDay = m.outDay || '';
+      S.outTrips = Number(m.outTrips) || 0;
+      S.outTripMax = Number(m.outTripMax) || 2;
+      if (m.meta && m.meta.starRules) S.starRules = m.meta.starRules;
       S.scene = 'in';
       S.outStars = [];
       S.yokai = [];
@@ -696,9 +702,31 @@ function onMsg(m) {
       S.outBan = Number(m.ban) || S.outBan;
       toast('오늘은 밖에 나갈 수 없어요. 내일 다시 오자.');
       break;
+    case 'out_limit':
+      S.outTrips = Number(m.trips) || (S.outTripMax || 2);
+      S.outTripMax = Number(m.max) || 2;
+      hakuSay('오늘은 바깥에 다녀올 수 있는 횟수(하루 2회)를 모두 썼어. 내일 다시 도전해 봐!', 5600);
+      toast('오늘은 바깥에 다녀올 수 있는 횟수(하루 2회)를 모두 썼어요. 내일 다시 도전해 봐요!');
+      break;
+    case 'out_trips':
+      S.outTrips = Number(m.trips) || 0;
+      S.outTripMax = Number(m.max) || 2;
+      break;
     case 'tut_reset':
       S.tut = 0;
       toast('오프닝을 처음부터 다시 볼 수 있어요 (다음 입장 때)');
+      break;
+    case 'star_rules':
+      S.starRules = m.rules || S.starRules;
+      S.starStats = m.stats || S.starStats;
+      renderStarRules();
+      break;
+    case 'star_rules_saved':
+      S.starRules = m.rules || S.starRules;
+      S.starStats = m.stats || S.starStats;
+      renderStarRules();
+      toast('📜 별 생성 규칙을 저장했어요 — 다음 생성부터 바로 적용돼요');
+      if ($('#srMsg')) $('#srMsg').textContent = '저장했어요 · 다음 별 생성부터 적용돼요';
       break;
   }
 }
@@ -1588,6 +1616,10 @@ function drawChar(e, isBot, now) {
     else base = (e.prof && e.prof.facing) || 'right';
     const flip = !(spr && spr.noFlip) && ((e.dir === 'left' && base === 'right') || (e.dir === 'right' && base === 'left'));
     g2.save();
+    /* 요괴에게 맞은 직후 1.5초는 깜빡이며 무적 */
+    if (!isBot && S.me && e === S.me && performance.now() < (S.outInv || 0)) {
+      g2.globalAlpha = Math.floor(performance.now() / 90) % 2 ? 0.32 : 0.95;
+    }
     g2.translate(px, py + bob + float + jump);
     if (flip) g2.scale(-1, 1);
     g2.drawImage(spr.cv, Math.round(-w / 2), Math.round(-h), Math.round(w), Math.round(h));
@@ -1782,7 +1814,7 @@ function positionBubbles(now) {
       let d = el;
       if (!d) {
         d = document.createElement('div');
-        d.className = 'bubble';
+        d.className = 'bubble pop';
         $('#bubbles').appendChild(d);
         bubbleEls.set(key, d);
       }
@@ -2191,15 +2223,20 @@ function openAdmin() {
   send({ t: 'admin_bots' });
   send({ t: 'admin_invites' });
   send({ t: 'skill_list' });
+  send({ t: 'star_rules' });
 }
 let adminTab = 'stars';
 function setAdminTab(t) {
   adminTab = t;
   document.querySelectorAll('#admin .tabs button').forEach((b) => b.classList.toggle('sel', b.dataset.atab === t));
-  ['stars', 'starctl', 'users', 'skills', 'bots', 'invites', 'tut', 'new'].forEach((k) => {
+  ['stars', 'starctl', 'rules', 'users', 'skills', 'bots', 'invites', 'tut', 'new'].forEach((k) => {
     const el = $('#atab-' + k);
     if (el) el.classList.toggle('hidden', t !== k);
   });
+  if (t === 'rules') {
+    renderStarRules();
+    send({ t: 'star_rules' });
+  }
   if (t === 'skills') {
     renderSkillAdmin();
     if (!S.skillMatrix) send({ t: 'skill_list' });
@@ -2213,6 +2250,35 @@ function smallBtn(txt, fn, danger) {
   b.addEventListener('click', fn);
   return b;
 }
+/* ── 하쿠 관리 : 별 생성 규칙 (실시간 통계 + 한도 수정) ── */
+function renderStarRules() {
+  const box = $('#atab-rules');
+  if (!box) return;
+  const R = S.starRules || {};
+  const st = S.starStats || {};
+  const set = (sel, v) => { const el = $(sel); if (el && v !== undefined && v !== null) el.textContent = String(v); };
+  set('#srH1', st.h1 === undefined ? '–' : st.h1);
+  set('#srH24', st.h24 === undefined ? '–' : st.h24);
+  set('#srLive', st.live === undefined ? '–' : st.live);
+  set('#srPerHourMax', R.perHour === undefined ? 5 : R.perHour);
+  set('#srPer24Max', R.per24h === undefined ? 30 : R.per24h);
+  const inp = (sel, v) => {
+    const el = $(sel);
+    if (el && v !== undefined && v !== null && document.activeElement !== el) el.value = String(v);
+  };
+  inp('#srPerHour', R.perHour);
+  inp('#srPer24h', R.per24h);
+  inp('#srMaxLive', R.maxLive);
+}
+$('#srSave').addEventListener('click', () => {
+  const rules = {
+    perHour: Number($('#srPerHour').value) || 0,
+    per24h: Number($('#srPer24h').value) || 0,
+    maxLive: Number($('#srMaxLive').value) || 0
+  };
+  if ($('#srMsg')) $('#srMsg').textContent = '저장하는 중…';
+  send({ t: 'star_rules_set', rules });
+});
 function renderAdminStars() {
   const box = $('#starAdminList');
   if (!box) return;
@@ -2506,18 +2572,20 @@ function refreshDojoButtons() {
 function buildAdminArts() {
   const sel = $('#newArt');
   if (!sel || sel.options.length) return;
-  ['chihiro', 'lin', 'noface', 'soot', 'girl1', 'girl2', 'boy1', 'boy2'].forEach((a) => {
+  ['chihiro', 'lin', 'noface', 'soot', 'dalgu', 'koko', 'fubao', 'chiikawa', 'hachiware', 'usagi', 'girl1', 'girl2', 'boy1', 'boy2'].forEach((a) => {
     const o = document.createElement('option');
     o.value = a;
-    const nm = (SPR[a] && (a === 'chihiro' ? '치히로' : a === 'lin' ? '린' : a === 'noface' ? '가오나시' : a === 'soot' ? '숯검댕이' : a === 'girl1' ? '소녀①' : a === 'girl2' ? '소녀②' : a === 'boy1' ? '소년①' : '소년②')) || a;
+    const nm = (SPR[a] && (a === 'chihiro' ? '치히로' : a === 'lin' ? '린' : a === 'noface' ? '가오나시' : a === 'soot' ? '숯검댕이' : a === 'dalgu' ? '달구' : a === 'koko' ? '코코' : a === 'fubao' ? '푸바오' : a === 'chiikawa' ? '치이카와' : a === 'hachiware' ? '하치와레' : a === 'usagi' ? '우사기' : a === 'girl1' ? '소녀①' : a === 'girl2' ? '소녀②' : a === 'boy1' ? '소년①' : '소년②')) || a;
     o.textContent = nm;
     sel.appendChild(o);
   });
 }
 function buildAdminRows() {
   const box = $('#adminRows');
-  if (!box) return;
-  box.innerHTML = '';
+  const box2 = $('#adminRows2');
+  if (!box && !box2) return;
+  if (box) box.innerHTML = '';
+  if (box2) box2.innerHTML = '';
   (S.chars || []).forEach((c) => {
     const row = document.createElement('div');
     row.className = 'adminRow';
@@ -2529,14 +2597,26 @@ function buildAdminRows() {
     btn.textContent = '저장';
     btn.addEventListener('click', () => send({ t: 'char_cost', id: c.id, cost: Number(inp.value) || 0 }));
     row.appendChild(lb); row.appendChild(inp); row.appendChild(btn);
-    if (!['soot', 'chihiro', 'lin', 'noface'].includes(c.id)) {
+    if (!['soot', 'chihiro', 'lin', 'noface', 'dalgu', 'koko', 'fubao', 'chiikawa', 'hachiware', 'usagi'].includes(c.id)) {
       const del = document.createElement('button');
       del.textContent = '삭제';
       del.addEventListener('click', () => send({ t: 'char_del', id: c.id }));
       row.appendChild(del);
     }
-    box.appendChild(row);
+    if (box) box.appendChild(row);
+    if (box2) box2.appendChild(row.cloneNode(true));
   });
+  /* 복제한 줄의 [저장]·[삭제] 버튼도 똑같이 동작하게 연결 */
+  if (box2) {
+    [...box2.children].forEach((row, i) => {
+      const c = (S.chars || [])[i];
+      if (!c) return;
+      const inp = row.querySelector('input');
+      const btns = [...row.querySelectorAll('button')];
+      if (btns[0]) btns[0].onclick = () => send({ t: 'char_cost', id: c.id, cost: Number(inp.value) || 0 });
+      if (btns[1]) btns[1].onclick = () => send({ t: 'char_del', id: c.id });
+    });
+  }
 }
 $('#newAdd').addEventListener('click', () => {
   const name = $('#newName').value.trim();
@@ -2760,6 +2840,15 @@ function ticketShareBtn(inv, kind) {
   const b = document.createElement('button');
   const link = inviteLink(inv.code);
   const text = '🏮 솜이 아지트 초대장\n기차 티켓 코드: ' + inv.code + '\n' + link;
+  /* 사용·회수·만료된 초대장은 공유 버튼을 잠근다 (기록 삭제만 남긴다) */
+  if (inv.used || inv.revoked) {
+    b.textContent = kind === 'kakao' ? '💬 카톡' : kind === 'sms' ? '✉️ 문자' : '🔗 링크 복사';
+    b.disabled = true;
+    b.classList.add('off');
+    b.setAttribute('aria-disabled', 'true');
+    b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); });
+    return b;
+  }
   if (kind === 'kakao') {
     b.textContent = '💬 카톡';
     b.addEventListener('click', async () => {
@@ -2774,11 +2863,8 @@ function ticketShareBtn(inv, kind) {
   } else {
     b.textContent = '🔗 링크 복사';
     b.addEventListener('click', () => {
+      /* 카드에 주소를 덧붙이지 않는다 (누를 때마다 쌓이던 문제) — 복사 안내만 */
       copyAsk(link, '초대 링크를 복사했어요');
-      const el = document.createElement('div');
-      el.style.cssText = 'font-size:9.5px;color:#7a4a24;word-break:break-all;margin-top:3px';
-      el.textContent = link;
-      b.parentNode.parentNode.appendChild(el);
     });
   }
   return b;
@@ -4259,6 +4345,13 @@ function openOutGate() {
     hakuSay('오늘은 밖에 나갈 수 없어... 내일 ' + kstBanText(S.outBan) + '에 다시 오자.', 5200);
     return;
   }
+  /* 하루 외출 횟수(2회)를 다 썼는지 먼저 확인한다 */
+  const tripsLeft = Math.max(0, (S.outTripMax || 2) - (S.outTrips || 0));
+  if (tripsLeft <= 0) {
+    hakuSay('오늘은 바깥에 다녀올 수 있는 횟수(하루 2회)를 모두 썼어. 내일 다시 도전해 봐!', 5600);
+    toast('오늘은 바깥에 다녀올 수 있는 횟수(하루 2회)를 모두 썼어요. 내일 다시 도전해 봐요!');
+    return;
+  }
   const gate = (S.meta && S.meta.starRules && S.meta.starRules.outGate) || 5;
   if ((S.myStars || 0) < gate) {
     hakuSay('별이 최소 ' + gate + '개 있어야 바깥으로 나갈 수 있어! (현재 ' + (S.myStars || 0) + '개)', 5200);
@@ -4266,7 +4359,7 @@ function openOutGate() {
     return;
   }
   $('#outGuideSay').textContent = '밖에 나가면 별을 얻을 수 있지만 요괴를 조심해. 닿으면 별이 1개씩 깎이고, 3번 깎이면 내가 구해 줄게.';
-  $('#outGuideTip').textContent = '지금 별 ' + S.myStars + '개 · 바깥에서는 하루 20개까지 모을 수 있어요';
+  $('#outGuideTip').textContent = '지금 별 ' + S.myStars + '개 · 오늘 남은 외출 횟수: ' + tripsLeft + ' / ' + (S.outTripMax || 2) + '회 · 바깥에서는 하루 20개까지 모을 수 있어요';
   $('#outGuide').classList.remove('hidden');
 }
 /* 하단 [외출] 버튼은 없앴다 : 다실의 출입문으로만 나가고 들어온다 */
@@ -4331,10 +4424,72 @@ function outRescued() {
   SFX.pop();
 }
 function drawOutFx(now) {
+  /* 피격 직후 1.5초 : 화면 가장자리 붉은 섬광 (가운데는 비워 캐릭터가 잘 보이게) */
+  const flash = now - (S.outFlash || -1e9);
+  if (flash >= 0 && flash < 620) {
+    const k = 1 - flash / 620;
+    /* 첫 100ms 는 화면 전체가 확 붉게 번쩍 */
+    if (flash < 110) {
+      g2.fillStyle = 'rgba(200,26,14,' + (0.34 * (1 - flash / 110)).toFixed(3) + ')';
+      g2.fillRect(0, 0, VW, VH);
+    }
+    const vg = g2.createRadialGradient(VW / 2, VH / 2, Math.min(VW, VH) * 0.18, VW / 2, VH / 2, Math.max(VW, VH) * 0.70);
+    vg.addColorStop(0, 'rgba(220,40,26,0)');
+    vg.addColorStop(0.50, 'rgba(214,36,24,' + (0.30 * k).toFixed(3) + ')');
+    vg.addColorStop(1, 'rgba(178,16,8,' + (0.86 * k).toFixed(3) + ')');
+    g2.fillStyle = vg;
+    g2.fillRect(0, 0, VW, VH);
+  }
+  /* 무적 시간 동안 옅게 붉은 기운 */
   if (now < S.outInv) {
-    const a = 0.30 * ((S.outInv - now) / 1600);
+    const a = 0.10 * ((S.outInv - now) / 1500);
     g2.fillStyle = 'rgba(190,40,28,' + a.toFixed(3) + ')';
     g2.fillRect(0, 0, VW, VH);
+  }
+  /* 쨍! 파편 */
+  if (S.outFx && S.outFx.length) {
+    const keep = [];
+    for (const p of S.outFx) {
+      const t = (now - p.t0) / p.life;
+      if (t >= 1) continue;
+      keep.push(p);
+      const ax = p.x + p.vx * (now - p.t0) / 1000;
+      const ay = p.y + p.vy * (now - p.t0) / 1000 + 260 * Math.pow((now - p.t0) / 1000, 2);
+      const px = sx(ax), py = sy(ay);
+      const r = (1 - t) * (2.6 + Math.max(1, ZOOM));
+      g2.fillStyle = 'rgba(' + p.c + ',' + (0.95 * (1 - t)).toFixed(3) + ')';
+      g2.beginPath(); g2.arc(px, py, r, 0, 7); g2.fill();
+    }
+    S.outFx = keep;
+  }
+  /* -1 ⭐ : 머리 위로 슝 솟아오르며 사라진다 */
+  if (S.outPop) {
+    const t = (now - S.outPop.t0) / 1250;
+    if (t >= 1) S.outPop = null;
+    else {
+      const px = sx(S.outPop.x), py = sy(S.outPop.y) - 52 * t;
+      g2.save();
+      g2.globalAlpha = t < 0.12 ? t / 0.12 : (1 - Math.pow(t, 1.7));
+      g2.textAlign = 'center';
+      g2.textBaseline = 'middle';
+      /* 아주 큼직하게 : 톡 튀어오르며 조금 커졌다가 제자리 크기로 */
+      const grow = 1 + 0.22 * Math.max(0, 1 - t * 4.5);
+      g2.font = '900 ' + Math.round((30 + 4 * Math.sin(Math.min(1, t * 2.6) * Math.PI)) * grow * Math.max(1, ZOOM)) + 'px "Apple SD Gothic Neo",sans-serif';
+      g2.lineWidth = 7;
+      g2.lineJoin = 'round';
+      g2.strokeStyle = 'rgba(128,12,6,.96)';
+      g2.strokeText(S.outPop.txt, px, py);
+      g2.lineWidth = 3;
+      g2.strokeStyle = 'rgba(255,226,150,.95)';
+      g2.strokeText(S.outPop.txt, px, py);
+      g2.fillStyle = '#fff8e2';
+      g2.shadowColor = 'rgba(255,110,50,.98)';
+      g2.shadowBlur = 18;
+      g2.fillText(S.outPop.txt, px, py);
+      g2.shadowBlur = 0;
+      g2.fillText(S.outPop.txt, px, py);
+      g2.restore();
+    }
   }
 }
 
@@ -4477,142 +4632,131 @@ function updateYokai(dt, now) {
 }
 function drawYokai(y, now) {
   const px = sx(y.rx), py = sy(y.ry);
-  if (px < -90 || px > VW + 90 || py < -160 || py > VH + 90) return;
+  if (px < -90 || px > VW + 90 || py < -180 || py > VH + 90) return;
   const K = Math.max(0.85, ZOOM);
-  const H = 122 * K;                       /* 키를 크게 : 사람 캐릭터보다 조금 더 큰 그림자 요괴 */
-  const bob = y.walking ? Math.abs(Math.sin(y.step * 0.9)) * 2.2 : Math.sin(now / 1100) * 1.0;
-  const stepPh = y.walking ? Math.sin(y.step) : 0;
-  const topW = H * 0.118;                  /* 어깨 */
-  const midW = H * 0.158;                  /* 허리 */
-  const hemW = H * 0.248;                  /* 망토 끝자락 */
+  const H = 118 * K;                       /* 사람 캐릭터보다 조금 큰 그림자 요괴 */
+  const bob = y.walking ? Math.abs(Math.sin(y.step * 0.9)) * 2.2 : Math.sin(now / 1100) * 1.4;
+  const ph = y.walking ? y.step * 1.4 : now / 620;
   g2.save();
   /* 바닥 접지 그림자 */
-  g2.fillStyle = 'rgba(4,5,10,.42)';
-  g2.beginPath(); g2.ellipse(px, py - 1, H * 0.30, H * 0.062, 0, 0, 7); g2.fill();
+  g2.fillStyle = 'rgba(4,5,10,.40)';
+  g2.beginPath(); g2.ellipse(px, py - 1, H * 0.30, H * 0.058, 0, 0, 7); g2.fill();
   g2.translate(px, py - bob);
 
-  /* ── 긴 망토 : 어깨는 좁고 아래로 갈수록 길게 흘러 바닥에 드리운다 ── */
-  const grd = g2.createLinearGradient(0, -H, 0, 0);
-  grd.addColorStop(0, 'rgba(40,42,62,.97)');
-  grd.addColorStop(0.32, 'rgba(23,25,40,.985)');
-  grd.addColorStop(0.72, 'rgba(12,13,21,.99)');
-  grd.addColorStop(1, 'rgba(5,5,9,1)');
-  g2.fillStyle = grd;
-  g2.beginPath();
-  g2.moveTo(-topW, -H * 0.80);
-  g2.quadraticCurveTo(-midW * 1.12, -H * 0.54, -midW, -H * 0.27);
-  g2.quadraticCurveTo(-hemW * 0.90, -H * 0.085, -hemW, -H * 0.014);
-  /* 바닥에 드리운 망토 끝자락 : 잔물결 + 걸음에 따라 살짝 흔들린다 */
-  g2.quadraticCurveTo(-hemW * 0.58, -H * 0.052 + stepPh * 1.1, -hemW * 0.26, -H * 0.010);
-  g2.quadraticCurveTo(0, -H * 0.048 - stepPh * 1.1, hemW * 0.26, -H * 0.010);
-  g2.quadraticCurveTo(hemW * 0.58, -H * 0.052 - stepPh * 1.1, hemW, -H * 0.014);
-  g2.quadraticCurveTo(hemW * 0.90, -H * 0.085, midW, -H * 0.27);
-  g2.quadraticCurveTo(midW * 1.12, -H * 0.54, topW, -H * 0.80);
-  g2.quadraticCurveTo(topW * 0.66, -H * 0.935, 0, -H * 0.955);
-  g2.quadraticCurveTo(-topW * 0.66, -H * 0.935, -topW, -H * 0.80);
-  g2.closePath();
-  g2.fill();
-  /* 망토 가장자리의 푸른 자락빛 · 안쪽 어두운 결 */
-  g2.strokeStyle = 'rgba(124,116,186,.30)';
-  g2.lineWidth = 1.1;
-  g2.stroke();
-  g2.save();
-  g2.beginPath();
-  g2.moveTo(-topW * 0.34, -H * 0.72);
-  g2.quadraticCurveTo(-midW * 0.52, -H * 0.48, -midW * 0.36, -H * 0.12);
-  g2.strokeStyle = 'rgba(80,80,128,.26)';
-  g2.lineWidth = Math.max(1, H * 0.014);
-  g2.stroke();
-  g2.beginPath();
-  g2.moveTo(topW * 0.40, -H * 0.70);
-  g2.quadraticCurveTo(midW * 0.58, -H * 0.46, midW * 0.40, -H * 0.14);
-  g2.strokeStyle = 'rgba(64,64,104,.22)';
-  g2.stroke();
-  g2.restore();
-  /* 소매 : 양옆으로 살짝 내려온 망토 소매 */
-  g2.fillStyle = 'rgba(16,17,27,.98)';
-  g2.beginPath();
-  g2.ellipse(-midW * 0.92, -H * 0.44, midW * 0.40, H * 0.115, -0.16, 0, 7);
-  g2.fill();
-  g2.beginPath();
-  g2.ellipse(midW * 0.92, -H * 0.44, midW * 0.40, H * 0.115, 0.16, 0, 7);
-  g2.fill();
-  /* 바닥 끝자락의 옅은 빛 번짐 (물기·달빛) */
-  const hemG = g2.createLinearGradient(0, -H * 0.13, 0, 0);
-  hemG.addColorStop(0, 'rgba(150,146,206,0)');
-  hemG.addColorStop(1, 'rgba(150,146,206,.10)');
-  g2.fillStyle = hemG;
-  g2.beginPath();
-  g2.moveTo(-hemW, -H * 0.013);
-  g2.quadraticCurveTo(0, -H * 0.05, hemW, -H * 0.013);
-  g2.lineTo(hemW * 0.92, -H * 0.10);
-  g2.quadraticCurveTo(0, -H * 0.13, -hemW * 0.92, -H * 0.10);
-  g2.closePath();
-  g2.fill();
+  const hemW = H * 0.245, topW = H * 0.128;
+  const halfW = (t) => (topW + (hemW - topW) * Math.pow(t, 0.82)) * (1 + Math.sin(ph * 1.5 + t * 4.0 + y.seed) * 0.05);
 
-  /* ── 하얀 가면 (또렷하고 깔끔하게) ── */
-  const mcx = 0, mcy = -H * 0.775;
-  const mrx = H * 0.088, mry = H * 0.118;
+  /* ── 아래로 일렁이며 흩어지는 어둠 자락 (연기 갈래) ── */
+  for (let i = 0; i < 6; i++) {
+    const t = i / 5;
+    const x0 = (t - 0.5) * H * 0.40;
+    const wig = Math.sin(ph * 1.1 + i * 1.7 + y.seed) * H * 0.045;
+    const tail = H * (0.02 + 0.05 * Math.abs(Math.sin(ph * 0.8 + i)));
+    g2.beginPath();
+    g2.moveTo(x0 * 0.45, -H * 0.44);
+    g2.quadraticCurveTo(x0 + wig, -H * 0.20, x0 * 1.3 + wig * 1.5, -tail);
+    g2.quadraticCurveTo(x0 * 1.0 - wig, -H * 0.10, x0 * 0.40, -H * 0.38);
+    g2.closePath();
+    const gr = g2.createLinearGradient(0, -H * 0.45, 0, 0);
+    gr.addColorStop(0, 'rgba(20,20,32,.42)');
+    gr.addColorStop(1, 'rgba(4,4,9,.06)');
+    g2.fillStyle = gr;
+    g2.fill();
+  }
+
+  /* ── 몸통 : 위는 둥글고 아래로 흐르는 어둠 덩어리 (가장자리가 물결처럼 일렁인다) ── */
+  const bodyGrad = g2.createLinearGradient(0, -H, 0, 0);
+  bodyGrad.addColorStop(0, 'rgba(30,30,46,.97)');
+  bodyGrad.addColorStop(0.38, 'rgba(14,14,24,.975)');
+  bodyGrad.addColorStop(0.78, 'rgba(6,6,12,.85)');
+  bodyGrad.addColorStop(1, 'rgba(3,3,7,.30)');
   g2.save();
-  g2.shadowColor = 'rgba(0,0,0,.55)';
-  g2.shadowBlur = 6 * K;
-  const maskG = g2.createLinearGradient(mcx, mcy - mry, mcx, mcy + mry);
-  maskG.addColorStop(0, '#f8f4e8');
-  maskG.addColorStop(0.62, '#efe8d6');
-  maskG.addColorStop(1, '#d9d1bd');
-  g2.fillStyle = maskG;
+  g2.shadowColor = 'rgba(70,70,130,.45)';
+  g2.shadowBlur = 14 * K;
+  g2.fillStyle = bodyGrad;
   g2.beginPath();
-  g2.ellipse(mcx, mcy, mrx, mry, 0, 0, 7);
+  /* 왼쪽 실루엣 : 위 → 아래 */
+  const STEP = 10;
+  for (let i = 0; i <= STEP; i++) {
+    const t = i / STEP;
+    const yy = -H * 0.76 + t * H * 0.76;
+    const w = halfW(t);
+    if (i === 0) g2.moveTo(-w, yy);
+    else g2.lineTo(-w + Math.sin(ph * 1.3 + t * 5.5) * H * 0.008, yy);
+  }
+  /* 바닥 : 물결 치며 흐르는 자락 */
+  for (let i = 0; i <= 6; i++) {
+    const t = i / 6;
+    const x = -hemW * 0.9 + t * hemW * 1.8;
+    const yy = -H * 0.012 + Math.sin(ph * 2.0 + t * 6.0) * H * 0.020;
+    g2.lineTo(x, yy);
+  }
+  /* 오른쪽 실루엣 : 아래 → 위 */
+  for (let i = STEP; i >= 0; i--) {
+    const t = i / STEP;
+    const yy = -H * 0.76 + t * H * 0.76;
+    const w = halfW(t);
+    g2.lineTo(w + Math.sin(ph * 1.3 + t * 5.5 + 1.6) * H * 0.008, yy);
+  }
+  /* 머리 돔 */
+  g2.quadraticCurveTo(topW * 0.92, -H * 0.95, 0, -H * 0.97);
+  g2.quadraticCurveTo(-topW * 0.92, -H * 0.95, -topW, -H * 0.76);
+  g2.closePath();
   g2.fill();
   g2.restore();
-  g2.strokeStyle = 'rgba(120,112,100,.55)';
-  g2.lineWidth = 1;
-  g2.beginPath();
-  g2.ellipse(mcx, mcy, mrx, mry, 0, 0, 7);
-  g2.stroke();
-  /* 눈 : 길게 찢어진 검은 눈매 */
-  const ex = mrx * 0.46, ey = mcy - mry * 0.14;
-  const ew = mrx * 0.42, eh = mry * 0.20;
-  g2.fillStyle = '#171420';
-  for (const sgn of [-1, 1]) {
-    const cx2 = mcx + sgn * ex;
+
+  /* 안쪽 어둠 결 : 아래로 흐르는 옅은 검은 줄기 */
+  g2.save();
+  g2.globalCompositeOperation = 'source-atop';
+  for (let i = 0; i < 4; i++) {
+    const t = (i + 0.5) / 4;
+    const x0 = (t - 0.5) * hemW * 1.1;
     g2.beginPath();
-    g2.moveTo(cx2 - ew, ey);
-    g2.quadraticCurveTo(cx2, ey - eh * 1.9, cx2 + ew, ey - eh * 0.1);
-    g2.quadraticCurveTo(cx2, ey + eh * 0.9, cx2 - ew, ey);
-    g2.closePath();
-    g2.fill();
-    /* 눈 안의 옅은 보랏빛 */
-    g2.fillStyle = 'rgba(150,120,196,.55)';
-    g2.beginPath();
-    g2.ellipse(cx2 + sgn * ew * 0.16, ey - eh * 0.30, ew * 0.30, eh * 0.34, 0, 0, 7);
-    g2.fill();
-    g2.fillStyle = '#171420';
-  }
-  /* 보랏빛 무늬 : 눈 위 삼각 · 눈 아래 짧은 선 */
-  g2.strokeStyle = 'rgba(122,90,168,.92)';
-  g2.lineWidth = Math.max(1, H * 0.011);
-  g2.lineCap = 'round';
-  for (const sgn of [-1, 1]) {
-    const cx2 = mcx + sgn * ex;
-    g2.beginPath();
-    g2.moveTo(cx2 - ew * 0.78, ey - eh * 1.95);
-    g2.lineTo(cx2, ey - eh * 3.05);
-    g2.lineTo(cx2 + ew * 0.78, ey - eh * 1.95);
-    g2.stroke();
-    g2.beginPath();
-    g2.moveTo(cx2, ey + eh * 1.35);
-    g2.lineTo(cx2, ey + eh * 2.45);
+    g2.moveTo(x0 * 0.3, -H * 0.70);
+    g2.quadraticCurveTo(x0 + Math.sin(ph + i) * H * 0.03, -H * 0.34, x0 * 1.3, -H * 0.05);
+    g2.strokeStyle = 'rgba(0,0,0,.55)';
+    g2.lineWidth = Math.max(1, H * 0.030);
     g2.stroke();
   }
-  /* 입 : 작은 보랏빛 입 */
-  g2.strokeStyle = 'rgba(122,90,168,.85)';
-  g2.lineWidth = Math.max(1, H * 0.010);
-  g2.beginPath();
-  g2.moveTo(mcx - mrx * 0.22, mcy + mry * 0.52);
-  g2.quadraticCurveTo(mcx, mcy + mry * 0.66, mcx + mrx * 0.22, mcy + mry * 0.52);
-  g2.stroke();
-  g2.lineCap = 'butt';
+  /* 위쪽 푸른 기운 (달빛에 비친 어깨) */
+  const rim = g2.createLinearGradient(0, -H * 0.98, 0, -H * 0.55);
+  rim.addColorStop(0, 'rgba(130,140,210,.30)');
+  rim.addColorStop(1, 'rgba(130,140,210,0)');
+  g2.fillStyle = rim;
+  g2.fillRect(-hemW, -H, hemW * 2, H * 0.5);
+  g2.restore();
+
+  /* ── 붉은·금빛 눈 : 번뜩이는 두 점 ── */
+  const eyeY = -H * 0.63;
+  const bl = (Math.sin(now / 900 + y.seed * 2.1) > 0.972) ? 0.22 : 1;   /* 가끔 깜빡 */
+  for (const sgn of [-1, 1]) {
+    const ex = sgn * H * 0.058;
+    const halo = g2.createRadialGradient(ex, eyeY, 0.5, ex, eyeY, H * 0.085);
+    halo.addColorStop(0, 'rgba(255,214,120,' + (0.55 * bl).toFixed(3) + ')');
+    halo.addColorStop(0.45, 'rgba(255,120,60,' + (0.30 * bl).toFixed(3) + ')');
+    halo.addColorStop(1, 'rgba(255,90,40,0)');
+    g2.fillStyle = halo;
+    g2.beginPath(); g2.arc(ex, eyeY, H * 0.085, 0, 7); g2.fill();
+    /* 금빛 테두리 */
+    g2.fillStyle = 'rgba(255,206,110,' + (0.92 * bl).toFixed(3) + ')';
+    g2.beginPath(); g2.ellipse(ex, eyeY, H * 0.028, H * (0.030 * bl + 0.004), 0, 0, 7); g2.fill();
+    /* 붉은 눈동자 */
+    g2.fillStyle = 'rgba(236,48,32,' + (0.98 * bl).toFixed(3) + ')';
+    g2.beginPath(); g2.ellipse(ex, eyeY, H * 0.018, H * (0.021 * bl + 0.003), 0, 0, 7); g2.fill();
+    /* 눈동자 중심의 밝은 점 */
+    g2.fillStyle = 'rgba(255,240,200,' + (0.95 * bl).toFixed(3) + ')';
+    g2.beginPath(); g2.arc(ex - H * 0.004, eyeY - H * 0.006, H * 0.006, 0, 7); g2.fill();
+  }
+
+  /* 둘레에 흩날리는 어둠 가루 */
+  for (let i = 0; i < 5; i++) {
+    const a = now / 900 + i * 1.9 + y.seed;
+    const rr = H * (0.24 + 0.10 * Math.sin(a * 0.7));
+    const mx = Math.cos(a) * rr, my = -H * 0.45 + Math.sin(a * 1.3) * H * 0.28;
+    g2.fillStyle = 'rgba(24,24,40,' + (0.35 + 0.25 * Math.sin(a * 2)).toFixed(3) + ')';
+    g2.beginPath(); g2.arc(mx, my, H * 0.018, 0, 7); g2.fill();
+  }
+
   g2.restore();
   /* ── [!] : 나를 발견했다 ── */
   if (y.alert > now) {
@@ -4634,18 +4778,60 @@ function drawYokai(y, now) {
     g2.restore();
   }
 }
+
 function outHit(y) {
-  S.outInv = performance.now() + 1600;
+  const now = performance.now();
+  /* 1.5초 무적(깜빡임) · 화면 붉은 섬광 */
+  S.outInv = now + 1500;
+  S.outFlash = now;
   S.outHits = Math.min(9, S.outHits + 1);
   paintOutHud();
   send({ t: 'out_hit', hits: S.outHits });
   SFX.pop();
-  if (S.me && y) {
-    const dx = S.me.x - y.x, dy = S.me.y - y.y;
+  if (S.me) {
+    const dx = S.me.x - (y ? y.x : S.me.x), dy = S.me.y - (y ? y.y : S.me.y);
     const d = Math.hypot(dx, dy) || 1;
-    const nx = S.me.x + dx / d * 46, ny = S.me.y + dy / d * 46;
-    if (walkable(nx, S.me.y)) S.me.x = S.me.rx = nx;
-    if (walkable(S.me.x, ny)) S.me.y = S.me.ry = ny;
+    const ux = dx / d, uy = dy / d;
+    /* 충돌 지점에 쨍! 파편 + 크게 튀는 -1 ⭐ */
+    S.outFx = S.outFx || [];
+    for (let i = 0; i < 16; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 90 + Math.random() * 190;
+      S.outFx.push({ x: S.me.rx, y: S.me.ry - 60, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 40, t0: now, life: 380 + Math.random() * 260,
+        c: i % 3 === 0 ? '255,196,96' : i % 3 === 1 ? '255,92,60' : '255,244,220' });
+    }
+    S.outPop = { txt: '-1 ⭐', t0: now, x: S.me.rx, y: S.me.ry - 150 };
+    /* 2) 서로 넉백 : 플레이어는 요괴 반대 방향으로 46px, 요괴는 플레이어 반대 방향으로 28px */
+    const jump = 46;
+    let nx = S.me.x + ux * jump, ny = S.me.y + uy * jump;
+    if (!walkable(nx, ny)) {
+      /* 벽·물을 뚫지 않는다 : 축을 나눠 가능한 만큼만 */
+      nx = S.me.x + ux * jump; ny = S.me.y;
+      if (!walkable(nx, ny)) nx = S.me.x;
+      const ny2 = S.me.y + uy * jump;
+      if (walkable(nx, ny2)) ny = ny2;
+    }
+    S.me.x = S.me.rx = nx;
+    S.me.y = S.me.ry = ny;
+    S.target = null;
+    send({ t: 'move', x: Math.round(nx), y: Math.round(ny), d: S.me.dir || 'down', w: 0 });
+    if (y) {
+      const back = 28;
+      let yx = y.x - ux * back, yy = y.y - uy * back;
+      if (!walkableR(yx, yy, 15) || inSafeZone(yx, yy)) {
+        if (walkableR(yx, y.y, 15) && !inSafeZone(yx, y.y)) yy = y.y;
+        else if (walkableR(y.x, yy, 15) && !inSafeZone(y.x, yy)) yx = y.x;
+        else { yx = y.x; yy = y.y; }
+      }
+      y.x = y.rx = yx;
+      y.y = y.ry = yy;
+      /* 잠깐 숨을 고르게 한다 : 바로 다시 달려들지 않아 도망칠 틈이 생긴다 */
+      y.chase = false;
+      y.tx = yx; y.ty = yy;
+      y.next = now + 1100;
+      y.walking = false;
+      y.step = 0;
+    }
   }
   toast('💥 요괴에게 닿았어! 별 1개를 잃었어요 (' + S.outHits + '/3)');
 }

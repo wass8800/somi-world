@@ -69,7 +69,8 @@ function initSprites() {
       img.onerror = () => res();
     });
     img.src = d.src;
-    SPR[id] = { img, w: d.w, h: d.h, face: d.face, cv: null };
+    /* hair : 머리카락 마스크(bitmap) — 옷색이 머리에 묻지 않게 variant() 가 쓴다 */
+    SPR[id] = { img, w: d.w, h: d.h, face: d.face, hair: d.hair, pet: !!(d.pet || PET_IDS[id]), cv: null };
     jobs.push(job);
   });
   return Promise.all(jobs).then(() => {
@@ -122,6 +123,136 @@ function hairMaskOf(id) {
   s.mask = m;
   return m;
 }
+/* 머리카락 색 팔레트 : 그림 위쪽 띠에서 가장 많은 색 몇 가지 (정수리 색) */
+function hairPaletteOf(s) {
+  if (s.hpal) return s.hpal;
+  let d = null;
+  try { d = s.cv.getContext('2d').getImageData(0, 0, s.w, s.h).data; } catch (e) { d = null; }
+  const bins = new Map();
+  const bandH = Math.max(2, Math.round(s.h * 0.16));
+  if (d) {
+    for (let y = 0; y < bandH; y++) {
+      for (let x = 0; x < s.w; x++) {
+        const i = (y * s.w + x) * 4;
+        if (d[i + 3] < 60) continue;
+        if (d[i] > 235 && d[i + 1] > 235 && d[i + 2] > 225) continue;
+        const key = ((d[i] >> 4) << 8) | ((d[i + 1] >> 4) << 4) | (d[i + 2] >> 4);
+        const e = bins.get(key) || { n: 0, r: 0, g: 0, b: 0 };
+        e.n++; e.r += d[i]; e.g += d[i + 1]; e.b += d[i + 2];
+        bins.set(key, e);
+      }
+    }
+  }
+  const pal = [...bins.values()].sort((a, b) => b.n - a.n).slice(0, 3)
+    .map((e) => [Math.round(e.r / e.n), Math.round(e.g / e.n), Math.round(e.b / e.n)]);
+  s.hpal = pal;
+  return pal;
+}
+function nearHair(s, r, g, b, tol) {
+  const pal = hairPaletteOf(s);
+  const t = tol || 40;
+  for (const q of pal) {
+    const dr = r - q[0], dg = g - q[1], db = b - q[2];
+    if (dr * dr + dg * dg + db * db < t * t) return true;
+  }
+  return false;
+}
+/* ── 머리 마스크 보정 ──
+   저장된 마스크는 얼굴 옆 그늘진 긴 머리 끝단을 조금 놓친다. 놓친 픽셀은 옷색으로 물들고
+   머리색을 바꿔도 원래 색이 남는다. 그래서 마스크에서 이어진 머리카락 픽셀을
+   (같은 색 계열 + 이웃한 머리카락과 비슷한 색) 조건으로 이어 붙여 마스크를 완성한다. */
+function fullHairMask(id) {
+  const s = SPR[id];
+  if (s.fmask !== undefined) return s.fmask;
+  const base = hairMaskOf(id);
+  if (!base || !s.cv) { s.fmask = base; return base; }
+  let d = null;
+  try { d = s.cv.getContext('2d').getImageData(0, 0, s.w, s.h).data; } catch (e) { d = null; }
+  if (!d) { s.fmask = base; return base; }
+  const W = s.w, H = s.h;
+  const m = base.slice();
+  const ylim = Math.round(H * 0.88);
+  const dist2 = (i, x, y) => {
+    const dr = d[i] - d[(y * W + x) * 4], dg = d[i + 1] - d[(y * W + x) * 4 + 1], db = d[i + 2] - d[(y * W + x) * 4 + 2];
+    return dr * dr + dg * dg + db * db;
+  };
+  /* 얼굴 상자 둘레에 붙은 머리카락(앞머리·옆머리)은 저장된 마스크가 얼굴 원을 비우면서 빠졌다.
+     피부·눈이 아닌 머리색 픽셀은 여기서 먼저 채워 넣는다. */
+  if (Array.isArray(s.face) && s.face.length === 4) {
+    const f = s.face;
+    const pad = Math.max(4, Math.round((f[2] - f[0]) * 0.10));
+    for (let y = Math.max(0, f[1] - pad); y < Math.min(H, f[3] + pad); y++) {
+      for (let x = Math.max(0, f[0] - pad); x < Math.min(W, f[2] + pad); x++) {
+        const i = (y * W + x) * 4;
+        if (d[i + 3] < 40) continue;
+        if (isSkin(d[i], d[i + 1], d[i + 2])) continue;
+        if (d[i] > 235 && d[i + 1] > 235 && d[i + 2] > 225) continue;
+        if (!nearHair(s, d[i], d[i + 1], d[i + 2], 62)) continue;
+        m[y * W + x] = 1;
+      }
+    }
+  }
+  /* 얼굴 둘레 머리카락의 '그늘진 결'은 색이 어두워 위 규칙에 걸리지 않는다.
+     이미 머리로 잡힌 픽셀에서 3칸까지만(피부를 건너뛰지 못한다) 같은 색 계열을 이어 붙인다. */
+  if (Array.isArray(s.face) && s.face.length === 4) {
+    const pal0 = hairPaletteOf(s)[0];
+    if (pal0) {
+      const hsl0 = rgb2hsl(pal0[0], pal0[1], pal0[2]);
+      const f = s.face;
+      const pad = Math.max(4, Math.round((f[2] - f[0]) * 0.12));
+      const x0 = Math.max(0, f[0] - pad), x1 = Math.min(W, f[2] + pad);
+      const y0 = Math.max(0, f[1] - pad), y1 = Math.min(H, f[3] + pad);
+      let frontier = [];
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (m[y * W + x]) frontier.push(y * W + x);
+      for (let depth = 0; depth < 3 && frontier.length; depth++) {
+        const next = [];
+        for (const i of frontier) {
+          const x = i % W, y = (i - x) / W;
+          for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+            if (nx < x0 || ny < y0 || nx >= x1 || ny >= y1) continue;
+            const j = ny * W + nx;
+            if (m[j]) continue;
+            const k = j * 4;
+            if (d[k + 3] < 40) continue;
+            const r = d[k], g = d[k + 1], b = d[k + 2];
+            if (isSkin(r, g, b)) continue;
+            if (r > 235 && g > 235 && b > 225) continue;
+            const q = rgb2hsl(r, g, b);
+            let dh = Math.abs(q[0] - hsl0[0]);
+            dh = Math.min(dh, 360 - dh);
+            if (q[1] < 0.26 || dh > 26 || q[2] > 0.66) continue;
+            m[j] = 1;
+            next.push(j);
+          }
+        }
+        frontier = next;
+      }
+    }
+  }
+  const stack = [];
+  for (let i = 0; i < m.length; i++) if (m[i]) stack.push(i);
+  while (stack.length) {
+    const i = stack.pop();
+    const x = i % W, y = (i - x) / W;
+    const nb = [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]];
+    for (const [nx, ny] of nb) {
+      if (nx < 0 || ny < 0 || nx >= W || ny >= ylim) continue;
+      const j = ny * W + nx;
+      if (m[j]) continue;
+      const k = j * 4;
+      if (d[k + 3] < 40) continue;
+      if (d[k] > 235 && d[k + 1] > 235 && d[k + 2] > 225) continue;
+      if (!nearHair(s, d[k], d[k + 1], d[k + 2], 46)) continue;
+      /* 이웃한 머리카락과 색이 크게 다르면(옷단·리본) 붙이지 않는다 */
+      const mj = m[y * W + nx] ? [nx, y] : (nx === x ? [x, ny] : null);
+      if (!mj) continue;
+      if (dist2(k, mj[0], mj[1]) > 40 * 40) continue;
+      m[j] = 1; stack.push(j);
+    }
+  }
+  s.fmask = m;
+  return m;
+}
 function tint(r, g, b, hue) {
   const hsl = rgb2hsl(r, g, b);
   const sat = Math.max(0.3, Math.min(0.72, hsl[1] * 1.05 + 0.16));
@@ -136,7 +267,7 @@ function variant(id, hairHue, outfitHue) {
   const c = cv.getContext('2d');
   c.imageSmoothingEnabled = false;
   c.drawImage(s.cv, 0, 0);
-  const mask = hairMaskOf(id);
+  const mask = fullHairMask(id);
   const chin = s.face ? s.face[3] : s.h * 0.55;
   const img = c.getImageData(0, 0, s.w, s.h);
   const d = img.data;
@@ -156,6 +287,8 @@ function variant(id, hairHue, outfitHue) {
       }
       if (y < chin * 0.96) continue;
       if (isSkin(r, g, b)) continue;
+      /* 마스크가 놓친 머리카락 픽셀에도 옷색을 입히지 않는다 */
+      if (nearHair(s, r, g, b, 34)) continue;
       const hsl = rgb2hsl(r, g, b);
       if (hsl[1] < 0.16 || hsl[2] < 0.14 || hsl[2] > 0.93) continue;
       if (outfitHue === null) continue;
@@ -250,13 +383,110 @@ function imgRec(src) {
   return rec;
 }
 
-/* ── 뒤통수(뒤 방향) 그림 : 얼굴만 머리카락으로 덮어 뒤에서 본 자연스러운 뒷머리를 만든다 ──
-   · 옷·몸은 그대로 두고, 얼굴 상자(face) 계산은 [x0,y0,x1,y1] 로 폭·높이를 구한다.
-   · 큰 네모 박스가 아니라 머리 윤곽을 따라 둥근 뒷머리만 그린다(목·깃은 건드리지 않는다).
-   · 셀카 합성은 사진 위쪽(머리) 색을 뽑아 뒤통수 머리색으로 쓴다. */
+/* ── 뒤통수(뒤 방향) 그림 ──
+   · 앞모습의 얼굴을 지우고 뒤에서 본 머리(두상)를 다시 그린다.
+   · 납작한 원형 패치 대신 머리 실루엣을 따라 둥근 볼륨(위는 밝고 아래·가장자리는 어둡게)과
+     은은한 머릿결·가운데 가르마가 부드럽게 이어지게 그린다.
+   · 얼굴 상자(face)가 있는 그림 : 얼굴 전면부를 머리색으로 덮고 실루엣 안쪽만 채운다.
+   · 얼굴 상자가 없는 그림(사진 누끼·동물 등) : 실루엣에서 머리 꼭대기 ~ 목(가장 좁은 줄)을 찾아 덮는다.
+   · 몸색은 아래 띠에서 '가장 많은 색'(모드)으로 뽑는다 → 배 가운데 장식(숯검댕이의 노란 별사탕)에 물들지 않는다. */
+/* 동물·정령 캐릭터 : 흰색이 옷깃이 아니라 털·눈이라 뒤통수에서도 덮어야 한다 */
+const PET_IDS = { soot: 1, dalgu: 1, koko: 1, fubao: 1, chiikawa: 1, hachiware: 1, usagi: 1 };
+/* ── 동물·정령의 뒷모습 ──
+   얼굴(눈·코·입)만 털색으로 지우고 몸·귀·무늬는 그대로 둔다.
+   사람처럼 두상을 다시 그리지 않아 색이 번지거나 뭉개지지 않는다. */
+const PETBACK = new Map();
+function petBack(spr) {
+  if (PETBACK.has(spr.cv)) return PETBACK.get(spr.cv);
+  const src = spr.cv, W = src.width, H = src.height;
+  const out = mk(W, H);
+  const c = out.getContext('2d');
+  c.imageSmoothingEnabled = false;
+  c.drawImage(src, 0, 0);
+  let data = null;
+  try { data = src.getContext('2d').getImageData(0, 0, W, H).data; } catch (e) { data = null; }
+  const mkRes = () => { const r = { cv: out, w: W, h: H, face: null, noFlip: true, facing: 'right' }; PETBACK.set(spr.cv, r); return r; };
+  if (!data) return mkRes();
+  /* 털색 : 얼굴 바로 위쪽에서 가장 많은 색 */
+  const box = Array.isArray(spr.face) && spr.face.length === 4 ? spr.face : null;
+  const bx0 = box ? box[0] : W * 0.2, by0 = box ? box[1] : H * 0.2;
+  const bx1 = box ? box[2] : W * 0.8, by1 = box ? box[3] : H * 0.6;
+  const fw = Math.max(6, bx1 - bx0), fh = Math.max(6, by1 - by0);
+  const sampleY0 = Math.max(0, by0 - fh * 0.55), sampleY1 = Math.max(1, by0 + fh * 0.10);
+  const bins = new Map();
+  for (let y = Math.round(sampleY0); y < Math.round(sampleY1); y++) {
+    for (let x = Math.round(bx0 - fw * 0.2); x < Math.round(bx1 + fw * 0.2); x++) {
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      const i = (y * W + x) * 4;
+      if (data[i + 3] < 150) continue;
+      const key = ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4);
+      const e = bins.get(key) || { n: 0, r: 0, g: 0, b: 0 };
+      e.n++; e.r += data[i]; e.g += data[i + 1]; e.b += data[i + 2];
+      bins.set(key, e);
+    }
+  }
+  let best = null;
+  bins.forEach((e) => { if (!best || e.n > best.n) best = e; });
+  const fur = best ? [Math.round(best.r / best.n), Math.round(best.g / best.n), Math.round(best.b / best.n)] : [240, 240, 240];
+  const img = c.getImageData(0, 0, W, H);
+  const d = img.data;
+  if (box) {
+    /* 얼굴 상자 안쪽 타원을 털색으로 (가장자리는 2px 부드럽게) */
+    const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
+    const rx = (fw / 2) * 1.02, ry = (fh / 2) * 1.04;
+    for (let y = Math.max(0, Math.floor(cy - ry - 2)); y <= Math.min(H - 1, Math.ceil(cy + ry + 2)); y++) {
+      for (let x = Math.max(0, Math.floor(cx - rx - 2)); x <= Math.min(W - 1, Math.ceil(cx + rx + 2)); x++) {
+        const i = (y * W + x) * 4;
+        if (d[i + 3] < 40) continue;
+        const nx = (x - cx) / rx, ny = (y - cy) / ry;
+        const nrr = Math.sqrt(nx * nx + ny * ny);
+        if (nrr > 1.14) continue;
+        const a = nrr < 1.0 ? 1 : Math.max(0, (1.14 - nrr) / 0.14);
+        d[i] = Math.round(d[i] * (1 - a) + fur[0] * a);
+        d[i + 1] = Math.round(d[i + 1] * (1 - a) + fur[1] * a);
+        d[i + 2] = Math.round(d[i + 2] * (1 - a) + fur[2] * a);
+      }
+    }
+    /* 얼굴 자리의 은은한 그늘 : 위는 살짝 밝게, 아래는 살짝 어둡게 */
+    for (let y = Math.round(cy - ry); y <= Math.min(H - 1, Math.round(cy + ry)); y++) {
+      for (let x = Math.round(cx - rx); x <= Math.min(W - 1, Math.round(cx + rx)); x++) {
+        const i = (y * W + x) * 4;
+        if (d[i + 3] < 120) continue;
+        const nx = (x - cx) / rx, ny = (y - cy) / ry;
+        if (nx * nx + ny * ny > 0.95) continue;
+        const f = 1.005 - 0.035 * ((ny + 2) / 2);
+        d[i] = Math.min(255, Math.round(d[i] * f));
+        d[i + 1] = Math.min(255, Math.round(d[i + 1] * f));
+        d[i + 2] = Math.min(255, Math.round(d[i + 2] * f));
+      }
+    }
+  } else {
+    /* 얼굴 상자가 없는 정령(숯검댕이) : 머리~눈 높이를 털색으로 덮되 장식(노란 별사탕)은 남긴다 */
+    const ylim = Math.round(H * 0.88);
+    const dist2 = (r, g, b) => (r - fur[0]) * (r - fur[0]) + (g - fur[1]) * (g - fur[1]) + (b - fur[2]) * (b - fur[2]);
+    for (let y = 0; y < ylim; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        if (d[i + 3] < 40) continue;
+        const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]);
+        if (mx - mn > 46 && dist2(d[i], d[i + 1], d[i + 2]) > 55 * 55) continue;
+        const t = y / Math.max(1, ylim);
+        const f = 1.08 - 0.22 * t;
+        d[i] = Math.min(255, Math.round(fur[0] * f));
+        d[i + 1] = Math.min(255, Math.round(fur[1] * f));
+        d[i + 2] = Math.min(255, Math.round(fur[2] * f));
+      }
+    }
+  }
+  c.putImageData(img, 0, 0);
+  return mkRes();
+}
+
 const BACKCACHE = new Map();
 function backOf(spr, hair) {
   if (!spr || !spr.cv) return spr;
+  /* 동물·정령은 얼굴만 지우는 전용 뒷모습 */
+  if (spr.pet) return petBack(spr);
   let rec = BACKCACHE.get(spr.cv);
   if (!rec) { rec = {}; BACKCACHE.set(spr.cv, rec); }
   const k = hair ? 'h' : 'b';
@@ -274,27 +504,32 @@ function backOf(spr, hair) {
     const i = (y * W + x) * 4;
     return data[i + 3] > 40 ? [data[i], data[i + 1], data[i + 2]] : null;
   };
-  const avg = (x0, y0, w, h) => {
+  /* 띠 안에서 가장 많은 색(모드) : 평균과 달리 작은 무늬(별사탕·리본)에 휘둘리지 않는다 */
+  const modeColor = (x0, y0, w, h) => {
     if (!data) return [44, 34, 26];
-    let r = 0, g = 0, b = 0, n = 0;
     const x1 = Math.min(W, Math.round(x0 + w)), y1 = Math.min(H, Math.round(y0 + h));
-    for (let y = Math.max(0, Math.round(y0)); y < y1; y += 2) {
-      for (let x = Math.max(0, Math.round(x0)); x < x1; x += 2) {
+    const bins = new Map();
+    for (let y = Math.max(0, Math.round(y0)); y < y1; y++) {
+      for (let x = Math.max(0, Math.round(x0)); x < x1; x++) {
         const i = (y * W + x) * 4;
-        if (data[i + 3] > 120) { r += data[i]; g += data[i + 1]; b += data[i + 2]; n++; }
+        if (data[i + 3] < 150) continue;
+        const key = ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4);
+        const e = bins.get(key) || { n: 0, r: 0, g: 0, b: 0 };
+        e.n++; e.r += data[i]; e.g += data[i + 1]; e.b += data[i + 2];
+        bins.set(key, e);
       }
     }
-    return n ? [Math.round(r / n), Math.round(g / n), Math.round(b / n)] : [44, 34, 26];
+    let best = null;
+    bins.forEach((e) => { if (!best || e.n > best.n) best = e; });
+    return best ? [Math.round(best.r / best.n), Math.round(best.g / best.n), Math.round(best.b / best.n)] : [44, 34, 26];
   };
   /* 머리색 : 그림 맨 위 띠 (셀카면 사진 위쪽 머리색) */
-  const band = avg(W * 0.28, 0, W * 0.44, Math.max(2, H * 0.10));
-  /* 몸색 : 아래쪽 가운데 */
-  const body = avg(W * 0.42, H * 0.68, W * 0.16, Math.max(2, H * 0.10));
+  const band = modeColor(W * 0.24, 0, W * 0.52, Math.max(2, H * 0.11));
+  /* 몸색 : 아래쪽 띠에서 가장 많은 색 (배 가운데 별사탕·무늬는 소수라 뽑히지 않는다) */
+  const body = modeColor(W * 0.10, H * 0.60, W * 0.80, H * 0.28);
   const col = hair ? band : body;
-  /* 머리 영역
-     · 얼굴 상자가 있는 그림 : 얼굴 합성(composeFace)과 똑같은 '크고 둥근 원'을 덮는다
-       → 합성한 얼굴이 조금도 남지 않는다.
-     · 얼굴 상자가 없는 그림(사진 누끼 등) : 실루엣에서 머리 꼭대기 ~ 목(가장 좁은 줄)을 찾아 덮는다. */
+  const pet = !!spr.pet;
+  /* ── 실루엣 줄 계산 : 줄마다 왼·오른 끝 ── */
   const rowW = new Array(H).fill(0), rowMin = new Array(H).fill(-1), rowMax = new Array(H).fill(-1);
   for (let y = 0; y < H; y++) {
     let x0 = -1, x1 = -1;
@@ -330,6 +565,8 @@ function backOf(spr, hair) {
     neckY = Math.min(neckY, Math.round(headTop + H * 0.44));
     if (neckY <= wideY) neckY = Math.round(wideY + H * 0.10);
     headBot = Math.max(headTop + 6, Math.min(H - 1, neckY + 2));
+    /* 동물·정령은 눈이 몸통 가운데까지 내려오므로 조금 더 아래까지 덮는다 */
+    if (pet) headBot = Math.max(headBot, Math.min(H - 1, Math.round(headTop + H * 0.74)));
     cx = (rowMin[wideY] + rowMax[wideY]) / 2;
     fw = widest; fh = Math.max(6, headBot - headTop);
     rxc = fw / 2 + 1; ryc = Math.max(fh / 2 + 1, 6);
@@ -337,71 +574,107 @@ function backOf(spr, hair) {
   }
   const img = c.getImageData(0, 0, W, H);
   const d = img.data;
-  const hairLike = (r, g, b) => Math.abs(r - col[0]) + Math.abs(g - col[1]) + Math.abs(b - col[2]) < 74;
   const whiteish = (r, g, b) => Math.max(r, g, b) - Math.min(r, g, b) < 16 && Math.min(r, g, b) > 196;
-  const shade = (y) => {
-    const t = Math.max(0, Math.min(1, (y - headTop) / Math.max(1, fh)));
-    return 1.16 - 0.32 * t;
-  };
-  let painted = 0;
+  const dist2 = (r, g, b, q) => (r - q[0]) * (r - q[0]) + (g - q[1]) * (g - q[1]) + (b - q[2]) * (b - q[2]);
+  const hairLike = (r, g, b) => dist2(r, g, b, col) < 74 * 74;
+  const spanY = Math.max(1, headBot - headTop);
+  /* ── 1단계 : 얼굴을 지우고 두상(둥근 볼륨)을 칠한다 ── */
   for (let y = Math.max(0, Math.floor(headTop)); y <= Math.min(H - 1, Math.ceil(headBot)); y++) {
     const x0 = rowMin[y], x1 = rowMax[y];
     if (x0 < 0) continue;
+    const ty = (y - headTop) / spanY;                 /* 0 위 → 1 아래 */
     for (let x = x0; x <= x1; x++) {
       const i = (y * W + x) * 4;
       if (d[i + 3] < 40) continue;
-      if (useCircle) {
-        const nx = (x - cx) / rxc, ny = (y - cy) / ryc;
-        if (nx * nx + ny * ny > 1.02) continue;
-        /* 얼굴 합성 원(사진) 안은 한 점도 비치지 않게 전부 머리색으로 덮는다.
-           흰 깃(옷깃)만 목선 바로 아래 얇은 띠에서 남긴다. */
-        if (whiteish(d[i], d[i + 1], d[i + 2]) && y > headBot - fh * 0.09) continue;
-      } else {
-        /* 흰 깃·소매처럼 밝은 옷은 목선 근처에서 그대로 둔다 */
-        if (whiteish(d[i], d[i + 1], d[i + 2]) && y > headBot - fh * 0.16) continue;
-        if (hairLike(d[i], d[i + 1], d[i + 2])) continue;
+      const nx = (x - cx) / Math.max(1, rxc), ny = (y - cy) / Math.max(1, ryc);
+      const nrr = Math.sqrt(nx * nx + ny * ny);
+      if (useCircle && nrr > 1.03) continue;
+      /* 사람 캐릭터의 흰 깃(옷깃)만 목선 바로 아래 얇은 띠에서 남긴다
+         (동물·정령은 흰색이 털·눈이라 그대로 덮어 뒤통수를 만든다) */
+      if (!pet && whiteish(d[i], d[i + 1], d[i + 2]) && y > headBot - fh * 0.12) continue;
+      /* 동물의 귀(검은 판다 귀 등) : 머리 위쪽에서 털색과 뚜렷이 다른 픽셀은 남긴다 */
+      if (pet && y < headTop + H * 0.30) {
+        const dr = d[i] - col[0], dg = d[i + 1] - col[1], dbb = d[i + 2] - col[2];
+        if (dr * dr + dg * dg + dbb * dbb > 70 * 70) continue;
       }
-      const nxx = Math.abs((x - cx) / Math.max(1, rxc));
-      const f = shade(y) * (1.05 - 0.16 * nxx * nxx);
-      d[i] = Math.min(255, Math.round(col[0] * f));
-      d[i + 1] = Math.min(255, Math.round(col[1] * f));
-      d[i + 2] = Math.min(255, Math.round(col[2] * f));
-      painted++;
+      if (!useCircle && !pet && hairLike(d[i], d[i + 1], d[i + 2])) continue;
+      /* 동물·정령의 장식(숯검댕이의 노란 별사탕 등)은 덮지 않는다 */
+      if (pet && !useCircle) {
+        const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]);
+        if (mx - mn > 46 && dist2(d[i], d[i + 1], d[i + 2], col) > 55 * 55) continue;
+      }
+      /* 볼륨 음영 : 위는 밝고 아래로 갈수록 어둡게 + 가장자리로 갈수록 살짝 어둡게 */
+      let f = 1.13 - 0.30 * ty;
+      f -= 0.17 * Math.max(0, (nrr - 0.55) / 0.45);
+      /* 왼쪽 위에서 비치는 은은한 하이라이트 */
+      const hx = nx + 0.30, hy = ny + 0.46;
+      f += 0.10 * Math.max(0, 1 - (hx * hx + hy * hy) / 0.34);
+      const tr = Math.min(255, Math.round(col[0] * f));
+      const tg = Math.min(255, Math.round(col[1] * f));
+      const tb = Math.min(255, Math.round(col[2] * f));
+      /* 머리카락이던 자리는 조금 덜 덮어 머릿결이 부드럽게 이어지게 한다.
+         테두리 가까이는 원래 그림에 서서히 섞어 칠한 자리의 경계선이 보이지 않게 한다 */
+      let w = hairLike(d[i], d[i + 1], d[i + 2]) ? 0.52 : 1;
+      if (useCircle) w *= clamp((1.03 - nrr) / 0.13, 0, 1);
+      d[i] = Math.round(d[i] * (1 - w) + tr * w);
+      d[i + 1] = Math.round(d[i + 1] * (1 - w) + tg * w);
+      d[i + 2] = Math.round(d[i + 2] * (1 - w) + tb * w);
     }
   }
-  /* 머리카락 결 · 가운데 가르마 · 목덜미 그늘 */
+  /* ── 2단계 : 머릿결 · 가운데 가르마 · 정수리 광 ── */
   for (let y = Math.max(0, Math.floor(headTop)); y <= Math.min(H - 1, Math.ceil(headBot)); y++) {
     const x0 = rowMin[y], x1 = rowMax[y];
     if (x0 < 0) continue;
     for (let x = x0; x <= x1; x++) {
       const i = (y * W + x) * 4;
-      if (d[i + 3] < 100) continue;
-      if (useCircle) {
-        const nx = (x - cx) / rxc, ny = (y - cy) / ryc;
-        if (nx * nx + ny * ny > 1.0) continue;
-      }
+      if (d[i + 3] < 120) continue;
+      const nx = (x - cx) / Math.max(1, rxc), ny = (y - cy) / Math.max(1, ryc);
+      if (useCircle && nx * nx + ny * ny > 1.0) continue;
       if (!hairLike(d[i], d[i + 1], d[i + 2])) continue;
-      if ((x * 5 + y * 11) % 19 === 0) {
-        d[i] = Math.min(255, Math.round(d[i] * 1.16) + 3);
-        d[i + 1] = Math.min(255, Math.round(d[i + 1] * 1.16) + 3);
-        d[i + 2] = Math.min(255, Math.round(d[i + 2] * 1.16) + 3);
-      } else if ((x * 3 + y * 7) % 13 === 0) {
-        d[i] = Math.round(d[i] * 0.87); d[i + 1] = Math.round(d[i + 1] * 0.87); d[i + 2] = Math.round(d[i + 2] * 0.87);
+      /* 가는 머릿결 : 세로로 흐르는 은은한 밝고 어두운 결 (동물은 매끈한 털이라 넣지 않는다) */
+      if (pet) continue;
+      const s = (x * 7 + y * 3) % 23;
+      if (s === 0) {
+        d[i] = Math.min(255, Math.round(d[i] * 1.07) + 2);
+        d[i + 1] = Math.min(255, Math.round(d[i + 1] * 1.07) + 2);
+        d[i + 2] = Math.min(255, Math.round(d[i + 2] * 1.07) + 2);
+      } else if (s === 11) {
+        d[i] = Math.round(d[i] * 0.94); d[i + 1] = Math.round(d[i + 1] * 0.94); d[i + 2] = Math.round(d[i + 2] * 0.94);
       }
     }
   }
+  /* 가운데 가르마 : 아주 옅게, 위에서 아래로 */
   const pcx = Math.round(cx);
-  for (let y = headTop + Math.round(fh * 0.06); y < headBot - Math.round(fh * 0.10); y++) {
-    const i = (y * W + pcx) * 4;
-    if (d[i + 3] > 100) { d[i] = Math.round(d[i] * 0.82); d[i + 1] = Math.round(d[i + 1] * 0.82); d[i + 2] = Math.round(d[i + 2] * 0.82); }
-  }
-  for (let y = headBot - Math.round(fh * 0.22); y <= headBot; y++) {
+  for (let y = headTop + Math.round(fh * 0.10); y < headBot - Math.round(fh * 0.06); y++) {
     if (y < 0 || y >= H) continue;
-    const al = Math.max(0, (y - (headBot - fh * 0.22)) / Math.max(1, fh * 0.22)) * 0.20;
+    const i = (y * W + pcx) * 4;
+    if (d[i + 3] > 120) {
+      d[i] = Math.round(d[i] * 0.955); d[i + 1] = Math.round(d[i + 1] * 0.955); d[i + 2] = Math.round(d[i + 2] * 0.955);
+    }
+  }
+  /* 정수리의 둥근 광 : 머리 위쪽에 부드러운 밝은 띠 */
+  const glowY = headTop + fh * 0.20, glowX = cx - fw * 0.10;
+  for (let y = Math.max(0, Math.round(glowY - fh * 0.14)); y <= Math.min(H - 1, Math.round(glowY + fh * 0.14)); y++) {
+    for (let x = Math.max(0, Math.round(glowX - fw * 0.30)); x <= Math.min(W - 1, Math.round(glowX + fw * 0.30)); x++) {
+      const i = (y * W + x) * 4;
+      if (d[i + 3] < 120) continue;
+      const ex = (x - glowX) / (fw * 0.30), ey = (y - glowY) / (fh * 0.14);
+      const e2 = ex * ex + ey * ey;
+      if (e2 > 1) continue;
+      const a = 0.16 * (1 - e2);
+      d[i] = Math.min(255, Math.round(d[i] + 255 * a * (col[0] / 255) * 0.9));
+      d[i + 1] = Math.min(255, Math.round(d[i + 1] + 255 * a * (col[1] / 255) * 0.9));
+      d[i + 2] = Math.min(255, Math.round(d[i + 2] + 255 * a * (col[2] / 255) * 0.9));
+    }
+  }
+  /* 목덜미 그늘 : 머리 아래쪽을 살짝 가라앉힌다 */
+  for (let y = headBot - Math.round(fh * 0.20); y <= headBot; y++) {
+    if (y < 0 || y >= H) continue;
+    const al = Math.max(0, (y - (headBot - fh * 0.20)) / Math.max(1, fh * 0.20)) * 0.16;
     for (let x = Math.round(cx - fw * 0.42); x <= Math.round(cx + fw * 0.42); x++) {
       if (x < 0 || x >= W) continue;
       const i = (y * W + x) * 4;
-      if (d[i + 3] > 100) { d[i] = Math.round(d[i] * (1 - al)); d[i + 1] = Math.round(d[i + 1] * (1 - al)); d[i + 2] = Math.round(d[i + 2] * (1 - al)); }
+      if (d[i + 3] > 120) { d[i] = Math.round(d[i] * (1 - al)); d[i + 1] = Math.round(d[i + 1] * (1 - al)); d[i + 2] = Math.round(d[i + 2] * (1 - al)); }
     }
   }
   c.putImageData(img, 0, 0);
@@ -426,7 +699,7 @@ function spriteOfDir(prof, dir) {
   return s;
 }
 /* 소환 캐릭터(AI·원작) 4방향 : 올려다보는 뒤 모습은 뒤통수 그림 */
-const BOT_HAIR = { haku: 1, chihiro: 1, lin: 1 };
+const BOT_HAIR = { haku: 1, chihiro: 1, lin: 1, soot: 1, dalgu: 1, koko: 1, fubao: 1, chiikawa: 1, hachiware: 1, usagi: 1 };
 function botSprite(char, dir) {
   const base = SPR[char];
   if (!base) return null;

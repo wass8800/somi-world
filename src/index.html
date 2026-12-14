@@ -40,7 +40,7 @@
   #tools{flex:0 0 auto;display:flex;gap:4px;padding:5px 6px 6px;
          background:linear-gradient(#241610,#170d09);border-bottom:1px solid #3a241a}
   #panelBody{flex:0 0 auto;display:flex;align-items:stretch;gap:6px;padding:6px 6px 0;min-height:0}
-  #panelLeft{position:relative;flex:0 0 104px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:7px;min-width:0;padding-bottom:4px}
+  #panelLeft{position:relative;flex:0 0 104px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:7px;min-width:0;padding:7px 0 4px}
   #chatMain{flex:1 1 auto;height:196px;min-width:0;min-height:108px;display:flex;flex-direction:column;overflow:hidden}
   #chatPanel.folded #chatMain{height:auto;min-height:0}
   #chatPanel.folded #log,#chatPanel.folded #emoRow,#chatPanel.folded #inputRow,#chatPanel.folded #chatPad{display:none}
@@ -126,24 +126,31 @@
   @keyframes trpop{from{transform:translate(-50%,-40%) scale(.86);opacity:0}to{transform:translate(-50%,-50%) scale(1);opacity:1}}
 
   /* ── 별 생성 알림 (화면 위에서 사뿐히 내려온다 · 다실 안에서만) ── */
-  #starNotice{position:absolute;left:50%;top:8px;transform:translateX(-50%);z-index:8;pointer-events:none;
-       width:max-content;max-width:88%;text-align:center;background:linear-gradient(rgba(58,38,12,.96),rgba(30,20,8,.96));
-       border:1.5px solid #ffd274;border-radius:12px;padding:7px 13px;color:#fff6d8;
-       font-size:11.5px;font-weight:900;letter-spacing:-.3px;
-       box-shadow:0 6px 20px rgba(0,0,0,.55),0 0 18px rgba(255,196,74,.55),inset 0 0 12px rgba(255,214,120,.28);
-       animation:snIn .42s cubic-bezier(.2,.9,.3,1.2)}
-  @keyframes snIn{from{opacity:0;transform:translate(-50%,-16px) scale(.86)}to{opacity:1;transform:translate(-50%,0) scale(1)}}
+  #starNotice{position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:8;pointer-events:none;
+       width:max-content;max-width:92%;text-align:center;background:linear-gradient(#4a3212,#241705 70%,#190f04);
+       border:2.5px solid #ffd274;border-radius:999px;padding:11px 24px;color:#fff8e2;
+       font-size:14px;font-weight:900;letter-spacing:-.2px;line-height:1.35;
+       box-shadow:0 10px 26px rgba(0,0,0,.62),0 0 24px rgba(255,196,74,.60),inset 0 1px 0 rgba(255,236,180,.55),inset 0 0 16px rgba(255,214,120,.22);
+       animation:snIn .46s cubic-bezier(.16,.86,.30,1.16)}
+  @keyframes snIn{0%{opacity:0;transform:translate(-50%,-34px) scale(.9)}
+    62%{opacity:1;transform:translate(-50%,4px) scale(1.02)}
+    100%{opacity:1;transform:translate(-50%,0) scale(1)}}
 
   /* ── 무대 ── */
   #stage{position:relative;flex:1 1 auto;overflow:hidden;background:#100b08;touch-action:none}
   #game{position:absolute;inset:0;width:100%;height:100%;display:block}
   #bubbles{position:absolute;inset:0;pointer-events:none;overflow:hidden}
-  .bubble{position:absolute;transform:translate(-50%,-100%);width:max-content;max-width:170px;
-          background:#fffaf0;border:2px solid #241a12;border-radius:3px;color:#241a12;
-          font-size:11px;font-weight:700;line-height:1.28;padding:5px 7px;letter-spacing:-.2px;
-          box-shadow:2px 2px 0 rgba(30,16,10,.45);word-break:keep-all;text-align:center}
-  .bubble:after{content:'';position:absolute;left:50%;bottom:-6px;margin-left:-4px;width:8px;height:6px;
-          background:#fffaf0;border-right:2px solid #241a12;border-bottom:2px solid #241a12;
+  .bubble{position:absolute;transform:translate(-50%,-100%);width:max-content;max-width:228px;
+          background:linear-gradient(#fffdf6,#fdf1d8);border:2.5px solid #6b3d22;border-radius:11px;color:#2a1a10;
+          font-size:14.5px;font-weight:800;line-height:1.34;padding:8px 12px;letter-spacing:-.3px;
+          box-shadow:0 7px 16px rgba(20,10,4,.45),0 2px 0 rgba(120,70,34,.30),inset 0 1px 0 #fffdf8;
+          word-break:keep-all;text-align:center;transform-origin:50% 100%}
+  .bubble.pop{animation:bpop .36s cubic-bezier(.2,.9,.3,1.5)}
+  @keyframes bpop{0%{opacity:0;transform:translate(-50%,-100%) scale(.52)}
+    60%{opacity:1;transform:translate(-50%,-100%) scale(1.10)}
+    100%{opacity:1;transform:translate(-50%,-100%) scale(1)}}
+  .bubble:after{content:'';position:absolute;left:50%;bottom:-8px;margin-left:-5px;width:9px;height:8px;
+          background:#fdf1d8;border-right:2.5px solid #6b3d22;border-bottom:2.5px solid #6b3d22;
           transform:rotate(45deg);transform-origin:center;clip-path:polygon(100% 0,100% 100%,0 100%)}
   .ebubble{position:absolute;transform:translate(-50%,-100%);font-size:20px;line-height:1;
           filter:drop-shadow(0 2px 2px rgba(0,0,0,.45));animation:epop .35s ease-out}
@@ -344,6 +351,11 @@
   .adminBox{margin-top:10px;border-top:1.5px dashed #c8a877;padding-top:9px}
   .adminBox h4{margin:0 0 6px;font-size:11px;color:#7a2418}
   .adminRow{display:flex;gap:5px;align-items:center;margin-bottom:5px}
+  .ruleStat{display:flex;align-items:center;gap:6px;background:#fffaf0;border:1.5px solid #d8c4a2;border-radius:6px;
+     padding:7px 9px;margin-bottom:5px;font-size:10.5px;color:#5b3a24;font-weight:700}
+  .ruleStat span{flex:1 1 auto}
+  .ruleStat b{font-size:15px;color:#7a2418}
+  .ruleStat i{font-style:normal;font-size:10px;color:#8a6a4a}
   .adminRow label{font-size:10px;color:#5b3a24;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .adminRow input{width:52px;max-width:100%;height:28px;background:#fffaf0;border:1.5px solid #b89468;border-radius:3px;
                   text-align:center;font-size:12px;font-family:inherit;color:#2c1a10;box-sizing:border-box}
@@ -395,6 +407,8 @@
   .ticket .acts button{flex:1;background:#e3d3b2;border:1.5px solid #b89468;border-radius:3px;color:#5b3a24;
                        font-size:10px;font-weight:800;padding:6px 0;font-family:inherit}
   .ticket.off{filter:grayscale(.7);opacity:.7}
+  .ticket .acts button:disabled,.ticket .acts button.off{background:#cfc3ae;color:#8a7a66;border-color:#a89a86;
+     opacity:.55;filter:grayscale(.85);box-shadow:none;cursor:default}
   .ticket .stamp{position:absolute;right:8px;top:6px;font-size:9px;font-weight:900;color:#a8321f;
                  border:2px solid #a8321f;border-radius:3px;padding:1px 4px;transform:rotate(-8deg)}
 
@@ -957,6 +971,7 @@
     <div class="tabs">
       <button data-atab="stars" class="sel">⭐ 별</button>
       <button data-atab="starctl">✨ 별조종</button>
+      <button data-atab="rules">📜 별 생성 규칙</button>
       <button data-atab="users">👥 이용자</button>
       <button data-atab="skills">🎛️ 스킬</button>
       <button data-atab="bots">🐾 소환</button>
@@ -982,6 +997,17 @@
       </div>
       <div class="tiny" id="starCtlMsg"></div>
     </div>
+    <div id="atab-rules" class="hidden">
+      <p class="modalSub" style="margin-bottom:6px">별이 저절로 생기는 규칙이에요. 지금 상태를 보고 숫자를 고쳐 [저장]하면 다음 생성부터 바로 적용돼요.</p>
+      <div class="ruleStat"><span>최근 1시간 생성</span><b id="srH1">0</b><i>/ <span id="srPerHourMax">5</span>개</i></div>
+      <div class="ruleStat"><span>최근 24시간 생성</span><b id="srH24">0</b><i>/ <span id="srPer24Max">30</span>개</i></div>
+      <div class="ruleStat"><span>다실 바닥에 남은 별</span><b id="srLive">0</b><i>개</i></div>
+      <div class="adminRow"><label>1시간 최대 생성</label><input id="srPerHour" type="number" min="1" max="60" value="5"></div>
+      <div class="adminRow"><label>24시간 최대 생성</label><input id="srPer24h" type="number" min="1" max="200" value="30"></div>
+      <div class="adminRow"><label>다실 동시 최대 유지</label><input id="srMaxLive" type="number" min="1" max="60" value="30"></div>
+      <button class="btn" id="srSave" style="margin-top:6px">저장</button>
+      <div class="tiny" id="srMsg"></div>
+    </div>
     <div id="atab-users" class="hidden">
       <div class="list" id="userAdminList"></div>
     </div>
@@ -998,6 +1024,10 @@
     <div id="atab-bots" class="hidden">
       <p class="modalSub" style="margin-bottom:6px">하쿠 테스트 소환·이솜이 소환한 캐릭터 모두 여기서 내릴 수 있어요.</p>
       <div class="list" id="botAdminList"></div>
+      <div class="adminBox">
+        <h4>소환 별 개수 (캐릭터별)</h4>
+        <div id="adminRows2"></div>
+      </div>
     </div>
     <div id="atab-invites" class="hidden">
       <p class="modalSub" style="margin-bottom:6px">하쿠가 만든 초대장과 이솜이 만든 초대장이 함께 보여요.</p>
@@ -1103,6 +1133,7 @@
 <script>__SPRITES__</script>
 <script>__V5SPR__</script>
 <script>__V6SPR__</script>
+<script>__V11SPR__</script>
 <script>__MAP__</script>
 <script>__ART__</script>
 <script>__APP__</script>

@@ -7,6 +7,12 @@ const HTML = __HTML__;
 const WORLD = { minX: 30, maxX: 1130, minY: 392, maxY: 1216 };
 const BOT_LINES = {
   haku: ['오늘도 조용하네…', '솜이야, 창밖에 기차가 지나가.', '밤 바다는 늘 같구나.'],
+  dalgu: ['멍! 멍!', '꼬리 흔들흔들~', '같이 뛰어 놀자!'],
+  koko: ['낫 낫!', '풀잎이 제일 좋아.', '사뿐사뿐…'],
+  fubao: ['대나무 냠냠', '데굴데굴~', '안아 줘!'],
+  chiikawa: ['와... 와앗!', '에헤헤...', '우와앙!'],
+  hachiware: ['내가 도와줄게!', '뭔가 될 것 같아!', '안녕!'],
+  usagi: ['우라!', '야하-!', '이야하-!'],
   chihiro: ['여기 진짜 신기하다!', '같이 다실 구경할래?', '솜이야, 반가워!'],
   lin: ['일할 시간이야!', '밥은 먹었어?', '또 왔구나, 꼬마야.'],
   noface: ['……', '아…아…', '금은 줄게.'],
@@ -15,11 +21,25 @@ const BOT_LINES = {
   gunppang: ['건빵이 왔어요!', '같이 놀자~', '냠냠, 별사탕 냄새가 나!' ]
 };
 /* 그릴 수 있는 그림(스프라이트) 크기 */
-const ARTS = { haku: 202, chihiro: 182, lin: 206, noface: 212, soot: 82, girl1: 196, girl2: 196, boy1: 196, boy2: 196, asrarada: 196, gunppang: 196 };
-const ART_NAME = { haku: '하쿠', chihiro: '치히로', lin: '린', noface: '가오나시', soot: '숯검댕이', girl1: '소녀', girl2: '소녀2', boy1: '소년', boy2: '소년2', asrarada: '아스라다', gunppang: '건빵이' };
+const ARTS = { haku: 202, chihiro: 182, lin: 206, noface: 212, soot: 82, girl1: 196, girl2: 196, boy1: 196, boy2: 196, asrarada: 196, gunppang: 196, dalgu: 112, koko: 92, fubao: 150, chiikawa: 100, hachiware: 100, usagi: 106 };
+const ART_NAME = { haku: '하쿠', chihiro: '치히로', lin: '린', noface: '가오나시', soot: '숯검댕이', girl1: '소녀', girl2: '소녀2', boy1: '소년', boy2: '소년2', asrarada: '아스라다', gunppang: '건빵이', dalgu: '달구', koko: '코코', fubao: '푸바오', chiikawa: '치이카와', hachiware: '하치와레', usagi: '우사기' };
 /* AI 전용 방문 캐릭터 */
 const AI_CHARS = { asrarada: { name: '아스라다', desc: '하늘색 ㅁ 피클' }, gunppang: { name: '건빵이', desc: '보들보들 크림 친구' } };
-const AI_VISIT_MS = 10 * 60000;
+/* 하쿠가 다실을 돌아다니며 차례대로 알려 주는 이용 방법·규칙·팁 (순환 · 중복 없음) */
+const HAKU_TIPS = [
+  '다실 바닥에 떨어지는 별을 주워서 모아 봐!',
+  '별이 5개 모이면 오른쪽 문으로 바깥 온천 거리에 나갈 수 있어!',
+  '바깥엔 무서운 그림자 요괴가 있으니 금빛 안전 구역으로 피하렴.',
+  '바깥 다리 위에 가끔 뜨는 황금 별은 무려 별 3개짜리야!',
+  '별을 모으면 [스킬]에서 가구로 방을 꾸미거나 친구를 부를 수 있어.',
+  '왼쪽 별 배지를 누르면 비밀 가구까지 몇 개 남았는지 볼 수 있단다.',
+  '[스킬] → [초대]에서 기차 티켓을 만들면 친구도 다실에 초대할 수 있어!',
+  '잠든 친구한테 별을 선물할 수도 있어. 함께 나눠 보렴.',
+  '[사진] 버튼을 누르면 이름표 없는 예쁜 기념사진을 찍을 수 있어!',
+  '[스킬] → [방 꾸미기]에서 가구를 놓고 끌어서 옮길 수 있단다.',
+  '설정에서 배경 음악을 켜고 끄거나 볼륨을 맞출 수 있어.',
+  '나를 직접 누르면 언제든 다시 말을 걸 수 있단다.',
+];
 /* 스킬 목록 — 이솜·하쿠는 같은 자리의 [스킬] 하나로 모두 쓴다.
    목록에 보이지 않는 항목(hide)은 권한·[스킬 관리] 체크박스에서만 쓴다. */
 const SKILLS = [
@@ -49,7 +69,13 @@ const DEFAULT_CHARS = [
   { id: 'soot', name: '숯검댕이', art: 'soot', cost: 3, sort: 1 },
   { id: 'chihiro', name: '치히로', art: 'chihiro', cost: 5, sort: 2 },
   { id: 'lin', name: '린', art: 'lin', cost: 7, sort: 3 },
-  { id: 'noface', name: '가오나시', art: 'noface', cost: 10, sort: 4 }
+  { id: 'noface', name: '가오나시', art: 'noface', cost: 10, sort: 4 },
+  { id: 'dalgu', name: '달구', art: 'dalgu', cost: 4, sort: 5 },
+  { id: 'koko', name: '코코', art: 'koko', cost: 6, sort: 6 },
+  { id: 'fubao', name: '푸바오', art: 'fubao', cost: 8, sort: 7 },
+  { id: 'chiikawa', name: '치이카와', art: 'chiikawa', cost: 5, sort: 8 },
+  { id: 'hachiware', name: '하치와레', art: 'hachiware', cost: 6, sort: 9 },
+  { id: 'usagi', name: '우사기', art: 'usagi', cost: 7, sort: 10 }
 ];
 /* 별사탕(콘페이토) 리스폰 규칙 */
 const STAR = { maxLive: 30, perHour: 5, per12h: 15, per24h: 30, minGap: 60000, inviteCost: 5, inviteHours: 48 };
@@ -66,6 +92,8 @@ const FURN_SOLID = { cushion: [70, 30], table: [150, 40], plant: [44, 26], shelf
 /* 바깥 맵(밤의 온천 거리) 경계 */
 const OUT = { minX: 46, maxX: 2274, minY: 452, maxY: 1216, W: 2320, H: 1260 };
 const OUT_RULES = { gate: 5, dailyCap: 20, normal: 18, gold: 2, max: 20, respawnMs: 15000 };
+/* 하루에 바깥으로 나갈 수 있는 횟수 (하쿠는 제한 없음) */
+const OUT_TRIPS_MAX = 2;
 const OUT_ENTRY = { x: 1160, y: 1072 };   /* 바깥으로 나왔을 때 서는 자리 (다실 입구 문 앞) */
 
 export default {
@@ -133,7 +161,7 @@ export class AgitRoom {
         ver = m ? m.v : 0;
       } catch (e) { ver = 0; }
     }
-    if (has && ver >= 9) return;
+    if (has && ver >= 10) return;
     sql.exec(
       "CREATE TABLE IF NOT EXISTS players (nick TEXT PRIMARY KEY, pw TEXT NOT NULL, prof TEXT NOT NULL, " +
         "x REAL DEFAULT 520, y REAL DEFAULT 760, dir TEXT DEFAULT 'down', walking INTEGER DEFAULT 0, " +
@@ -184,6 +212,8 @@ export class AgitRoom {
       ["players", "out_ban", "INTEGER DEFAULT 0"],
       ["players", "out_gain", "INTEGER DEFAULT 0"],
       ["players", "out_day", "TEXT DEFAULT ''"],
+      ["players", "out_trips", "INTEGER DEFAULT 0"],
+      ["players", "out_trip_day", "TEXT DEFAULT ''"],
       ["chars", "back_img", "TEXT DEFAULT ''"],
       ["chat", "zone", "TEXT DEFAULT ''"]
     ];
@@ -200,7 +230,7 @@ export class AgitRoom {
     sql.exec("INSERT OR IGNORE INTO bots (id, char, x, y, dir, walking, mode, controlled, ts) VALUES ('haku','haku',860,700,'down',0,'bot',0,0)");
     try { sql.exec("UPDATE bots SET art = char WHERE art = '' OR art IS NULL"); } catch (e) {}
     sql.exec("CREATE TABLE IF NOT EXISTS schema_meta (id INTEGER PRIMARY KEY, v INTEGER)");
-    sql.exec("INSERT OR REPLACE INTO schema_meta (id, v) VALUES (1, 9)");
+    sql.exec("INSERT OR REPLACE INTO schema_meta (id, v) VALUES (1, 10)");
   }
 
   /* 콜드 스타트에서 스키마 만들기가 한도·일시 오류로 실패해도, 살아 있는 인스턴스가
@@ -209,9 +239,18 @@ export class AgitRoom {
     if (!this.initErr) return;
     try { this.initSchema(); this.initErr = null; console.log("initSchema 재시도 성공"); } catch (e) { this.initErr = (e && (e.stack || e.message)) || String(e); console.error("initSchema(재시도) 실패: " + this.initErr); }
   }
+  /* 살아 있는 인스턴스(웜)가 옛 스키마로 남아 새 기본 캐릭터·열이 안 보이는 일이 없도록,
+     요청이 올 때 스키마 판을 확인하고 낮으면 한 번 올린다 */
+  ensureSchema() {
+    try {
+      const row = this.sql().exec("SELECT v FROM schema_meta WHERE id = 1").toArray()[0];
+      if (!row || (row.v || 0) < 10) this.initSchema();
+    } catch (e) {}
+  }
 
   async fetch(request) {
     this.retryInit();
+    this.ensureSchema();
     const url = new URL(request.url);
     if (url.pathname === "/api/bgm" || url.pathname === "/bgm.mp3") {
       if (request.method === "POST") return this.putBgm(request);
@@ -734,7 +773,7 @@ export class AgitRoom {
   }
 
   welcomePayload(nick, prof, x, y, role, isSomi, extra) {
-    const row = this.sql().exec("SELECT COALESCE(stars,0) AS stars, COALESCE(tut,0) AS tut, COALESCE(rel,'') AS rel, COALESCE(out_ban,0) AS out_ban, COALESCE(out_gain,0) AS out_gain, COALESCE(out_day,'') AS out_day FROM players WHERE nick = ?", nick).toArray()[0];
+    const row = this.sql().exec("SELECT COALESCE(stars,0) AS stars, COALESCE(tut,0) AS tut, COALESCE(rel,'') AS rel, COALESCE(out_ban,0) AS out_ban, COALESCE(out_gain,0) AS out_gain, COALESCE(out_day,'') AS out_day, COALESCE(out_trips,0) AS out_trips, COALESCE(out_trip_day,'') AS out_trip_day FROM players WHERE nick = ?", nick).toArray()[0];
     const a = this.me(extra) || { nick, sid: "" };
     return {
       t: "welcome",
@@ -744,6 +783,8 @@ export class AgitRoom {
       outBan: row ? row.out_ban : 0,
       outGain: row ? row.out_gain : 0,
       outDay: row ? row.out_day : "",
+      outTrips: row ? (row.out_trip_day === this.kstDay(Date.now()) ? row.out_trips : 0) : 0,
+      outTripMax: OUT_TRIPS_MAX,
       players: this.roster(),
       bots: this.botListFor(a),
       chat: this.recentChat(this.zoneOfNick(nick)),
@@ -760,7 +801,7 @@ export class AgitRoom {
       myFriends: this.myFriends(),
       aiInvites: role === "somi" || role === "haku" ? this.aiListFor(nick) : [],
       aiPending: role === "haku" ? this.aiPending() : [],
-      meta: { somi: isSomi, bgm: this.bgmVer(), starRules: { ...STAR, out: OUT_RULES, outGate: OUT_RULES.gate }, aiChars: AI_CHARS }
+      meta: { somi: isSomi, bgm: this.bgmVer(), starRules: { ...this.starRules(), out: OUT_RULES, outGate: OUT_RULES.gate }, aiChars: AI_CHARS }
     };
   }
 
@@ -879,8 +920,17 @@ export class AgitRoom {
       st.x = nx; st.y = ny; st.dir = dir; st.walking = true;
       this.sendBot(b.id, { t: "bot_move", id: b.id, x: nx, y: ny, d: dir, w: 1 });
       if (Math.random() < 0.1) {
-        const lines = BOT_LINES[art] || ["…"];
-        this.sendBot(b.id, { t: "bot_say", id: b.id, txt: lines[Math.floor(Math.random() * lines.length)] });
+        let txt;
+        if (art === "haku" && b.mode !== "ai") {
+          /* 하쿠는 다실을 돌며 이용 방법·규칙·팁을 1번부터 차례대로(순환) 알려 준다 */
+          const i = this.hakuTipIdx() % HAKU_TIPS.length;
+          this.hakuTipSet(i + 1);
+          txt = HAKU_TIPS[i];
+        } else {
+          const lines = BOT_LINES[art] || ["…"];
+          txt = lines[Math.floor(Math.random() * lines.length)];
+        }
+        this.sendBot(b.id, { t: "bot_say", id: b.id, txt });
       }
     }
   }
@@ -907,11 +957,75 @@ export class AgitRoom {
     this.broadcastZone("", { t: "stars", list: this.starList() });
   }
 
-  spawnStar(force, src) {
+  /* 하쿠 팁 순환 인덱스 : 재시작해도 이어서 (world_meta) */
+  hakuTipIdx() {
+    if (this._tipIdx === undefined) {
+      let v = 0;
+      try {
+        const row = this.sql().exec("SELECT v FROM world_meta WHERE k = 'haku_tip_idx'").toArray()[0];
+        if (row) v = Math.max(0, Math.floor(Number(row.v) || 0));
+      } catch (e) { v = 0; }
+      this._tipIdx = v;
+    }
+    return this._tipIdx;
+  }
+  hakuTipSet(n) {
+    this._tipIdx = n;
+    try { this.sql().exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('haku_tip_idx', ?)", String(n)); } catch (e) {}
+  }
+
+  /* 별 생성 규칙 : world_meta('star_rules') 에 저장 · 없으면 기본값 */
+  starRules() {
+    let saved = null;
+    try {
+      const row = this.sql().exec("SELECT v FROM world_meta WHERE k = 'star_rules'").toArray()[0];
+      if (row && row.v) saved = JSON.parse(row.v);
+    } catch (e) { saved = null; }
+    const num = (v, d, lo, hi) => {
+      const n = Math.floor(Number(v));
+      if (!Number.isFinite(n)) return d;
+      return Math.max(lo, Math.min(hi, n));
+    };
+    const base = saved && typeof saved === "object" ? saved : {};
+    return {
+      maxLive: num(base.maxLive, STAR.maxLive, 1, 60),
+      perHour: num(base.perHour, STAR.perHour, 1, 60),
+      per12h: num(base.per12h, STAR.per12h, 1, 200),
+      per24h: num(base.per24h, STAR.per24h, 1, 200),
+      minGap: STAR.minGap,
+      inviteCost: STAR.inviteCost,
+      inviteHours: STAR.inviteHours
+    };
+  }
+  starRulesSet(r) {
+    const R = this.starRules();
+    const num = (v, d, lo, hi) => {
+      const n = Math.floor(Number(v));
+      if (!Number.isFinite(n)) return d;
+      return Math.max(lo, Math.min(hi, n));
+    };
+    const next = {
+      maxLive: num(r && r.maxLive, R.maxLive, 1, 60),
+      perHour: num(r && r.perHour, R.perHour, 1, 60),
+      per12h: num(r && r.per12h, R.per12h, 1, 200),
+      per24h: num(r && r.per24h, R.per24h, 1, 200)
+    };
+    this.sql().exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('star_rules', ?)", JSON.stringify(next));
+    return this.starRules();
+  }
+  /* 관리 화면용 : 규칙 + 실시간 통계 */
+  starRulesPayload() {
+    const R = this.starRules();
     const st = this.starStats();
-    if (st.live >= STAR.maxLive) return null;
-    if (st.h1 >= STAR.perHour || st.h12 >= STAR.per12h || st.h24 >= STAR.per24h) return null;
-    if (st.last && st.now - st.last < STAR.minGap) return null;
+    return { t: "star_rules", rules: R, stats: { h1: st.h1, h12: st.h12, h24: st.h24, live: st.live, last: st.last } };
+  }
+
+  spawnStar(force, src) {
+    const R = this.starRules();
+    const st = this.starStats();
+    if (st.live >= R.maxLive) return null;
+    if (st.h1 >= R.perHour || st.h12 >= R.per12h || st.h24 >= R.per24h) return null;
+    if (st.last && st.now - st.last < R.minGap) return null;
     if (!force) {
       const elapsed = st.last ? st.now - st.last : 1e9;
       const chance = Math.min(0.55, elapsed / (9 * 60000));
@@ -953,6 +1067,7 @@ export class AgitRoom {
 
   async alarm() {
     this.retryInit();
+    this.ensureSchema();
     let next = 45000 + Math.random() * 25000;
     try {
       /* 10분을 마친 AI 방문 캐릭터는 사라지지 않고 다실에 누워 잠든다 (Zzz) */
@@ -1185,15 +1300,20 @@ export class AgitRoom {
     /* ── v6 : 바깥(밤의 온천 거리) 나가기 · 돌아오기 ── */
     if (m.t === "out_enter") {
       if (role === "ai") return;
-      const cur = sql.exec("SELECT COALESCE(stars,0) AS stars, COALESCE(out_ban,0) AS ban, COALESCE(out_gain,0) AS gain, COALESCE(out_day,'') AS day FROM players WHERE nick = ?", nick).toArray()[0];
+      const cur = sql.exec("SELECT COALESCE(stars,0) AS stars, COALESCE(out_ban,0) AS ban, COALESCE(out_gain,0) AS gain, COALESCE(out_day,'') AS day, COALESCE(out_trips,0) AS trips, COALESCE(out_trip_day,'') AS tripDay FROM players WHERE nick = ?", nick).toArray()[0];
       if (!cur) return;
       const today = this.kstDay(Date.now());
       let gain = cur.day === today ? cur.gain : 0;
+      let trips = cur.tripDay === today ? cur.trips : 0;
       if (role !== "haku") {
         if (cur.ban && cur.ban > Date.now()) return this.send(ws, { t: "out_ban", ban: cur.ban });
         if ((cur.stars || 0) < OUT_RULES.gate) return this.send(ws, { t: "err", code: "stars", need: OUT_RULES.gate, have: cur.stars || 0 });
+        /* 하루 2회까지 : 오늘 다 썼으면 나가지 못한다 (자정에 저절로 초기화) */
+        if (trips >= OUT_TRIPS_MAX) return this.send(ws, { t: "out_limit", trips, max: OUT_TRIPS_MAX });
+        trips += 1;
       }
-      sql.exec("UPDATE players SET zone = 'out', out_gain = ?, out_day = ? WHERE nick = ?", gain, today, nick);
+      sql.exec("UPDATE players SET zone = 'out', out_gain = ?, out_day = ?, out_trips = ?, out_trip_day = ? WHERE nick = ?", gain, today, trips, today, nick);
+      this.send(ws, { t: "out_trips", trips, max: OUT_TRIPS_MAX });
       const list = this.ensureOutStars();
       /* 나를 뺀 모두에게 '바깥으로 나왔다'를 알린다 — 같은 장면(zone)에 있는 사람끼리만 서로 보인다 */
       this.zoneAnnounce(nick, "out", { x: OUT_ENTRY.x, y: OUT_ENTRY.y, dir: "down" }, ws);
@@ -1428,6 +1548,24 @@ export class AgitRoom {
     if (m.t === "admin_stars") {
       if (role !== "haku") return;
       this.send(ws, { t: "admin_stars", list: this.adminUsers().filter((u) => u.role !== "haku") });
+      return;
+    }
+    /* ── 하쿠 관리 : 별 생성 규칙 조회 · 저장 (즉시 적용) ── */
+    if (m.t === "star_rules") {
+      if (role !== "haku") return;
+      this.send(ws, this.starRulesPayload());
+      return;
+    }
+    if (m.t === "star_rules_set") {
+      if (role !== "haku") return this.send(ws, { t: "err", code: "protect" });
+      this.starRulesSet(m.rules || {});
+      const payload = this.starRulesPayload();
+      /* 열려 있는 하쿠 화면 모두에 새 규칙을 알린다 */
+      for (const other of this.ctx.getWebSockets()) {
+        const oa = this.me(other);
+        if (oa && oa.role === "haku") this.send(other, payload);
+      }
+      this.send(ws, { t: "star_rules_saved", rules: payload.rules, stats: payload.stats });
       return;
     }
     if (m.t === "star_set") {
