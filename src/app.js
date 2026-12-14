@@ -313,6 +313,7 @@ function onMsg(m) {
       S.outTrips = 0;
       S.outTripMax = 0;
       if (m.meta && m.meta.starRules) S.starRules = m.meta.starRules;
+      syncInviteCost();
       S.scene = 'in';
       S.outStars = [];
       S.yokai = [];
@@ -365,6 +366,11 @@ function onMsg(m) {
       if (!$('#create').classList.contains('hidden')) createErr(msg);
       else if (!$('#login').classList.contains('hidden')) loginErr(msg);
       else toast(msg);
+      /* AI 초대 예약 중 실패(별 부족 등)는 모달 안에도 그대로 적어 준다 */
+      if ($('#aiReserve') && !$('#aiReserve').classList.contains('hidden') && (m.code === 'stars' || String(m.code || '').indexOf('ai_') === 0)) {
+        const ae = $('#aiErr');
+        if (ae) ae.textContent = msg;
+      }
       /* 잠자는 친구 옮기기 : 놓을 수 없는 자리면 고른 친구를 그대로 두고 다른 바닥을 찍게 한다 */
       if (S.pickSleep === 2 && m.code !== 'no_floor') {
         S.pickSleep = 0;
@@ -582,6 +588,7 @@ function onMsg(m) {
       else if (typeof m.n === 'number' && m.why !== 'pick') setStars(Math.max(0, (Number(S.myStars) || 0) + m.n));
       else paintStars();
       if (m.why === 'invite_revoke' || m.why === 'invite_expired') toast('초대장 별 ' + m.n + '개를 돌려받았어요');
+      else if (m.why === 'ai_invite_cancel') toast('AI 초대 별 ' + m.n + '개를 돌려받았어요');
       break;
     case 'train': {
       /* 기차는 다실 창밖에만 지나간다 : 바깥 필드에서는 안내도 기차 그림도 띄우지 않는다 */
@@ -616,6 +623,10 @@ function onMsg(m) {
       buildDojo();
       buildInvite();
       buildAdminRows();
+      break;
+    case 'char_costs_ok':
+      restoreSaveAll();
+      toast('소환 별 개수가 모두 저장되었어요');
       break;
     case 'invite_ok':
       toast('🎟️ 초대장을 만들었어요' + (m.code ? ' · ' + m.code : ''));
@@ -739,12 +750,23 @@ function onMsg(m) {
     case 'star_rules':
       S.starRules = m.rules || S.starRules;
       S.starStats = m.stats || S.starStats;
+      /* 규칙이 바뀌면 초대장 화면의 별 개수도 바로 맞춘다 */
+      if (S.starRules) {
+        S.meta = S.meta || {};
+        S.meta.starRules = Object.assign({}, S.meta.starRules || {}, S.starRules);
+      }
       renderStarRules();
+      syncInviteCost();
       break;
     case 'star_rules_saved':
       S.starRules = m.rules || S.starRules;
       S.starStats = m.stats || S.starStats;
+      if (S.starRules) {
+        S.meta = S.meta || {};
+        S.meta.starRules = Object.assign({}, S.meta.starRules || {}, S.starRules);
+      }
       renderStarRules();
+      syncInviteCost();
       toast('📜 별 생성 규칙을 저장했어요 — 다음 생성부터 바로 적용돼요');
       if ($('#srMsg')) $('#srMsg').textContent = '저장했어요 · 다음 별 생성부터 적용돼요';
       break;
@@ -2624,44 +2646,259 @@ function buildAdminArts() {
     sel.appendChild(o);
   });
 }
-function buildAdminRows() {
-  const box = $('#adminRows');
-  const box2 = $('#adminRows2');
-  if (!box && !box2) return;
-  if (box) box.innerHTML = '';
-  if (box2) box2.innerHTML = '';
-  (S.chars || []).forEach((c) => {
-    const row = document.createElement('div');
-    row.className = 'adminRow';
-    const lb = document.createElement('label');
-    lb.textContent = c.name;
-    const inp = document.createElement('input');
-    inp.type = 'number'; inp.min = '0'; inp.max = '99'; inp.value = String(c.cost);
-    const btn = document.createElement('button');
-    btn.textContent = '저장';
-    btn.addEventListener('click', () => send({ t: 'char_cost', id: c.id, cost: Number(inp.value) || 0 }));
-    row.appendChild(lb); row.appendChild(inp); row.appendChild(btn);
-    if (!['soot', 'chihiro', 'lin', 'noface', 'dalgu', 'koko', 'fubao', 'chiikawa', 'hachiware', 'usagi'].includes(c.id)) {
-      const del = document.createElement('button');
-      del.textContent = '삭제';
-      del.addEventListener('click', () => send({ t: 'char_del', id: c.id }));
-      row.appendChild(del);
-    }
-    if (box) box.appendChild(row);
-    if (box2) box2.appendChild(row.cloneNode(true));
-  });
-  /* 복제한 줄의 [저장]·[삭제] 버튼도 똑같이 동작하게 연결 */
-  if (box2) {
-    [...box2.children].forEach((row, i) => {
-      const c = (S.chars || [])[i];
-      if (!c) return;
-      const inp = row.querySelector('input');
-      const btns = [...row.querySelectorAll('button')];
-      if (btns[0]) btns[0].onclick = () => send({ t: 'char_cost', id: c.id, cost: Number(inp.value) || 0 });
-      if (btns[1]) btns[1].onclick = () => send({ t: 'char_del', id: c.id });
-    });
+/* ── 별 개수 저장 : 값 보호를 위해 목록은 '제자리 갱신'만 한다 ── */
+const CHAR_KEEP = ['soot', 'chihiro', 'lin', 'noface', 'dalgu', 'koko', 'fubao', 'chiikawa', 'hachiware', 'usagi'];
+const CHAR_SAVE_ALL_LABEL = '💾 모두 저장';
+/* 아직 서버 확인 전인 입력값 : chars 브로드캐스트가 와도 덮어쓰지 않는다 */
+const charDraft = new Map();
+function clampCost(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(99, Math.round(n)));
+}
+function charCostById(id) {
+  return (S.chars || []).find((x) => x.id === id);
+}
+/* 한 줄 저장 ([저장] · 입력 후 다른 곳 누름 · 포커스 이동) */
+function saveCharCost(id, inp, btn) {
+  if (!inp) return;
+  const cost = clampCost(inp.value);
+  if (inp.value !== String(cost)) inp.value = String(cost);
+  const c = charCostById(id);
+  if (c) c.cost = cost;
+  if (inp.dataset.sent !== String(cost)) {
+    inp.dataset.sent = String(cost);
+    charDraft.set(id, cost);
+    send({ t: 'char_cost', id, cost });
+  }
+  if (btn) {
+    btn.textContent = '✓ 완료';
+    btn.classList.add('done');
+    clearTimeout(btn._okT);
+    btn._okT = setTimeout(() => { btn.textContent = '저장'; btn.classList.remove('done'); }, 1200);
   }
 }
+function charCostRow(c) {
+  const row = document.createElement('div');
+  row.className = 'adminRow';
+  row.dataset.cid = c.id;
+  const lb = document.createElement('label');
+  lb.textContent = c.name;
+  const inp = document.createElement('input');
+  inp.type = 'number'; inp.min = '0'; inp.max = '99'; inp.inputMode = 'numeric';
+  inp.value = String(c.cost);
+  inp.dataset.sent = String(c.cost);
+  const btn = document.createElement('button');
+  btn.textContent = '저장';
+  btn.dataset.role = 'save';
+  /* 입력을 마치면 바로 저장 : change 는 물론, 포커스만 옮겨도 빠지지 않게 blur 도 받는다 */
+  inp.addEventListener('change', () => saveCharCost(c.id, inp, btn));
+  inp.addEventListener('blur', () => saveCharCost(c.id, inp, btn));
+  btn.addEventListener('click', () => saveCharCost(c.id, inp, btn));
+  row.appendChild(lb); row.appendChild(inp); row.appendChild(btn);
+  if (!CHAR_KEEP.includes(c.id)) {
+    const del = document.createElement('button');
+    del.textContent = '삭제';
+    del.dataset.role = 'del';
+    del.addEventListener('click', () => send({ t: 'char_del', id: c.id }));
+    row.appendChild(del);
+  }
+  return row;
+}
+/* 한 칸(도감 · 관리 탭)을 맞춘다 : 줄 수가 그대로면 지우지 않고 값만 갱신 */
+function fillCharCostBox(box) {
+  if (!box) return;
+  const chars = S.chars || [];
+  const rows = [...box.children];
+  const sameShape = rows.length === chars.length && chars.every((c, i) => rows[i] && rows[i].dataset.cid === c.id);
+  if (!sameShape) {
+    /* 캐릭터가 늘거나 줄었을 때만 다시 그린다. 입력 중이던 값·포커스는 그 줄에 옮겨 둔다 */
+    const act = document.activeElement;
+    const keepRow = act && act.tagName === 'INPUT' ? act.closest('.adminRow') : null;
+    const keepId = keepRow && box.contains(keepRow) ? keepRow.dataset.cid : '';
+    const keepVal = keepId ? act.value : '';
+    const keepPos = keepId && act.selectionStart != null ? act.selectionStart : 0;
+    box.innerHTML = '';
+    chars.forEach((c) => box.appendChild(charCostRow(c)));
+    if (keepId) {
+      const row = [...box.children].find((r) => r.dataset.cid === keepId);
+      const inp = row && row.querySelector('input');
+      if (inp) {
+        inp.value = keepVal;
+        inp.dataset.sent = keepVal;
+        charDraft.set(keepId, clampCost(keepVal));
+        inp.focus();
+        try { inp.setSelectionRange(keepPos, keepPos); } catch (e) {}
+      }
+    }
+    return;
+  }
+  chars.forEach((c, i) => {
+    const row = rows[i];
+    const lb = row.querySelector('label');
+    if (lb && lb.textContent !== c.name) lb.textContent = c.name;
+    const inp = row.querySelector('input');
+    if (!inp) return;
+    if (charDraft.get(c.id) === c.cost) charDraft.delete(c.id);
+    /* 포커스가 있는 칸, 아직 저장 확인 전인 칸은 서버 값으로 되돌리지 않는다 */
+    if (document.activeElement === inp || charDraft.has(c.id)) return;
+    if (inp.value !== String(c.cost)) inp.value = String(c.cost);
+    inp.dataset.sent = String(c.cost);
+  });
+}
+function buildAdminRows() {
+  fillCharCostBox($('#adminRows'));
+  fillCharCostBox($('#adminRows2'));
+}
+/* ── 초대장 · AI 초대에 드는 별 개수 : 소환 탭에서 함께 바꾸고 저장 ── */
+const COST_ROWS = {
+  inviteCost: { input: '#inviteCost', btn: '#inviteCostSave', msg: 'invite_cost' },
+  aiInviteCost: { input: '#aiInviteCost', btn: '#aiInviteCostSave', msg: 'ai_invite_cost' }
+};
+const costDraft = { inviteCost: null, aiInviteCost: null };
+function ruleNum(key, dflt) {
+  const R = (S.starRules && S.starRules[key] != null) ? S.starRules : ((S.meta && S.meta.starRules) || {});
+  const n = Number(R[key]);
+  return Number.isFinite(n) ? Math.max(0, Math.min(99, Math.floor(n))) : dflt;
+}
+function ticketCostNow() { return ruleNum('inviteCost', 5); }
+function aiInviteCostNow() { return ruleNum('aiInviteCost', 0); }
+function applyTicketCost() {
+  const n = String(ticketCostNow());
+  const a = $('#ticketCost');
+  if (a) a.textContent = n;
+  const b = $('#ticketCost2');
+  if (b) b.textContent = n;
+}
+/* AI 초대 모달 안내 : 0이면 무료, N개면 별 N개 소모 · 방문 전 취소하면 환불 */
+function applyAiCostNote() {
+  const el = $('#aiCostNote');
+  if (!el) return;
+  const n = aiInviteCostNow();
+  el.textContent = n > 0
+    ? '⭐ 예약에 별 ' + n + '개가 들어요 · 방문 전에 취소하면 별을 돌려받아요'
+    : '⭐ 지금은 AI 초대가 무료예요 (별 0개)';
+}
+/* 서버가 준 값과 입력칸을 맞춘다 (포커스·미확인 입력값은 건드리지 않는다) */
+function syncInviteCost() {
+  Object.keys(COST_ROWS).forEach((key) => {
+    const n = key === 'inviteCost' ? ticketCostNow() : aiInviteCostNow();
+    if (costDraft[key] === n) costDraft[key] = null;
+    const el = $(COST_ROWS[key].input);
+    if (el && document.activeElement !== el && costDraft[key] === null) {
+      el.value = String(n);
+      el.dataset.sent = String(n);
+    }
+  });
+  applyTicketCost();
+  applyAiCostNote();
+}
+function setRuleLocal(key, cost) {
+  if (!S.starRules) S.starRules = {};
+  S.starRules[key] = cost;
+  S.meta = S.meta || {};
+  const patch = {};
+  patch[key] = cost;
+  S.meta.starRules = Object.assign({}, S.meta.starRules || {}, patch);
+}
+function saveRuleCost(key, btn) {
+  const cfg = COST_ROWS[key];
+  if (!cfg) return;
+  const el = $(cfg.input);
+  if (!el) return;
+  const cost = clampCost(el.value);
+  if (el.value !== String(cost)) el.value = String(cost);
+  if (el.dataset.sent !== String(cost)) {
+    el.dataset.sent = String(cost);
+    costDraft[key] = cost;
+    setRuleLocal(key, cost);
+    send({ t: cfg.msg, cost });
+    applyTicketCost();
+    applyAiCostNote();
+  }
+  const b = btn || $(cfg.btn);
+  if (b) {
+    b.disabled = true;
+    b.textContent = '✓ 완료';
+    b.classList.add('done');
+    clearTimeout(b._okT);
+    b._okT = setTimeout(() => { b.disabled = false; b.textContent = '저장'; b.classList.remove('done'); }, 1200);
+  }
+}
+/* ── [💾 모두 저장] : 지금 보이는 칸의 모든 줄을 한 번에 ── */
+function saveAllButtons() {
+  return ['#charSaveAll', '#charSaveAll2'].map((s) => $(s)).filter(Boolean);
+}
+function restoreSaveAll() {
+  saveAllButtons().forEach((b) => {
+    clearTimeout(b._t);
+    b.disabled = false;
+    b.textContent = CHAR_SAVE_ALL_LABEL;
+  });
+}
+function saveAllCharCosts() {
+  const boxes = [$('#adminRows'), $('#adminRows2')].filter(Boolean);
+  const box = boxes.find((b) => b.offsetParent !== null) || boxes[0];
+  if (!box) return;
+  const costs = [...box.children].map((row) => {
+    const inp = row.querySelector('input');
+    return { id: row.dataset.cid, cost: clampCost(inp ? inp.value : 0) };
+  }).filter((x) => x.id);
+  if (!costs.length) return;
+  costs.forEach(({ id, cost }) => {
+    const c = charCostById(id);
+    if (c) c.cost = cost;
+    charDraft.set(id, cost);
+  });
+  /* 칸에 찍힌 값도 0~99 로 맞춰 둔다 */
+  [...box.children].forEach((row) => {
+    const inp = row.querySelector('input');
+    if (!inp) return;
+    const v = String(clampCost(inp.value));
+    if (inp.value !== v) inp.value = v;
+    inp.dataset.sent = v;
+  });
+  /* 소환 탭에서는 초대장·AI 초대 별 개수도 같은 버튼으로 저장한다 */
+  const payload = { t: 'char_costs', costs };
+  if (box.id === 'adminRows2') {
+    const inviteEl = $('#inviteCost');
+    if (inviteEl) {
+      const iv = clampCost(inviteEl.value);
+      if (inviteEl.value !== String(iv)) inviteEl.value = String(iv);
+      inviteEl.dataset.sent = String(iv);
+      costDraft.inviteCost = iv;
+      setRuleLocal('inviteCost', iv);
+      payload.invite = iv;
+    }
+    const aiEl = $('#aiInviteCost');
+    if (aiEl) {
+      const av = clampCost(aiEl.value);
+      if (aiEl.value !== String(av)) aiEl.value = String(av);
+      aiEl.dataset.sent = String(av);
+      costDraft.aiInviteCost = av;
+      setRuleLocal('aiInviteCost', av);
+      payload.ai = av;
+    }
+    applyTicketCost();
+    applyAiCostNote();
+  }
+  send(payload);
+  saveAllButtons().forEach((b) => {
+    b.disabled = true;
+    b.textContent = '저장 중…';
+    clearTimeout(b._t);
+    b._t = setTimeout(() => { b.disabled = false; b.textContent = CHAR_SAVE_ALL_LABEL; }, 6000);
+  });
+}
+$('#charSaveAll').addEventListener('click', saveAllCharCosts);
+$('#charSaveAll2').addEventListener('click', saveAllCharCosts);
+/* 초대장·AI 초대 별 개수 : 입력을 마치면 바로 저장 */
+$('#inviteCost').addEventListener('change', () => saveRuleCost('inviteCost'));
+$('#inviteCost').addEventListener('blur', () => saveRuleCost('inviteCost'));
+$('#inviteCostSave').addEventListener('click', () => saveRuleCost('inviteCost'));
+$('#aiInviteCost').addEventListener('change', () => saveRuleCost('aiInviteCost'));
+$('#aiInviteCost').addEventListener('blur', () => saveRuleCost('aiInviteCost'));
+$('#aiInviteCostSave').addEventListener('click', () => saveRuleCost('aiInviteCost'));
 $('#newAdd').addEventListener('click', () => {
   const name = $('#newName').value.trim();
   if (!name) return toast('이름을 적어 주세요');
@@ -2877,8 +3114,8 @@ function renderTickets() {
       });
     }
   }
-  $('#ticketCost').textContent = String((S.meta && S.meta.starRules && S.meta.starRules.inviteCost) || 5);
-  $('#ticketCost2').textContent = String((S.meta && S.meta.starRules && S.meta.starRules.inviteCost) || 5);
+  $('#ticketCost').textContent = String(ticketCostNow());
+  $('#ticketCost2').textContent = String(ticketCostNow());
 }
 function ticketShareBtn(inv, kind) {
   const b = document.createElement('button');
@@ -4059,6 +4296,7 @@ function openAiReserve(ai) {
   const d = new Date(Date.now() + 10 * 60000);
   $('#aiTime').value = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   renderAiList();
+  applyAiCostNote();
   send({ t: 'ai_list' });
   $('#aiReserve').classList.remove('hidden');
 }

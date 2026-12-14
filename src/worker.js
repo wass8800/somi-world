@@ -160,7 +160,7 @@ export class AgitRoom {
         ver = m ? m.v : 0;
       } catch (e) { ver = 0; }
     }
-    if (has && ver >= 10) return;
+    if (has && ver >= 11) return;
     sql.exec(
       "CREATE TABLE IF NOT EXISTS players (nick TEXT PRIMARY KEY, pw TEXT NOT NULL, prof TEXT NOT NULL, " +
         "x REAL DEFAULT 520, y REAL DEFAULT 760, dir TEXT DEFAULT 'down', walking INTEGER DEFAULT 0, " +
@@ -214,7 +214,8 @@ export class AgitRoom {
       ["players", "out_trips", "INTEGER DEFAULT 0"],
       ["players", "out_trip_day", "TEXT DEFAULT ''"],
       ["chars", "back_img", "TEXT DEFAULT ''"],
-      ["chat", "zone", "TEXT DEFAULT ''"]
+      ["chat", "zone", "TEXT DEFAULT ''"],
+      ["ai_invites", "cost", "INTEGER DEFAULT 0"]
     ];
     for (const [t, c, d] of add) {
       try { sql.exec("ALTER TABLE " + t + " ADD COLUMN " + c + " " + d); } catch (e) {}
@@ -229,7 +230,7 @@ export class AgitRoom {
     sql.exec("INSERT OR IGNORE INTO bots (id, char, x, y, dir, walking, mode, controlled, ts) VALUES ('haku','haku',860,700,'down',0,'bot',0,0)");
     try { sql.exec("UPDATE bots SET art = char WHERE art = '' OR art IS NULL"); } catch (e) {}
     sql.exec("CREATE TABLE IF NOT EXISTS schema_meta (id INTEGER PRIMARY KEY, v INTEGER)");
-    sql.exec("INSERT OR REPLACE INTO schema_meta (id, v) VALUES (1, 10)");
+    sql.exec("INSERT OR REPLACE INTO schema_meta (id, v) VALUES (1, 11)");
   }
 
   /* 콜드 스타트에서 스키마 만들기가 한도·일시 오류로 실패해도, 살아 있는 인스턴스가
@@ -243,7 +244,7 @@ export class AgitRoom {
   ensureSchema() {
     try {
       const row = this.sql().exec("SELECT v FROM schema_meta WHERE id = 1").toArray()[0];
-      if (!row || (row.v || 0) < 10) this.initSchema();
+      if (!row || (row.v || 0) < 11) this.initSchema();
     } catch (e) {}
   }
 
@@ -585,7 +586,7 @@ export class AgitRoom {
 
   worldStatus() {
     const somi = this.sql().exec("SELECT nick FROM players WHERE COALESCE(role,'') = 'somi'").toArray()[0];
-    return { ok: true, somi: !!somi, players: this.sql().exec("SELECT COUNT(*) AS c FROM players WHERE COALESCE(away,0) = 0").toArray()[0].c, ai: this.counts().ai };
+    return { ok: true, somi: !!somi, players: this.sql().exec("SELECT COUNT(*) AS c FROM players WHERE COALESCE(away,0) = 0").toArray()[0].c, ai: this.counts().ai, inviteCost: this.starRules().inviteCost };
   }
 
   inviteCheck(code) {
@@ -602,9 +603,9 @@ export class AgitRoom {
 
   aiRows(where, ...args) {
     return this.sql()
-      .exec("SELECT token, ai, by, at, day, used, canceled, visits FROM ai_invites" + (where ? " WHERE " + where : "") + " ORDER BY at ASC, ts ASC", ...args)
+      .exec("SELECT token, ai, by, at, day, used, canceled, visits, COALESCE(cost,0) AS cost FROM ai_invites" + (where ? " WHERE " + where : "") + " ORDER BY at ASC, ts ASC", ...args)
       .toArray()
-      .map((r) => ({ token: r.token, ai: r.ai, name: (AI_CHARS[r.ai] || {}).name || r.ai, by: r.by, at: r.at, day: r.day, used: r.used, canceled: r.canceled, used_ts: r.used }));
+      .map((r) => ({ token: r.token, ai: r.ai, name: (AI_CHARS[r.ai] || {}).name || r.ai, by: r.by, at: r.at, day: r.day, used: r.used, canceled: r.canceled, cost: r.cost, used_ts: r.used }));
   }
 
   aiPending() {
@@ -1075,7 +1076,8 @@ export class AgitRoom {
       per12h: num(base.per12h, STAR.per12h, 1, 200),
       per24h: num(base.per24h, STAR.per24h, 1, 200),
       minGap: STAR.minGap,
-      inviteCost: STAR.inviteCost,
+      inviteCost: num(base.inviteCost, STAR.inviteCost, 0, 99),
+      aiInviteCost: num(base.aiInviteCost, 0, 0, 99),
       inviteHours: STAR.inviteHours
     };
   }
@@ -1090,7 +1092,9 @@ export class AgitRoom {
       maxLive: num(r && r.maxLive, R.maxLive, 1, 60),
       perHour: num(r && r.perHour, R.perHour, 1, 60),
       per12h: num(r && r.per12h, R.per12h, 1, 200),
-      per24h: num(r && r.per24h, R.per24h, 1, 200)
+      per24h: num(r && r.per24h, R.per24h, 1, 200),
+      inviteCost: num(r && r.inviteCost, R.inviteCost, 0, 99),
+      aiInviteCost: num(r && r.aiInviteCost, R.aiInviteCost, 0, 99)
     };
     this.sql().exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('star_rules', ?)", JSON.stringify(next));
     return this.starRules();
@@ -1140,8 +1144,9 @@ export class AgitRoom {
       this.sql().exec("UPDATE invites SET revoked = 1, refunded = 1 WHERE code = ?", e.code);
       const byRow = this.sql().exec("SELECT COALESCE(role,'') AS role FROM players WHERE nick = ?", e.by).toArray()[0];
       if (!byRow || byRow.role !== "haku") {
-        this.sql().exec("UPDATE players SET stars = COALESCE(stars,0) + ? WHERE nick = ?", STAR.inviteCost, e.by);
-        this.sendTo(e.by, { t: "star_gain", n: STAR.inviteCost, why: "invite_expired" });
+        const inviteCost = this.starRules().inviteCost;
+        this.sql().exec("UPDATE players SET stars = COALESCE(stars,0) + ? WHERE nick = ?", inviteCost, e.by);
+        this.sendTo(e.by, { t: "star_gain", n: inviteCost, why: "invite_expired" });
       }
       this.sendTo(e.by, { t: "invites", list: this.inviteList(e.by) });
     }
@@ -1779,12 +1784,20 @@ export class AgitRoom {
       const day = this.kstDay(at);
       const c = sql.exec("SELECT COUNT(*) AS c FROM ai_invites WHERE by = ? AND ai = ? AND day = ? AND canceled = 0", nick, ai, day).toArray()[0].c;
       if (c >= 2) return this.send(ws, { t: "err", code: "ai_daymax" });
+      /* AI 초대 별 개수 : 하쿠는 무료, 이솜·일반 친구는 하쿠가 정한 만큼 (0이면 무료) */
+      const aiCost = role === "haku" ? 0 : this.starRules().aiInviteCost;
+      const prow = sql.exec("SELECT COALESCE(stars,0) AS stars FROM players WHERE nick = ?", nick).toArray()[0];
+      if (aiCost > 0 && (prow ? prow.stars : 0) < aiCost) return this.send(ws, { t: "err", code: "stars", need: aiCost, have: prow ? prow.stars : 0 });
       let token = "";
       for (let i = 0; i < 6; i++) {
         token = makeCode() + makeCode().slice(0, 4);
         if (!sql.exec("SELECT token FROM ai_invites WHERE token = ?", token).toArray()[0]) break;
       }
-      sql.exec("INSERT INTO ai_invites (token, ai, by, at, day, used, canceled, visits, ts) VALUES (?,?,?,?,?,0,0,0,?)", token, ai, nick, at, day, Date.now());
+      sql.exec("INSERT INTO ai_invites (token, ai, by, at, day, used, canceled, visits, cost, ts) VALUES (?,?,?,?,?,0,0,0,?,?)", token, ai, nick, at, day, aiCost, Date.now());
+      if (aiCost > 0) {
+        sql.exec("UPDATE players SET stars = COALESCE(stars,0) - ? WHERE nick = ?", aiCost, nick);
+        this.send(ws, { t: "star_gain", n: -aiCost, total: Math.max(0, (prow ? prow.stars : 0) - aiCost), why: "ai_invite" });
+      }
       this.send(ws, { t: "ai_invites", list: this.aiListFor(nick) });
       if (role === "haku") this.send(ws, { t: "ai_pending", list: this.aiPending() });
       return;
@@ -1796,11 +1809,16 @@ export class AgitRoom {
     }
     if (m.t === "ai_cancel") {
       const token = String(m.token || "");
-      const r = sql.exec("SELECT token, by, used FROM ai_invites WHERE token = ?", token).toArray()[0];
+      const r = sql.exec("SELECT token, by, used, COALESCE(cost,0) AS cost FROM ai_invites WHERE token = ?", token).toArray()[0];
       if (!r) return this.send(ws, { t: "err", code: "ai_none" });
       if (r.by !== nick && role !== "haku") return this.send(ws, { t: "err", code: "ai_none" });
       if (r.used) return this.send(ws, { t: "err", code: "ai_used" });
       sql.exec("UPDATE ai_invites SET canceled = 1 WHERE token = ?", token);
+      /* 방문 전에 취소하면 냈던 별을 돌려준다 */
+      if (r.cost > 0) {
+        sql.exec("UPDATE players SET stars = COALESCE(stars,0) + ? WHERE nick = ?", r.cost, r.by);
+        this.sendTo(r.by, { t: "star_gain", n: r.cost, why: "ai_invite_cancel" });
+      }
       this.sendTo(r.by, { t: "ai_invites", list: this.aiListFor(r.by) });
       if (role === "haku") this.send(ws, { t: "ai_pending", list: this.aiPending() });
       return;
@@ -2042,7 +2060,8 @@ export class AgitRoom {
         if (cur >= 3) return this.send(ws, { t: "err", code: "invite_max" });
       }
       const free = role === "haku";
-      if (!free && (row.stars || 0) < STAR.inviteCost) return this.send(ws, { t: "err", code: "stars", need: STAR.inviteCost, have: row.stars || 0 });
+      const inviteCost = this.starRules().inviteCost;
+      if (!free && (row.stars || 0) < inviteCost) return this.send(ws, { t: "err", code: "stars", need: inviteCost, have: row.stars || 0 });
       let code = makeCode();
       for (let i = 0; i < 5; i++) {
         if (!sql.exec("SELECT code FROM invites WHERE code = ?", code).toArray()[0]) break;
@@ -2050,10 +2069,10 @@ export class AgitRoom {
       }
       const now = Date.now();
       sql.exec("INSERT INTO invites (code, by, ts, used, used_by, revoked, refunded, expires) VALUES (?,?,?,0,'',0,0,?)", code, nick, now, now + STAR.inviteHours * 3600000);
-      if (!free) sql.exec("UPDATE players SET stars = COALESCE(stars,0) - ? WHERE nick = ?", STAR.inviteCost, nick);
+      if (!free) sql.exec("UPDATE players SET stars = COALESCE(stars,0) - ? WHERE nick = ?", inviteCost, nick);
       this.send(ws, { t: "invites", list: this.inviteList(nick) });
       this.send(ws, { t: "invite_ok", code });
-      this.send(ws, { t: "star_gain", n: free ? 0 : -(STAR.inviteCost), total: free ? (row.stars || 0) : (row.stars || 0) - STAR.inviteCost, why: "invite_new" });
+      this.send(ws, { t: "star_gain", n: free ? 0 : -inviteCost, total: free ? (row.stars || 0) : (row.stars || 0) - inviteCost, why: "invite_new" });
       return;
     }
 
@@ -2068,8 +2087,9 @@ export class AgitRoom {
       const issuerRow = sql.exec("SELECT COALESCE(role,'') AS role FROM players WHERE nick = ?", inv.by).toArray()[0];
       const freeIssuer = !issuerRow || issuerRow.role === "haku";
       if (!freeIssuer) {
-        sql.exec("UPDATE players SET stars = COALESCE(stars,0) + ? WHERE nick = ?", STAR.inviteCost, inv.by);
-        this.sendTo(inv.by, { t: "star_gain", n: STAR.inviteCost, why: "invite_revoke" });
+        const inviteCost = this.starRules().inviteCost;
+        sql.exec("UPDATE players SET stars = COALESCE(stars,0) + ? WHERE nick = ?", inviteCost, inv.by);
+        this.sendTo(inv.by, { t: "star_gain", n: inviteCost, why: "invite_revoke" });
       }
       this.sendTo(inv.by, { t: "invites", list: this.inviteList(inv.by) });
       if (role === "haku" && inv.by !== nick) this.send(ws, { t: "invite_revoked", code, by: inv.by });
@@ -2088,8 +2108,9 @@ export class AgitRoom {
         const issuerRow = sql.exec("SELECT COALESCE(role,'') AS role FROM players WHERE nick = ?", inv.by).toArray()[0];
         const freeIssuer = !issuerRow || issuerRow.role === "haku";
         if (!freeIssuer && !inv.refunded) {
-          sql.exec("UPDATE players SET stars = COALESCE(stars,0) + ? WHERE nick = ?", STAR.inviteCost, inv.by);
-          this.sendTo(inv.by, { t: "star_gain", n: STAR.inviteCost, why: "invite_revoke" });
+          const inviteCost = this.starRules().inviteCost;
+          sql.exec("UPDATE players SET stars = COALESCE(stars,0) + ? WHERE nick = ?", inviteCost, inv.by);
+          this.sendTo(inv.by, { t: "star_gain", n: inviteCost, why: "invite_revoke" });
         }
       }
       sql.exec("DELETE FROM invites WHERE code = ?", code);
@@ -2105,6 +2126,50 @@ export class AgitRoom {
       const cost = Math.max(0, Math.min(99, Number(m.cost) || 0));
       sql.exec("UPDATE chars SET cost = ? WHERE id = ?", cost, id);
       this.broadcast({ t: "chars", list: this.charList() });
+      return;
+    }
+    /* 여러 캐릭터의 별 개수를 한 번에 저장 ([💾 모두 저장]) · 초대장 생성 별 개수도 같이 */
+    if (m.t === "char_costs") {
+      if (role !== "haku") return;
+      const list = Array.isArray(m.costs) ? m.costs : [];
+      let n = 0;
+      for (const it of list.slice(0, 200)) {
+        const id = String((it && it.id) || "");
+        if (!id) continue;
+        const cost = Math.max(0, Math.min(99, Number(it && it.cost) || 0));
+        sql.exec("UPDATE chars SET cost = ? WHERE id = ?", cost, id);
+        n++;
+      }
+      let invite = null;
+      let aiInvite = null;
+      const patch = {};
+      if (m.invite !== undefined && m.invite !== null) patch.inviteCost = m.invite;
+      if (m.ai !== undefined && m.ai !== null) patch.aiInviteCost = m.ai;
+      if (Object.keys(patch).length) {
+        const rules = this.starRulesSet(patch);
+        invite = rules.inviteCost;
+        aiInvite = rules.aiInviteCost;
+        this.broadcast({ t: "star_rules", rules });
+      }
+      this.broadcast({ t: "chars", list: this.charList() });
+      this.send(ws, { t: "char_costs_ok", n, invite, aiInvite });
+      return;
+    }
+    /* 초대장 생성에 드는 별 개수 (하쿠가 소환 탭에서 바꿈 · world_meta('star_rules') 에 저장) */
+    if (m.t === "invite_cost") {
+      if (role !== "haku") return this.send(ws, { t: "err", code: "protect" });
+      const rules = this.starRulesSet({ inviteCost: m.cost });
+      /* 초대장 화면을 열어 둔 모든 사람에게 바로 반영 */
+      this.broadcast({ t: "star_rules", rules });
+      this.send(ws, { t: "invite_cost_ok", cost: rules.inviteCost });
+      return;
+    }
+    /* AI 초대 1회에 드는 별 개수 */
+    if (m.t === "ai_invite_cost") {
+      if (role !== "haku") return this.send(ws, { t: "err", code: "protect" });
+      const rules = this.starRulesSet({ aiInviteCost: m.cost });
+      this.broadcast({ t: "star_rules", rules });
+      this.send(ws, { t: "ai_invite_cost_ok", cost: rules.aiInviteCost });
       return;
     }
     if (m.t === "char_add") {
