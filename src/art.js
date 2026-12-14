@@ -1,4 +1,4 @@
-/* 이솜이 아지트 · 그림 도구
+/* 솜이 아지트 · 그림 도구
    - 스프라이트 불러오기 / 색조 변형 / 눈 감은 잠자리 / 얼굴 합성 / 누끼
    - 창밖 하늘 (낮·노을·밤 + 비·눈) 과 창틀
    - 가구 그림 */
@@ -137,6 +137,10 @@ function hslToRgb(h, s, l) {
    prof = {kind:'kit', kit, hair, outfit} | {kind:'face', kit, face} | {kind:'cut', img} */
 function spriteOf(prof) {
   if (!prof) return null;
+  /* 정해진 스프라이트(하쿠·AI 아스라다·AI 건빵이)는 그 그림 그대로 */
+  if (prof.kind === 'spr') {
+    return SPR[prof.spr] || SPR[prof.kit] || SPR.boy1 || null;
+  }
   if (prof.kind === 'cut') {
     const key = 'cut|' + (prof.img || '').length + '|' + (prof.img || '').slice(-24);
     if (SPCACHE.has(key)) return SPCACHE.get(key);
@@ -190,13 +194,97 @@ function imgRec(src) {
   return rec;
 }
 
-/* prof 를 이동 방향에 맞는 그림으로 : 3장이 있으면 앞·왼·오른쪽을 골라 쓴다 */
-function spriteOfDir(prof, dir) {
-  if (prof && prof.kind === 'cut' && (prof.left || prof.right)) {
-    const src = dir === 'left' ? (prof.left || prof.img) : dir === 'right' ? (prof.right || prof.img) : prof.img;
-    return imgRec(src);
+/* ── 뒤통수(뒤 방향) 그림 : 얼굴을 머리카락(또는 몸 색)으로 덮어 뒤에서 본 모습을 만든다 ──
+   셀카 합성은 사진 위쪽(머리) 색을 뽑아 뒤통수 머리색으로 쓴다. */
+const BACKCACHE = new Map();
+function backOf(spr, hair) {
+  if (!spr || !spr.cv) return spr;
+  let rec = BACKCACHE.get(spr.cv);
+  if (!rec) { rec = {}; BACKCACHE.set(spr.cv, rec); }
+  const k = hair ? 'h' : 'b';
+  if (rec[k]) return rec[k];
+  const src = spr.cv, W = src.width, H = src.height;
+  const out = mk(W, H);
+  const c = out.getContext('2d');
+  c.imageSmoothingEnabled = false;
+  c.drawImage(src, 0, 0);
+  let data = null;
+  try { data = src.getContext('2d').getImageData(0, 0, W, H).data; } catch (e) { data = null; }
+  const avg = (x0, y0, w, h) => {
+    if (!data) return [44, 34, 26];
+    let r = 0, g = 0, b = 0, n = 0;
+    const x1 = Math.min(W, Math.round(x0 + w)), y1 = Math.min(H, Math.round(y0 + h));
+    for (let y = Math.max(0, Math.round(y0)); y < y1; y += 2) {
+      for (let x = Math.max(0, Math.round(x0)); x < x1; x += 2) {
+        const i = (y * W + x) * 4;
+        if (data[i + 3] > 120) { r += data[i]; g += data[i + 1]; b += data[i + 2]; n++; }
+      }
+    }
+    return n ? [Math.round(r / n), Math.round(g / n), Math.round(b / n)] : [44, 34, 26];
+  };
+  /* 머리색 : 그림 맨 위 띠 (셀카면 사진 위쪽 머리색) */
+  const band = avg(W * 0.28, 0, W * 0.44, Math.max(2, H * 0.13));
+  /* 몸색 : 아래쪽 가운데 */
+  const body = avg(W * 0.42, H * 0.68, W * 0.16, Math.max(2, H * 0.10));
+  const col = hair ? band : body;
+  const rgb = (a, f) => 'rgba(' + Math.round(a[0] * f) + ',' + Math.round(a[1] * f) + ',' + Math.round(a[2] * f) + ',1)';
+  /* 얼굴(눈) 자리 */
+  let fx, fy, fw, fh;
+  if (Array.isArray(spr.face) && spr.face.length === 4) {
+    fx = spr.face[0]; fy = spr.face[1]; fw = spr.face[2]; fh = spr.face[3];
+  } else {
+    fx = W * 0.22; fy = H * 0.07; fw = W * 0.56; fh = H * 0.44;
   }
-  return spriteOf(prof);
+  const bx = fx - fw * 0.08, by = fy - fh * 0.10, bw = fw * 1.16, bh = fh * 1.02;
+  c.fillStyle = rgb(col, 1);
+  c.beginPath();
+  if (c.roundRect) c.roundRect(bx, by, bw, bh, Math.min(bw, bh) * 0.34);
+  else c.rect(bx, by, bw, bh);
+  c.fill();
+  /* 뒤통수 결 : 위쪽 밝은 띠 + 가운데 가르마 */
+  c.fillStyle = rgb(col, 1.14);
+  c.beginPath();
+  if (c.roundRect) c.roundRect(bx + bw * 0.06, by + bh * 0.04, bw * 0.88, bh * 0.26, Math.min(bw, bh) * 0.2);
+  else c.rect(bx + bw * 0.06, by + bh * 0.04, bw * 0.88, bh * 0.26);
+  c.fill();
+  c.strokeStyle = rgb(col, 0.78);
+  c.lineWidth = Math.max(1, W * 0.012);
+  c.beginPath();
+  c.moveTo(bx + bw * 0.5, by + bh * 0.1);
+  c.lineTo(bx + bw * 0.5, by + bh * 0.95);
+  c.stroke();
+  /* 목 그늘 */
+  c.fillStyle = 'rgba(40,26,18,.18)';
+  c.fillRect(bx + bw * 0.2, by + bh * 0.92, bw * 0.6, Math.max(2, bh * 0.10));
+  const res = { cv: out, w: W, h: H, face: null, noFlip: true, facing: 'right' };
+  rec[k] = res;
+  return res;
+}
+
+/* prof 를 이동 방향에 맞는 그림으로 : 4장이 있으면 앞·뒤·왼·오른쪽을 골라 쓴다 */
+function spriteOfDir(prof, dir) {
+  if (!prof) return null;
+  /* 정해진 그림(하쿠 등)에 뒤모습(|U)이 따로 있으면 그것을 쓴다 */
+  if (prof.kind === 'spr' && dir === 'up' && prof.spr && SPR[prof.spr + '|U']) return SPR[prof.spr + '|U'];
+  if (prof.kind === 'cut') {
+    if (dir === 'left' && prof.left) return imgRec(prof.left);
+    if (dir === 'right' && prof.right) return imgRec(prof.right);
+    if (dir === 'up') return prof.back ? imgRec(prof.back) : backOf(imgRec(prof.img), true);
+    return imgRec(prof.img);
+  }
+  const s = spriteOf(prof);
+  if (dir === 'up') return backOf(s, true);
+  return s;
+}
+/* 소환 캐릭터(AI·원작) 4방향 : 올려다보는 뒤 모습은 뒤통수 그림 */
+const BOT_HAIR = { haku: 1, chihiro: 1, lin: 1 };
+function botSprite(char, dir) {
+  const base = SPR[char];
+  if (!base) return null;
+  if (dir === 'left' && SPR[char + '|L']) return SPR[char + '|L'];
+  if (dir === 'right' && SPR[char + '|R']) return SPR[char + '|R'];
+  if (dir === 'up') return SPR[char + '|U'] || backOf(base, !!BOT_HAIR[char]);
+  return base;
 }
 
 /* ── 2D 도트 필터 : 작게 줄였다가 픽셀 단위로 되살리고 색을 줄인 뒤 얇은 외곽선 ── */
@@ -762,6 +850,86 @@ const FURN = {
       g.fillRect(24, 0, 2, 12); g.fillRect(32, 3, 2, 9);
       g.fillStyle = '#6c8c4c'; g.fillRect(18, 4, 6, 2); g.fillRect(26, 6, 6, 2);
       g.fillStyle = '#c9a86a'; g.fillRect(20, 10, 18, 2);
+    } },
+  /* ── 비밀 가구 : 별을 모으면 열린다 ── */
+  snack: { w: 112, h: 78, solid: [98, 34], label: '가오나시 간식상',
+    draw(g) {
+      const W = 112, H = 78;
+      g.fillStyle = 'rgba(28,14,8,.26)';
+      g.beginPath(); g.ellipse(W / 2, H - 8, 52, 8, 0, 0, 7); g.fill();
+      g.fillStyle = '#3d2015'; g.fillRect(16, 46, 12, 26); g.fillRect(W - 28, 46, 12, 26);
+      g.fillStyle = '#7b462a'; g.fillRect(6, 34, W - 12, 16);
+      g.fillStyle = '#8f5333'; g.fillRect(6, 34, W - 12, 3);
+      g.fillStyle = '#3e1c11'; g.fillRect(6, 46, W - 12, 6);
+      /* 접시 · 당고 · 과자 */
+      g.fillStyle = '#e8dcc2';
+      g.beginPath(); g.ellipse(34, 32, 18, 5, 0, 0, 7); g.fill();
+      g.fillStyle = '#f0c0cc'; g.beginPath(); g.arc(28, 27, 4, 0, 7); g.fill();
+      g.fillStyle = '#f6f0dc'; g.beginPath(); g.arc(34, 27, 4, 0, 7); g.fill();
+      g.fillStyle = '#bcd9a8'; g.beginPath(); g.arc(40, 27, 4, 0, 7); g.fill();
+      g.fillStyle = '#e8dcc2';
+      g.beginPath(); g.ellipse(78, 32, 20, 5, 0, 0, 7); g.fill();
+      g.fillStyle = '#d8a86a'; g.fillRect(68, 26, 9, 8); g.fillRect(79, 25, 10, 9);
+      g.fillStyle = '#f2e2b8'; g.fillRect(69, 27, 7, 2); g.fillRect(80, 26, 8, 2);
+      /* 찻잔 */
+      g.fillStyle = '#efe2c8'; g.fillRect(96, 26, 9, 7);
+      g.fillStyle = '#c9b795'; g.fillRect(96, 32, 9, 2);
+    } },
+  dragon: { w: 80, h: 98, solid: [52, 26], label: '하쿠의 용 인형',
+    draw(g) {
+      const W = 80, H = 98;
+      g.fillStyle = 'rgba(28,14,8,.24)';
+      g.beginPath(); g.ellipse(W / 2, H - 6, 30, 6, 0, 0, 7); g.fill();
+      /* 꼬리 */
+      g.fillStyle = '#3f7a6a';
+      g.beginPath(); g.moveTo(58, 84); g.quadraticCurveTo(76, 78, 70, 60);
+      g.lineTo(64, 64); g.quadraticCurveTo(66, 76, 54, 80); g.closePath(); g.fill();
+      /* 몸통 */
+      g.fillStyle = '#4f8f7c';
+      g.beginPath(); g.ellipse(W / 2, 62, 25, 28, 0, 0, 7); g.fill();
+      g.fillStyle = '#d9efd8';
+      g.beginPath(); g.ellipse(W / 2, 66, 15, 20, 0, 0, 7); g.fill();
+      /* 머리 */
+      g.fillStyle = '#4f8f7c';
+      g.beginPath(); g.ellipse(W / 2, 30, 22, 19, 0, 0, 7); g.fill();
+      /* 뿔 · 수염 */
+      g.fillStyle = '#d8c48a'; g.fillRect(28, 10, 5, 10); g.fillRect(48, 10, 5, 10);
+      g.fillStyle = '#e8e0c0';
+      g.beginPath(); g.moveTo(W / 2, 34); g.quadraticCurveTo(W / 2 - 22, 40, W / 2 - 26, 30);
+      g.quadraticCurveTo(W / 2 - 14, 42, W / 2, 38); g.closePath(); g.fill();
+      g.beginPath(); g.moveTo(W / 2, 34); g.quadraticCurveTo(W / 2 + 22, 40, W / 2 + 26, 30);
+      g.quadraticCurveTo(W / 2 + 14, 42, W / 2, 38); g.closePath(); g.fill();
+      /* 눈 */
+      g.fillStyle = '#1e2a26'; g.beginPath(); g.arc(32, 27, 3.4, 0, 7); g.fill();
+      g.beginPath(); g.arc(48, 27, 3.4, 0, 7); g.fill();
+      g.fillStyle = '#fff'; g.fillRect(31, 25, 2, 2); g.fillRect(47, 25, 2, 2);
+      g.fillStyle = '#c46a7a'; g.fillRect(36, 36, 8, 2);
+    } },
+  footbath: { w: 112, h: 74, solid: [98, 30], label: '온천 족욕통',
+    draw(g) {
+      const W = 112, H = 74;
+      g.fillStyle = 'rgba(28,14,8,.26)';
+      g.beginPath(); g.ellipse(W / 2, H - 7, 52, 8, 0, 0, 7); g.fill();
+      /* 나무 통 */
+      g.fillStyle = '#6b4527'; g.fillRect(8, 34, W - 16, 34);
+      g.fillStyle = '#8a5c34'; g.fillRect(8, 34, W - 16, 4);
+      g.fillStyle = '#4a2c18'; g.fillRect(8, 64, W - 16, 4);
+      for (let x = 18; x < W - 10; x += 14) g.fillStyle = 'rgba(58,32,18,.5)', g.fillRect(x, 38, 1, 26);
+      g.fillStyle = '#c9a86a'; g.fillRect(8, 42, W - 16, 3); g.fillRect(8, 56, W - 16, 3);
+      /* 물 */
+      g.fillStyle = '#7ec6c0';
+      g.beginPath(); g.ellipse(W / 2, 35, 46, 8, 0, 0, 7); g.fill();
+      g.fillStyle = '#a8e0d6';
+      g.beginPath(); g.ellipse(W / 2 - 8, 33, 30, 4, 0, 0, 7); g.fill();
+      /* 김이 피어오른다 */
+      g.strokeStyle = 'rgba(232,246,240,.55)';
+      g.lineWidth = 2;
+      for (let i = 0; i < 3; i++) {
+        g.beginPath();
+        g.moveTo(32 + i * 22, 28);
+        g.bezierCurveTo(26 + i * 22, 20, 40 + i * 22, 16, 32 + i * 22, 6);
+        g.stroke();
+      }
     } }
 };
 

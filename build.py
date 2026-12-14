@@ -9,7 +9,10 @@ src = root / "src"
 
 html = (src / "index.html").read_text(encoding="utf-8")
 parts = {
+    "__TUTFACE__": (src / "tutface.js").read_text(encoding="utf-8"),
     "__SPRITES__": (src / "sprites.js").read_text(encoding="utf-8"),
+    "__V5SPR__": (src / "v5sprites.js").read_text(encoding="utf-8"),
+    "__V6SPR__": (src / "v6sprites.js").read_text(encoding="utf-8"),
     "__MAP__": (src / "map.js").read_text(encoding="utf-8"),
     "__ART__": (src / "art.js").read_text(encoding="utf-8"),
     "__APP__": (src / "app.js").read_text(encoding="utf-8"),

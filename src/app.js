@@ -1,4 +1,4 @@
-/* 이솜이 아지트 · 클라이언트 (v3) */
+/* 솜이 아지트 · 클라이언트 (v3) */
 (function () {
 'use strict';
 
@@ -9,6 +9,12 @@ const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 
 const WORLD = { W: 1160, H: 1260, FLOOR: 380, minX: 44, maxX: 1116, minY: 400, maxY: 1212 };
 const MAP = buildMap(WORLD.W, WORLD.H, WORLD.FLOOR);
+/* 바깥 맵 (밤의 온천 거리 · 붉은 다리) : 다실의 2배 크기 */
+const OUTWORLD = { W: 2320, H: 1260, FLOOR: 430, minX: 46, maxX: 2274, minY: 452, maxY: 1216 };
+const OMAP = buildOutside(OUTWORLD.W, OUTWORLD.H, OUTWORLD.FLOOR);
+const OUT_SPAWN = { x: 1160, y: 900 };
+const curWorld = () => (S.scene === 'out' ? OUTWORLD : WORLD);
+const curMap = () => (S.scene === 'out' ? OMAP : MAP);
 
 const BOTDESC = { chihiro: '포니테일 소녀', lin: '탕집 언니', noface: '가면 손님', soot: '작고 부지런한 친구' };
 const NAME_COLORS = ['#ffb3c8', '#ffd98a', '#9be3b4', '#a9c9ff', '#e0b0ff', '#ffc09b'];
@@ -23,7 +29,15 @@ const S = {
   edit: false, sel: null, drag: null, edge: 0,
   vol: 0.55, muted: false, bgmVer: 0, phase: '',
   pickSent: new Set(), train: null, trainNext: 0, falling: [], emo: new Map(),
-  tab: 'rand', changeMode: false, adminStars: [], adminUsers: [], adminBots: [], adminInvites: []
+  tab: 'rand', changeMode: false, adminStars: [], adminUsers: [], adminBots: [], adminInvites: [],
+  /* v5 */
+  skills: [], skillMatrix: null, myFriends: [], aiInvites: [], aiPending: [],
+  aiMode: null, aiUntil: 0, aiSel: 'asrarada', aiDay: 0, pickSleep: 0, friendCut: null,
+  joinCode: '', joinSomi: false,
+  /* v6 */
+  scene: 'in', outStars: [], outBan: 0, outHits: 0, outInv: 0, outGain: 0, outDay: '',
+  posIn: null, yokai: [], tut: 1, tutRel: '', tutKind: '', tutStep: 0, tutPreview: false,
+  tutTimers: [], joy: { x: 0, y: 0, on: false }, joyId: null, secretSeen: [], photoData: ''
 };
 window.__somi = S;
 window.__spriteFor = (e, isBot) => spriteFor(e, !!isBot);
@@ -51,16 +65,18 @@ function camera() {
   const me = S.me;
   const viewW = VW / ZOOM, viewH = VH / ZOOM;
   let tx, ty;
+  const CW = curWorld();
   if (me) { tx = me.rx - viewW / 2; ty = me.ry - viewH * 0.6; }
-  else { tx = (WORLD.W - viewW) / 2; ty = (WORLD.H - viewH) / 2; }
-  if (viewW >= WORLD.W) tx = (WORLD.W - viewW) / 2;
-  else tx = clamp(tx, 0, WORLD.W - viewW);
-  if (viewH >= WORLD.H) ty = (WORLD.H - viewH) / 2;
-  else ty = clamp(ty, 0, WORLD.H - viewH);
+  else { tx = (CW.W - viewW) / 2; ty = (CW.H - viewH) / 2; }
+  if (viewW >= CW.W) tx = (CW.W - viewW) / 2;
+  else tx = clamp(tx, 0, CW.W - viewW);
+  if (viewH >= CW.H) ty = (CW.H - viewH) / 2;
+  else ty = clamp(ty, 0, CW.H - viewH);
   S.cam.x += (tx - S.cam.x) * 0.14;
   S.cam.y += (ty - S.cam.y) * 0.14;
 }
 const sx = (wx) => (wx - S.cam.x) * ZOOM;
+
 const sy = (wy) => (wy - S.cam.y) * ZOOM;
 S.sx = sx; S.sy = sy;
 Object.defineProperty(S, 'zoom', { get: () => ZOOM });
@@ -75,9 +91,10 @@ function furnBox(f) {
 }
 function hitSolid(x, y) {
   const hw = 7, hh = 3;
-  for (const s of MAP.solids) {
+  for (const s of curMap().solids) {
     if (x + hw > s.x && x - hw < s.x + s.w && y + hh > s.y && y - hh < s.y + s.h) return true;
   }
+  if (S.scene === 'out') return false;
   for (const f of S.furn) {
     const b = furnBox(f);
     if (!b) continue;
@@ -86,14 +103,16 @@ function hitSolid(x, y) {
   return false;
 }
 function walkable(x, y) {
-  if (x < WORLD.minX || x > WORLD.maxX || y < WORLD.minY || y > WORLD.maxY) return false;
+  const CW = curWorld();
+  if (x < CW.minX || x > CW.maxX || y < CW.minY || y > CW.maxY) return false;
   return !hitSolid(x, y);
 }
 
 function charList() {
   const arr = [];
-  for (const p of S.players.values()) if (!S.me || p.nick !== S.me.nick) arr.push({ kind: 'p', e: p });
-  for (const b of S.bots.values()) {
+  const zoneNow = S.scene === 'out' ? 'out' : '';
+  for (const p of S.players.values()) if ((!S.me || p.nick !== S.me.nick) && (p.zone || '') === zoneNow) arr.push({ kind: 'p', e: p });
+  if (S.scene === 'in') for (const b of S.bots.values()) {
     if (b.controlled) continue;
     if (b.mode === 'test') continue; /* 테스트 캐릭터는 통과 */
     arr.push({ kind: 'b', e: b });
@@ -151,9 +170,42 @@ async function refreshWeather() {
 }
 
 /* ═══════════ 네트워크 ═══════════ */
-function send(o) {
-  if (S.ws && S.ws.readyState === 1) { try { S.ws.send(JSON.stringify(o)); } catch (e) {} }
+let lastReconnect = 0;
+let lastOfflineToast = 0;
+let netHideTimer = 0;
+function netBanner(txt, show, sticky) {
+  const el = $('#netBanner');
+  const t = $('#netBannerTxt');
+  if (!el || !t) return;
+  clearTimeout(netHideTimer);
+  if (!show) { el.classList.add('hidden'); return; }
+  t.textContent = txt;
+  el.classList.remove('hidden');
+  if (!sticky) netHideTimer = setTimeout(() => el.classList.add('hidden'), 4000);
 }
+function send(o) {
+  if (S.ws && S.ws.readyState === 1) { try { S.ws.send(JSON.stringify(o)); } catch (e) {} return; }
+  if (S.logout) return;
+  /* 끊긴 상태에서 버튼을 눌렀을 때 조용히 삼키지 않고 바로 다시 연결한다
+     (이동·상태 메시지가 계속 나가므로 안내는 2.5초에 한 번만) */
+  const t = Date.now();
+  if (t - lastOfflineToast > 2500) {
+    lastOfflineToast = t;
+    toast('서버와 다시 연결 중이에요. 잠시 후 다시 눌러 주세요');
+    netBanner('서버와 다시 연결 중이에요…', true);
+  }
+  reconnectNow();
+}
+function reconnectNow() {
+  if (S.logout) return;
+  if (S.ws && (S.ws.readyState === 0 || S.ws.readyState === 1)) return;
+  const prof = readProfile();
+  if (!prof || !S.joined) return;
+  if (Date.now() - lastReconnect < 1200) return;
+  lastReconnect = Date.now();
+  connect(prof.nick, prof.pw);
+}
+if ($('#netReload')) $('#netReload').addEventListener('click', () => location.reload());
 function connect(nick, pw, prof, mode, claimSomi) {
   S.logout = false;
   if (S.ws) { try { S.ws.onclose = null; S.ws.close(); } catch (e) {} S.ws = null; }
@@ -161,7 +213,10 @@ function connect(nick, pw, prof, mode, claimSomi) {
   const ws = new WebSocket(proto + location.host + '/ws');
   S.ws = ws;
   ws.onopen = () => {
+    const wasOffline = $('#netBanner') && !$('#netBanner').classList.contains('hidden');
     S.online = true;
+    if (wasOffline) netBanner('서버와 다시 연결됐어요', true);
+    else netBanner('', false);
     if (mode === 'register') send({ t: 'register', nick, pw, prof, claimSomi: claimSomi ? 1 : 0, invite: S.pending.invite || '' });
     else send({ t: 'login', nick, pw });
   };
@@ -169,6 +224,7 @@ function connect(nick, pw, prof, mode, claimSomi) {
   ws.onclose = () => {
     S.online = false;
     if (S.logout) return;
+    netBanner('서버와 연결이 끊겼어요. 다시 연결하는 중이에요…', true);
     setTimeout(() => { if (!S.logout && S.joined) connect(readProfile().nick, readProfile().pw); }, 1500);
   };
 }
@@ -199,6 +255,17 @@ function onMsg(m) {
       S.invites = m.invites || [];
       S.rank = m.rank || [];
       S.counts = m.counts || S.counts;
+      S.skills = m.skills || [];
+      S.skillMatrix = m.skillMatrix || null;
+      S.myFriends = m.myFriends || [];
+      registerFriends();
+      S.aiInvites = m.aiInvites || [];
+      S.aiPending = m.aiPending || [];
+      if (m.ai) {
+        S.aiMode = { name: m.ai.name, ai: m.ai.ai, until: m.ai.until, token: m.ai.token };
+        S.aiUntil = m.ai.until;
+        S.role = 'ai';
+      }
       S.adminStars = [];
       S.adminUsers = [];
       S.adminBots = [];
@@ -213,23 +280,34 @@ function onMsg(m) {
       applyRole();
       paintStars();
       updateCounts();
-      sys(m.you.nick + '님이 아지트에 들어왔어요');
-      BGM.start();
-      if (S.bgmVer) BGM.loadCustom(S.bgmVer);
+      /* v6 : 오프닝 튜토리얼 상태 */
+      S.tut = (typeof m.tut === 'number') ? m.tut : 1;
+      S.tutRel = m.rel || '';
+      S.outBan = Number(m.outBan) || 0;
+      S.outGain = Number(m.outGain) || 0;
+      S.outDay = m.outDay || '';
+      S.scene = 'in';
+      S.outStars = [];
+      S.yokai = [];
+      setSceneUI();
+      sys(m.you.nick + '님이 다실에 들어왔어요');
+      if (S.tut === 0) maybeTutorial();
+      if (S.aiMode) {
+        $('#aiVisitBox').classList.remove('hidden');
+        paintAiVisitBox();
+        sys(S.aiMode.name + '이(가) 10분 방문을 시작했어요');
+      } else {
+        BGM.start();
+        if (S.bgmVer) BGM.loadCustom(S.bgmVer);
+      }
       if (m.newUser) showShare();
       break;
     }
     case 'new': {
       S.meta = m.meta || S.meta;
-      if (S.meta.needInvite && !S.pending.invite) {
-        $('#inviteField').classList.remove('hidden');
-        $('#login').classList.remove('hidden');
-        $('#lErr').textContent = '처음 오셨군요! 이솜이에게 받은 기차 티켓 초대장 코드를 넣어 주세요.';
-        $('#lInvite').focus();
-        break;
-      }
-      if (!S.meta.somi) { $('#claim').classList.remove('hidden'); }
-      else { showCreate(); }
+      if (S.pending.fromJoin) { S.pending.nick = S.pending.nick || m.nick; showCreate(); break; }
+      if (!S.meta.somi && m.nick === '이솜') { $('#claim').classList.remove('hidden'); break; }
+      loginErr('처음이시라면 [캐릭터 생성]으로 초대장 코드를 확인해 주세요.');
       break;
     }
     case 'err': {
@@ -247,23 +325,39 @@ function onMsg(m) {
         : m.code === 'kick_none' ? '그 사람은 방에 없어요.'
         : m.code === 'note_perm' ? '본인이 쓴 메모만 지울 수 있어요.'
         : m.code === 'haku_fixed' ? '하쿠는 원래 하쿠 모습으로 고정되어 있어요.'
+        : m.code === 'skill_off' ? '하쿠가 꺼 둔 스킬이에요.'
+        : m.code === 'not_sleeping' ? '그 친구는 지금 잠들어 있지 않아요.'
+        : m.code === 'no_floor' ? '그 자리에는 옮길 수 없어요. 빈 바닥을 찍어 주세요.'
+        : m.code === 'ai_daymax' ? '같은 AI 카드는 하루에 2번까지만 예약할 수 있어요.'
+        : m.code === 'ai_time' ? '방문 시간을 지금 이후로 정해 주세요.'
+        : m.code === 'ai_none' ? '없는 AI 방문 예약이에요.'
+        : m.code === 'ai_used' ? '이미 사용한 일회성 방문 링크예요.'
+        : m.code === 'protect' ? '그건 바꿀 수 없어요.'
         : '닉네임과 4자리 비밀번호를 다시 확인해 주세요.';
       if (!$('#create').classList.contains('hidden')) createErr(msg);
       else if (!$('#login').classList.contains('hidden')) loginErr(msg);
       else toast(msg);
+      /* 잠자는 친구 옮기기 : 놓을 수 없는 자리면 고른 친구를 그대로 두고 다른 바닥을 찍게 한다 */
+      if (S.pickSleep === 2 && m.code !== 'no_floor') {
+        S.pickSleep = 0;
+        S.sleepSel = null;
+        const hm = $('#walkHint');
+        if (hm) hm.classList.add('hidden');
+      }
       break;
     }
     case 'join':
     case 'wake': {
       const p = m.p || m;
       addPlayer({ nick: p.nick, prof: p.prof, x: p.x, y: p.y, dir: 'down', sleeping: false, role: p.role });
-      sys(p.nick + (m.t === 'wake' ? '님이 돌아왔어요' : '님이 들어왔어요'));
+      sys(p.nick + (m.t === 'wake' ? '님이 다실로 돌아왔어요' : '님이 다실에 들어왔어요'));
       updateCounts();
       break;
     }
     case 'move': {
       const p = S.players.get(m.nick);
       if (!p) break;
+      if ((m.zone || '') !== (S.scene === 'out' ? 'out' : '')) break;
       p.tx = m.x; p.ty = m.y; p.dir = m.d || p.dir; p.walking = !!m.w;
       if (Math.abs(p.rx - m.x) > 90 || Math.abs(p.ry - m.y) > 90) { p.rx = m.x; p.ry = m.y; }
       break;
@@ -273,7 +367,9 @@ function onMsg(m) {
       if (S.chat.length > 240) S.chat.shift();
       appendChat(m.nick, m.txt, m.ts);
       const who = (S.me && S.me.nick === m.nick) ? S.me : S.players.get(m.nick);
-      if (who) who.bubble = { txt: m.txt, until: performance.now() + 5200 };
+      const bot = who ? null : [...S.bots.values()].find((x) => x.name === m.nick || x.id === m.nick);
+      const speaker = who || bot;
+      if (speaker) speaker.bubble = { txt: m.txt, until: performance.now() + 5200 };
       break;
     }
     case 'emote': {
@@ -352,11 +448,13 @@ function onMsg(m) {
     case 'admin_users': {
       S.adminUsers = m.list || [];
       renderAdminUsers();
+      if ($('#atab-tut') && !$('#atab-tut').classList.contains('hidden')) renderTutAdmin();
       break;
     }
     case 'admin_invites': {
       S.adminInvites = m.list || [];
       renderAdminInvites();
+      if ($('#ticket') && !$('#ticket').classList.contains('hidden')) renderTickets();
       break;
     }
     case 'invite_revoked':
@@ -450,6 +548,9 @@ function onMsg(m) {
       buildInvite();
       buildAdminRows();
       break;
+    case 'invite_ok':
+      toast('🎟️ 초대장을 만들었어요' + (m.code ? ' · ' + m.code : ''));
+      break;
     case 'invites':
       S.invites = m.list || [];
       renderTickets();
@@ -462,9 +563,83 @@ function onMsg(m) {
       S.counts = m.c || S.counts;
       updateCounts();
       break;
+    /* ── v5 ── */
+    case 'skills':
+      S.skills = m.list || [];
+      buildSkills();
+      break;
+    case 'skill_matrix':
+      S.skillMatrix = m.data || null;
+      renderSkillAdmin();
+      break;
+    case 'myfriends':
+      S.myFriends = m.list || [];
+      registerFriends();
+      break;
+    case 'ai_invites':
+      S.aiInvites = m.list || [];
+      renderAiList();
+      break;
+    case 'ai_pending':
+      S.aiPending = m.list || [];
+      renderAiList();
+      break;
+    case 'moved':
+      S.pickSleep = 0;
+      S.sleepSel = null;
+      {
+        const h = $('#walkHint');
+        if (h) h.classList.add('hidden');
+      }
+      /* 새 자리에 톡 안착 바운스 + 스파클 */
+      dropNow(m.bot ? 'b:' + m.bot : 'p:' + (m.nick || ''));
+      if (typeof m.x === 'number' && typeof m.y === 'number') addDropFx(m.x, m.y);
+      toast('잠자는 친구를 옮겼어요' + (m.name ? ' · ' + m.name : ''));
+      break;
+    case 'stars_spawned':
+      toast('⭐ ' + m.n + '개를 뿌렸어요');
+      if ($('#starCtlMsg')) $('#starCtlMsg').textContent = '⭐ ' + m.n + '개를 즉시 만들었어요';
+      break;
+    case 'ai_err':
+      aiVisitError(m);
+      break;
     case 'replaced':
       S.logout = true;
       sys('다른 창에서 접속했어요.');
+      netBanner('다른 화면에서 같은 계정으로 접속했어요. 이 화면은 멈춘 상태예요. [새로고침]을 눌러 다시 들어와 주세요.', true, true);
+      break;
+    /* ── v6 ── */
+    case 'out_state':
+      S.outStars = m.list || [];
+      if (typeof m.stars === 'number') { S.myStars = m.stars; paintStars(); }
+      if (m.ban) S.outBan = m.ban;
+      if (m.zone === 'out') { if (S.scene !== 'out') enterOutScene(); }
+      else if (S.scene === 'out') leaveOutScene(true);
+      paintOutHud();
+      break;
+    case 'out_stars':
+      S.outStars = m.list || [];
+      paintOutHud();
+      break;
+    case 'out_hit_ok':
+      if (typeof m.total === 'number') { S.myStars = m.total; paintStars(); }
+      paintOutHud();
+      break;
+    case 'out_rescue':
+      if (typeof m.total === 'number') { S.myStars = m.total; paintStars(); }
+      S.outBan = Number(m.ban) || S.outBan;
+      outRescued();
+      break;
+    case 'out_cap':
+      toast('오늘 바깥에서 모을 수 있는 별을 다 모았어요 (하루 20개)');
+      break;
+    case 'out_ban':
+      S.outBan = Number(m.ban) || S.outBan;
+      toast('오늘은 밖에 나갈 수 없어요. 내일 다시 오자.');
+      break;
+    case 'tut_reset':
+      S.tut = 0;
+      toast('오프닝을 처음부터 다시 볼 수 있어요 (다음 입장 때)');
       break;
   }
 }
@@ -472,7 +647,7 @@ function onMsg(m) {
 function addPlayer(p) {
   const old = S.players.get(p.nick);
   const base = {
-    nick: p.nick, prof: p.prof || { kind: 'kit', kit: 'girl1' }, role: p.role || '',
+    nick: p.nick, prof: p.prof || { kind: 'kit', kit: 'girl1' }, role: p.role || '', zone: p.zone || '',
     x: p.x, y: p.y, rx: p.x, ry: p.y, tx: p.x, ty: p.y,
     dir: p.dir || 'down', walking: !!p.walking, sleeping: !!p.sleeping, bubble: null, emo: null
   };
@@ -482,10 +657,13 @@ function addPlayer(p) {
 function addBot(b, old) {
   const rec = {
     id: b.id, char: b.char, name: b.name || b.char, mode: b.mode || 'bot', controlled: !!b.controlled,
+    sleeping: !!b.sleeping,
     x: b.x, y: b.y, rx: b.x, ry: b.y, tx: b.x, ty: b.y,
-    dir: b.dir || 'down', walking: !!b.walking, bubble: old ? old.bubble : null, emo: old ? old.emo : null
+    dir: b.dir || 'down', walking: !!b.walking && !b.sleeping,
+    bubble: old && !b.sleeping ? old.bubble : null, emo: old ? old.emo : null
   };
   if (old) { rec.rx = old.rx; rec.ry = old.ry; rec.tx = old.tx; rec.ty = old.ty; }
+  if (b.sleeping && old) { rec.rx = b.x; rec.ry = b.y; rec.tx = b.x; rec.ty = b.y; }
   S.bots.set(b.id, rec);
 }
 function findSpot(x0, y0) {
@@ -520,21 +698,29 @@ function inRect(p, r) { return r && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y
 canvas.addEventListener('pointerdown', (e) => {
   BGM.unlock();
   const p = screenToWorld(e.clientX, e.clientY);
-  /* 창밖 바다기차 터치 (한 편에 한 번만) */
+  /* v6 : 바깥으로 나가는 발문 · 하쿠에게 말 걸기 */
+  if (S.scene === 'in' && MAP.door && inRect(p, MAP.door)) { openOutGate(); return; }
+  if (S.scene === 'in' && S.me && !S.edit) {
+    const hk = hakuHit(p.x, p.y);
+    if (hk) { talkHaku(); return; }
+  }
+  /* 창밖 바다기차 터치 (한 편에 한 번만) — 어떤 창문을 터치해도 된다 */
   if (S.train && !S.train.tapped) {
-    const wd = MAP.windows[S.train.wi];
-    if (wd && inRect(p, { x: wd.x, y: wd.y + wd.h * 0.5, w: wd.w, h: wd.h * 0.5 })) {
-      S.train.tapped = true;
-      send({ t: 'train_bonus', tid: S.train.id });
-      return;
+    for (let wi = 0; wi < MAP.windows.length; wi++) {
+      const wd = MAP.windows[wi];
+      if (wd && inRect(p, { x: wd.x, y: wd.y + wd.h * 0.5, w: wd.w, h: wd.h * 0.5 })) {
+        S.train.tapped = true;
+        S.train.tapWi = wi;
+        send({ t: 'train_bonus', tid: S.train.id });
+        return;
+      }
     }
   }
   /* 현관 쪽지판 터치 */
   if (MAP.board && inRect(p, MAP.board)) { openNotes(); return; }
 
   if (S.edit) {
-    const f = hitFurn(p.x, p.y);
-    if (f) {
+    const f = hitFurn(p.x, p.y);    if (f) {
       S.sel = f.id;
       S.drag = { id: f.id, dx: p.x - f.x, dy: p.y - f.y, cx: e.clientX, cy: e.clientY };
       canvas.setPointerCapture(e.pointerId);
@@ -544,13 +730,37 @@ canvas.addEventListener('pointerdown', (e) => {
       const item = S.furn.find((x) => x.id === S.sel);
       if (item && walkable(p.x, p.y)) {
         item.x = p.x; item.y = p.y;
-        send({ t: 'furn_move', id: item.id, x: Math.round(p.x), y: Math.round(p.y) });
+        dropNow('f:' + item.id);
+        addDropFx(item.x, item.y);
+        send({ t: 'furn_move', id: item.id, x: Math.round(item.x), y: Math.round(item.y) });
       }
       return;
     }
     return;
   }
   if (!S.me) return;
+  /* 잠자는 친구 옮기기 : 잠든 친구 터치 → 바닥 터치 */
+  if (S.pickSleep) {
+    if (S.pickSleep === 1) {
+      const hit = sleepingAt(p.x, p.y);
+      if (!hit) {
+        if (!anySleeper()) { S.pickSleep = 0; toast('지금은 잠자는 친구가 없어요'); }
+        else toast('잠자는(Zzz) 친구를 정확히 터치해 주세요');
+        return;
+      }
+      S.sleepSel = hit;
+      S.pickSleep = 2;
+      toast(hit.label + ' → 옮길 바닥을 터치하세요');
+      const h = $('#walkHint');
+      if (h) { h.classList.remove('hidden'); h.textContent = hit.label + '을(를) 어디로 옮길까요? 바닥을 터치하세요'; }
+      return;
+    }
+    const sel = S.sleepSel;
+    if (!sel) { S.pickSleep = 0; const h0 = $('#walkHint'); if (h0) h0.classList.add('hidden'); return; }
+    /* 서버 응답(moved)을 받을 때까지 선택을 유지한다 — 놓을 수 없는 자리면 다시 찍게 안내 */
+    send({ t: 'move_sleeper', nick: sel.kind === 'p' ? sel.id : '', bot: sel.kind === 'b' ? sel.id : '', x: Math.round(p.x), y: Math.round(p.y) });
+    return;
+  }
   let spot = { x: p.x, y: p.y };
   if (!walkable(spot.x, spot.y)) {
     const near = findSpot(spot.x, spot.y);
@@ -574,7 +784,12 @@ function clampS(v) { return clamp(v, WORLD.minX, WORLD.maxX); }
 function endDrag() {
   if (!S.drag) return;
   const f = S.furn.find((x) => x.id === S.drag.id);
-  if (f) send({ t: 'furn_move', id: f.id, x: Math.round(f.x), y: Math.round(f.y) });
+  if (f) {
+    /* 놓았을 때 톡 안착 + 스파클 */
+    dropNow('f:' + f.id);
+    addDropFx(f.x, f.y);
+    send({ t: 'furn_move', id: f.id, x: Math.round(f.x), y: Math.round(f.y) });
+  }
   S.drag = null; S.edge = 0;
 }
 canvas.addEventListener('pointerup', endDrag);
@@ -625,15 +840,23 @@ function update(dt, now) {
 
   if (!me || me.sleeping) { updateBots(dt, now); scheduleTrain(now); return; }
   let vx = 0, vy = 0;
-  if (S.held.has('left') || S.keys.has('ArrowLeft')) vx -= 1;
-  if (S.held.has('right') || S.keys.has('ArrowRight')) vx += 1;
-  if (S.held.has('up') || S.keys.has('ArrowUp')) vy -= 1;
-  if (S.held.has('down') || S.keys.has('ArrowDown')) vy += 1;
+  let analog = 1;
+  if (S.joy.on) {
+    /* 360도 가상 조이스틱 : 기울인 방향으로 그대로 */
+    const jm = Math.hypot(S.joy.x, S.joy.y);
+    vx = S.joy.x; vy = S.joy.y;
+    analog = clamp(jm * 1.25, 0.25, 1);
+  } else {
+    if (S.held.has('left') || S.keys.has('ArrowLeft')) vx -= 1;
+    if (S.held.has('right') || S.keys.has('ArrowRight')) vx += 1;
+    if (S.held.has('up') || S.keys.has('ArrowUp')) vy -= 1;
+    if (S.held.has('down') || S.keys.has('ArrowDown')) vy += 1;
+  }
   const speed = 78;
   if (vx || vy) {
     S.target = null;
     const len = Math.hypot(vx, vy) || 1;
-    moveBy(me, (vx / len) * speed * dt, (vy / len) * speed * dt);
+    moveBy(me, (vx / len) * speed * analog * dt, (vy / len) * speed * analog * dt);
     me.dir = Math.abs(vx) > Math.abs(vy) ? (vx < 0 ? 'left' : 'right') : (vy < 0 ? 'up' : 'down');
     me.walking = true;
   } else if (S.target) {
@@ -657,17 +880,31 @@ function update(dt, now) {
   separate(me, dt);
   me.rx = me.x; me.ry = me.y;
 
-  /* 별사탕 줍기 : 가까이 가면 자동으로 주워진다 (하쿠는 별을 먹지 않는다) */
-  if (S.role !== 'haku') for (const st of S.starMap.values()) {
-    if (S.pickSent.has(st.id)) continue;
-    if (dist(me.x, me.y, st.x, st.y) < 38) {
-      S.pickSent.add(st.id);
-      send({ t: 'star_take', id: st.id });
+  /* 별사탕 줍기 : 가까이 가면 자동으로 주워진다 (하쿠·AI는 별을 먹지 않는다) */
+  if (S.scene === 'in') {
+    if (S.role !== 'haku' && S.role !== 'ai') for (const st of S.starMap.values()) {
+      if (S.pickSent.has(st.id)) continue;
+      if (dist(me.x, me.y, st.x, st.y) < 38) {
+        S.pickSent.add(st.id);
+        send({ t: 'star_take', id: st.id });
+      }
     }
+  } else {
+    /* 바깥 별 : 하쿠도 줍지만 별 수치는 그대로(서버가 처리) */
+    for (const st of S.outStars) {
+      if (S.pickSent.has('o' + st.id)) continue;
+      if (dist(me.x, me.y, st.x, st.y) < 40) {
+        S.pickSent.add('o' + st.id);
+        SFX.take();
+        send({ t: 'out_star_take', id: st.id });
+      }
+    }
+    updateYokai(dt, now);
   }
 
   if (now - S.lastSend > 80) {
-    send({ t: 'move', x: Math.round(me.x), y: Math.round(me.y), d: me.dir, w: me.walking ? 1 : 0 });
+    if (S.aiMode) send({ t: 'bot_ctl', x: Math.round(me.x), y: Math.round(me.y), d: me.dir, w: me.walking ? 1 : 0 });
+    else send({ t: 'move', x: Math.round(me.x), y: Math.round(me.y), d: me.dir, w: me.walking ? 1 : 0 });
     S.lastSend = now;
   }
   for (const p of S.players.values()) {
@@ -681,6 +918,7 @@ function update(dt, now) {
 function updateBots(dt, now) {
   for (const b of S.bots.values()) {
     if (b.controlled) continue;
+    if (b.sleeping) { b.walking = false; continue; }
     const dx = b.tx - b.rx, dy = b.ty - b.ry;
     const d = Math.hypot(dx, dy);
     const sp = b.char === 'soot' ? 54 : b.char === 'noface' ? 26 : 44;
@@ -729,7 +967,8 @@ function showTrainMsg() {
   trainMsgTimer = setTimeout(() => el.classList.add('hidden'), 5200);
 }
 function trainFall(wi) {
-  const wd = MAP.windows[typeof wi === 'number' ? wi : (S.train ? S.train.wi : 0)] || MAP.windows[0];
+  const useWi = typeof wi === 'number' ? wi : (S.train && typeof S.train.tapWi === 'number' ? S.train.tapWi : (S.train ? S.train.wi : 0));
+  const wd = MAP.windows[useWi] || MAP.windows[0];
   if (!wd || !S.me) return;
   const x0 = wd.x + wd.w * 0.5, y0 = wd.y + wd.h * 0.58;
   const x1 = S.me.rx, y1 = S.me.ry - 8;
@@ -753,15 +992,17 @@ function draw(now) {
   camera();
   g2.imageSmoothingEnabled = ZOOM < 0.98;
 
+  const CM = curMap();
+  const CW = curWorld();
   const viewW = VW / ZOOM, viewH = VH / ZOOM;
   const cxs = Math.max(0, S.cam.x), cys = Math.max(0, S.cam.y);
-  const sw = Math.min(WORLD.W - cxs, viewW), sh = Math.min(WORLD.H - cys, viewH);
+  const sw = Math.min(CW.W - cxs, viewW), sh = Math.min(CW.H - cys, viewH);
   if (sw > 0 && sh > 0) {
-    g2.drawImage(MAP.cv, cxs, cys, sw, sh, (cxs - S.cam.x) * ZOOM, (cys - S.cam.y) * ZOOM, sw * ZOOM, sh * ZOOM);
+    g2.drawImage(CM.cv, cxs, cys, sw, sh, (cxs - S.cam.x) * ZOOM, (cys - S.cam.y) * ZOOM, sw * ZOOM, sh * ZOOM);
   }
 
   /* 창밖 */
-  MAP.windows.forEach((wd, wi) => {
+  CM.windows.forEach((wd, wi) => {
     const wx = sx(wd.x), wy = sy(wd.y), ww = wd.w * ZOOM, wh = wd.h * ZOOM;
     if (wx > VW || wy > VH || wx + ww < 0 || wy + wh < 0) return;
     g2.save();
@@ -776,7 +1017,8 @@ function draw(now) {
       g2.drawImage(ensureSky(wd.w, wd.h, wi), wx, wy, ww, wh);
     }
     drawWeather(g2, wx, wy, ww, wh, now);
-    if (S.train && S.train.wi === wi) drawTrain(wx, wy, ww, wh, now);
+    /* 모든 창문에서 같은 기차가 좌→우로 지나간다 */
+    if (S.train) drawTrain(wx, wy, ww, wh, now);
     g2.restore();
     g2.drawImage(ensureBars(wd.w, wd.h), wx, wy, ww, wh);
   });
@@ -847,32 +1089,50 @@ function draw(now) {
   /* 가구 + 캐릭터 (y 순) */
   tagBoxes.length = 0;
   const list = [];
-  for (const f of S.furn) list.push({ y: f.y, kind: 'f', e: f });
-  for (const p of S.players.values()) if (!S.me || p.nick !== S.me.nick) list.push({ y: p.ry, kind: 'p', e: p });
-  for (const b of S.bots.values()) { if (b.controlled) continue; list.push({ y: b.ry, kind: 'b', e: b }); }
+  const zoneNow = S.scene === 'out' ? 'out' : '';
+  if (S.scene === 'in') for (const f of S.furn) list.push({ y: f.y, kind: 'f', e: f });
+  for (const p of S.players.values()) if ((!S.me || p.nick !== S.me.nick) && (p.zone || '') === zoneNow) list.push({ y: p.ry, kind: 'p', e: p });
+  if (S.scene === 'in') for (const b of S.bots.values()) { if (b.controlled) continue; list.push({ y: b.ry, kind: 'b', e: b }); }
   if (S.me) list.push({ y: S.me.ry, kind: 'me', e: S.me });
   list.sort((a, b) => a.y - b.y);
 
   for (const item of list) {
     if (item.kind === 'f') {
       const f = item.e;
+      const FD = FURN[f.type];
+      const FW = FD.w, FH = FD.h;
+      const isSel = S.edit && S.sel === f.id;
+      /* 놓았을 때 톡 안착하는 짧은 탄성 바운스 (월드 px) */
+      const bnc = bounceOffset('f:' + f.id, now);
+      /* 잡았을 때 살짝 커지며 둥실 떠오름 */
+      const lift = (isSel ? 7.5 : 0) + bnc;
+      const sc = isSel ? 1.085 : 1;
       g2.save();
-      g2.translate(sx(f.x), sy(f.y));
+      g2.translate(sx(f.x), sy(f.y) - lift * ZOOM);
       g2.scale(ZOOM, ZOOM);
-      g2.translate(-FURN[f.type].w / 2, -FURN[f.type].h);
+      g2.translate(-FW / 2, -FH);
       if (f.rot) {
-        g2.translate(FURN[f.type].w / 2, FURN[f.type].h);
+        g2.translate(FW / 2, FH);
         g2.rotate(f.rot * Math.PI / 2);
-        g2.translate(-FURN[f.type].w / 2, -FURN[f.type].h);
+        g2.translate(-FW / 2, -FH);
       }
-      FURN[f.type].draw(g2);
-      if (S.edit && S.sel === f.id) {
-        g2.strokeStyle = 'rgba(255,224,130,.95)';
-        g2.lineWidth = 1.5;
-        g2.setLineDash([5, 4]);
-        g2.strokeRect(1, 1, FURN[f.type].w - 2, FURN[f.type].h - 2);
-        g2.setLineDash([]);
+      if (sc !== 1) {
+        g2.translate(FW / 2, FH);
+        g2.scale(sc, sc);
+        g2.translate(-FW / 2, -FH);
       }
+      if (isSel) {
+        /* 선택 : 강조 그림자 */
+        g2.save();
+        g2.shadowColor = 'rgba(255,196,96,.85)';
+        g2.shadowBlur = 16;
+        g2.fillStyle = 'rgba(0,0,0,0)';
+        g2.fillRect(0, 0, FW, FH);
+        g2.restore();
+      }
+      FD.draw(g2);
+      /* 꾸미기 모드 : 옮길 수 있는 가구마다 빙글빙글 도는 점선·반짝이 테두리 */
+      if (S.edit) editRing(g2, FW, FH, now, isSel);
       g2.restore();
       continue;
     }
@@ -880,18 +1140,27 @@ function draw(now) {
   }
 
   /* 별사탕 (콘페이토) */
-  for (const st of S.starMap.values()) drawStar(st, now);
+  if (S.scene === 'in') for (const st of S.starMap.values()) drawStar(st, now);
+  /* 바깥 별 : 일반 +1 · 황금 +3 */
+  if (S.scene === 'out') {
+    for (const st of S.outStars) drawOutStar(st, now);
+    for (const y of S.yokai) drawYokai(y, now);
+    drawOutFx(now);
+  }
   /* 기차가 떨어뜨린 별 */
   drawFalling(now);
+  /* 가구·잠자는 친구를 놓았을 때의 스파클 */
+  drawDropFx(now);
 
   positionBubbles(now);
-  positionBoardTag();
+  if (S.scene === 'in') positionBoardTag();
+  else { const el = $('#boardTag'); if (el) el.style.display = 'none'; }
 }
 
 /* 게시판 이름표를 화면 좌표로 얹어 어떤 줌에서도 또렷하게 */
 function positionBoardTag() {
   const el = $('#boardTag');
-  if (!el || !MAP.board) return;
+  if (!el || !MAP.board || S.scene !== 'in') return;
   const b = MAP.board;
   const px = sx(b.x + b.w / 2), py = sy(b.y + 11);
   if (px < -70 || px > VW + 70 || py < -16 || py > VH + 16) { el.style.display = 'none'; return; }
@@ -1045,15 +1314,21 @@ function drawDropStar(px, py, alpha, rot) {
 }
 function spriteFor(e, isBot) {
   const d = e.dir || 'down';
-  const key = d === 'left' ? '|L' : d === 'right' ? '|R' : '';
-  if (isBot) return SPR[e.char + key] || SPR[e.char] || null;
+  if (isBot) return botSprite(e.char, d) || SPR[e.char] || null;
   return spriteOfDir(e.prof, d);
 }
 
 function drawChar(e, isBot, now) {
   const spr = spriteFor(e, isBot);
-  const px = sx(e.rx), py = sy(e.ry);
   const name = isBot ? (e.name || e.char) : e.nick;
+  const ckey = isBot ? 'b:' + e.id : 'p:' + e.nick;
+  /* 잠자는 친구 옮기기 : 고른 친구는 살짝 떠오른다 · 놓은 친구는 톡 튄다 */
+  const isSel = !!(e.sleeping && S.pickSleep && S.sleepSel &&
+    ((!isBot && S.sleepSel.kind === 'p' && S.sleepSel.id === e.nick) ||
+     (isBot && S.sleepSel.kind === 'b' && S.sleepSel.id === e.id)));
+  const lift = (isSel ? 6 + Math.sin(now / 240) * 1.5 : 0) * ZOOM;
+  const bnc = bounceOffset(ckey, now) * ZOOM;
+  const px = sx(e.rx), py0 = sy(e.ry), py = py0 - lift - bnc;
   let h = (spr && spr.h ? spr.h : 196) * ZOOM;
   if (px < -140 || px > VW + 140 || py < -60 || py > VH + 140) {
     hideBubble(e);
@@ -1069,8 +1344,10 @@ function drawChar(e, isBot, now) {
   /* 그림자 */
   g2.fillStyle = 'rgba(24,10,6,.28)';
   g2.beginPath();
-  g2.ellipse(px, py - 1 * ZOOM, Math.max(10, h * 0.24), Math.max(3, h * 0.055), 0, 0, 7);
+  g2.ellipse(px, py0 - 1 * ZOOM, Math.max(10, h * 0.24), Math.max(3, h * 0.055), 0, 0, 7);
   g2.fill();
+  /* 잠자는 친구 옮기기 모드 : 잠든 사람·AI 캐릭터마다 도는 표시 */
+  if (e.sleeping && S.pickSleep) sleeperMark(px, py0, now, isSel);
 
   if (e.sleeping && spr && spr.cv) {
     const sl = sleepCanvas(spr);
@@ -1098,7 +1375,106 @@ function drawChar(e, isBot, now) {
   let label = name;
   if (!isBot && (e.role === 'somi' || e.nick === '이솜')) label = '👑 ' + name;
   if (!isBot && (e.role === 'haku' || e.nick === '하쿠')) label = '🐉 ' + name;
-  e._tagY = tag(px, tagY, label, nameColor(name));
+  e._tagY = S.photoMode ? null : tag(px, tagY, label, nameColor(name));
+}
+
+/* ═══════════ 꾸미기 · 옮기기 시각 피드백 ═══════════ */
+const DROP_MS = 430;
+const dropBounce = new Map();   /* key → 시작 시각 */
+const dropFx = [];              /* { x, y, t0 } : 톡 안착 스파클 */
+function addDropFx(x, y) {
+  dropFx.push({ x, y, t0: performance.now() });
+  while (dropFx.length > 8) dropFx.shift();
+}
+/* 놓았을 때 0 → 위로 솟았다가 제자리로 돌아오는 짧은 탄성 (px) */
+function bounceOffset(key, now) {
+  const t0 = dropBounce.get(key);
+  if (!t0) return 0;
+  const p = (now - t0) / DROP_MS;
+  if (p >= 1 || p < 0) { dropBounce.delete(key); return 0; }
+  return Math.abs(Math.sin(p * Math.PI * 1.6)) * (1 - p) * 6;
+}
+function dropNow(key) { dropBounce.set(key, performance.now()); }
+
+/* 꾸미기 모드 : 옮길 수 있는 가구 테두리를 따라 빙글빙글 도는 빛 · 반짝이 */
+function editRing(g, W, H, now, sel) {
+  const pad = sel ? 3 : 2;
+  const x = -pad, y = -pad, w = W + pad * 2, h = H + pad * 2;
+  g.save();
+  g.strokeStyle = sel ? 'rgba(255,244,178,1)' : 'rgba(255,214,140,.55)';
+  g.lineWidth = sel ? 2.6 : 1.2;
+  g.setLineDash(sel ? [7, 5] : [5, 7]);
+  g.lineDashOffset = -(now / 55) % 12;
+  g.shadowColor = 'rgba(255,208,120,.9)';
+  g.shadowBlur = sel ? 14 : 4;
+  g.strokeRect(x, y, w, h);
+  g.setLineDash([]);
+  /* 테두리를 한 바퀴 도는 반짝이 */
+  const per = 2 * (w + h);
+  const n = sel ? 4 : 2;
+  for (let k = 0; k < n; k++) {
+    let d = ((now / 1000) * per + k * per / n) % per;
+    let bx, by;
+    if (d < w) { bx = x + d; by = y; }
+    else if ((d -= w) < h) { bx = x + w; by = y + d; }
+    else if ((d -= h) < w) { bx = x + w - d; by = y + h; }
+    else { d -= w; bx = x; by = y + h - d; }
+    const tw = 0.5 + 0.5 * Math.sin(now / 140 + k * 1.9);
+    g.fillStyle = 'rgba(255,250,214,' + (0.45 + tw * 0.55).toFixed(2) + ')';
+    const s = 1.5 + tw * 1.7;
+    g.beginPath(); g.arc(bx, by, s, 0, 7); g.fill();
+  }
+  g.restore();
+}
+
+/* 잠자는 친구 옮기기 : 대상 주변에 빙글빙글 도는 표시 */
+function sleeperMark(px, py, now, sel) {
+  const rx = 21 * ZOOM, ry = 7.5 * ZOOM;
+  g2.save();
+  g2.strokeStyle = sel ? 'rgba(255,238,160,.98)' : 'rgba(255,220,140,.55)';
+  g2.lineWidth = sel ? 2.2 : 1.4;
+  g2.setLineDash(sel ? [6, 4] : [4, 6]);
+  g2.lineDashOffset = -(now / 45) % 10;
+  g2.shadowColor = 'rgba(255,208,120,.85)';
+  g2.shadowBlur = sel ? 10 : 4;
+  g2.beginPath(); g2.ellipse(px, py, rx, ry, 0, 0, 7); g2.stroke();
+  g2.setLineDash([]);
+  g2.restore();
+  const n = sel ? 5 : 3;
+  for (let k = 0; k < n; k++) {
+    const a = now / 850 + k * Math.PI * 2 / n;
+    const bx = px + Math.cos(a) * rx, by = py + Math.sin(a) * ry;
+    const tw = 0.5 + 0.5 * Math.sin(now / 120 + k * 2.1);
+    g2.fillStyle = 'rgba(255,248,206,' + (0.35 + tw * 0.6).toFixed(2) + ')';
+    const s = (1.3 + tw * 1.7) * ZOOM;
+    g2.fillRect(bx - s / 2, by - s / 2, s, s);
+  }
+}
+
+/* 톡 안착 스파클 · 링 (월드 좌표) */
+function drawDropFx(now) {
+  for (let i = dropFx.length - 1; i >= 0; i--) {
+    const fx = dropFx[i];
+    const p = (now - fx.t0) / 620;
+    if (p >= 1 || p < 0) { dropFx.splice(i, 1); continue; }
+    const px = sx(fx.x), py = sy(fx.y);
+    g2.save();
+    g2.strokeStyle = 'rgba(255,238,170,' + (0.9 * (1 - p)).toFixed(3) + ')';
+    g2.lineWidth = 0.8 + 2 * (1 - p);
+    g2.beginPath();
+    g2.ellipse(px, py, (7 + p * 32) * ZOOM, (3.5 + p * 13) * ZOOM, 0, 0, 7);
+    g2.stroke();
+    g2.restore();
+    for (let k = 0; k < 6; k++) {
+      const a = k / 6 * Math.PI * 2 + p * 1.2;
+      const bx = px + Math.cos(a) * (9 + p * 28) * ZOOM;
+      const by = py + Math.sin(a) * (4 + p * 12) * ZOOM - p * 9;
+      const al = Math.max(0, 1 - p) * 0.95;
+      g2.fillStyle = 'rgba(255,246,196,' + al.toFixed(3) + ')';
+      const s = (1.6 + (1 - p) * 1.6) * ZOOM;
+      g2.fillRect(bx - s / 2, by - s / 2, s, s);
+    }
+  }
 }
 
 const tagBoxes = [];
@@ -1217,27 +1593,53 @@ function chatLine(nick, txt, ts) {
     ' <span style="color:#7a5a44;font-size:9px">' + hh + ':' + mm + '</span>';
   return d;
 }
+function dayKey(ts) { const t = new Date(ts || Date.now()); return t.getFullYear() + '-' + (t.getMonth() + 1) + '-' + t.getDate(); }
+function dayLabel(ts) { const t = new Date(ts || Date.now()); return t.getFullYear() + '년 ' + (t.getMonth() + 1) + '월 ' + t.getDate() + '일'; }
+function dateSep(ts) {
+  const d = document.createElement('div');
+  d.className = 'dsep';
+  d.dataset.day = dayKey(ts);
+  d.textContent = dayLabel(ts);
+  return d;
+}
+/* 날짜 구분선은 하루에 한 번만 */
+function appendTo(box, el, ts) {
+  if (box.dataset.day !== dayKey(ts)) { box.appendChild(dateSep(ts)); box.dataset.day = dayKey(ts); }
+  box.appendChild(el);
+}
+/* 채팅창이 고정 높이라도, 손으로 위로 올려 과거 글을 볼 때는 강제로 내리지 않는다 */
+['#log', '#chatFullLog'].forEach((sel) => {
+  const el = $(sel);
+  if (!el) return;
+  el.addEventListener('scroll', () => {
+    el.dataset.stuck = el.scrollHeight - el.scrollTop - el.clientHeight < 42 ? '1' : '0';
+  });
+});
 function appendChat(nick, txt, ts) {
   const log = $('#log');
   const ph = document.getElementById('ph');
   if (ph) ph.remove();
-  log.appendChild(chatLine(nick, txt, ts));
+  const stick = log.dataset.stuck !== '0';
+  appendTo(log, chatLine(nick, txt, ts), ts);
   trimLog();
-  log.scrollTop = log.scrollHeight;
+  if (stick) log.scrollTop = log.scrollHeight;
   /* 전체 채팅이 열려 있으면 거기에도 이어 붙인다 */
   if ($('#chatFull').classList.contains('open')) {
     const full = $('#chatFullLog');
-    full.appendChild(chatLine(nick, txt, ts));
+    const st2 = full.dataset.stuck !== '0';
+    appendTo(full, chatLine(nick, txt, ts), ts);
     while (full.children.length > 260) full.removeChild(full.firstChild);
-    full.scrollTop = full.scrollHeight;
+    if (st2) full.scrollTop = full.scrollHeight;
   }
 }
 function renderChatFull() {
   const box = $('#chatFullLog');
   box.innerHTML = '';
-  (S.chat || []).forEach((m) => box.appendChild(chatLine(m.nick, m.txt, m.ts)));
+  delete box.dataset.day;
+  (S.chat || []).forEach((m) => appendTo(box, chatLine(m.nick, m.txt, m.ts), m.ts));
   while (box.children.length > 260) box.removeChild(box.firstChild);
   box.scrollTop = box.scrollHeight;
+  box.dataset.stuck = '1';
 }
 function openChatFull() {
   renderChatFull();
@@ -1286,17 +1688,22 @@ function sys(txt) {
   const d = document.createElement('div');
   d.className = 'ln sys';
   d.textContent = '· ' + txt;
-  log.appendChild(d);
+  const stick = log.dataset.stuck !== '0';
+  appendTo(log, d, Date.now());
   trimLog();
-  log.scrollTop = log.scrollHeight;
+  if (stick) log.scrollTop = log.scrollHeight;
 }
 function trimLog() {
   const log = $('#log');
   while (log.children.length > 90) log.removeChild(log.firstChild);
 }
 function renderChat() {
-  $('#log').innerHTML = '';
+  const log = $('#log');
+  log.innerHTML = '';
+  delete log.dataset.day;
   (S.chat || []).forEach((m) => appendChat(m.nick, m.txt, m.ts));
+  log.scrollTop = log.scrollHeight;
+  log.dataset.stuck = '1';
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function sendChat() {
@@ -1321,11 +1728,7 @@ document.querySelectorAll('.emo').forEach((b) => {
 let chatFolded = false;
 $('#chatFold').addEventListener('click', () => {
   chatFolded = !chatFolded;
-  $('#chatPanel').style.flexBasis = chatFolded ? '28px' : '208px';
-  $('#log').classList.toggle('hidden', chatFolded);
-  $('#inputRow').classList.toggle('hidden', chatFolded);
-  $('#emoRow').classList.toggle('hidden', chatFolded);
-  $('#chatPad').classList.toggle('hidden', chatFolded);
+  $('#chatPanel').classList.toggle('folded', chatFolded);
   $('#chatFold').textContent = chatFolded ? '펴기' : '접기';
   setTimeout(resize, 60);
 });
@@ -1341,7 +1744,11 @@ function updateCounts() {
   $('#cAi').textContent = ai;
 }
 function paintStars() {
-  $('#myStars').textContent = S.myStars || 0;
+  const el = $('#myStars');
+  if (el) el.textContent = String(S.myStars || 0);
+  const os = $('#outStars');
+  if (os) os.textContent = String(S.myStars || 0);
+  checkSecrets();
 }
 function toast(txt) {
   const wrap = $('#toast');
@@ -1359,22 +1766,29 @@ function applyRole() {
   const role = S.role || '';
   const isSomi = role === 'somi';
   const isHaku = role === 'haku';
+  const isAi = role === 'ai';
   const admin = isSomi || isHaku;
   const show = (sel, on) => { const el = $(sel); if (el) el.classList.toggle('hidden', !on); };
-  /* 하단 최근 채팅 오른쪽 끝 세로 1열 — 화면을 가리던 위쪽 도구 줄은 없앴다 */
-  show('#btnChar', true);
-  show('#btnRank', true);
-  show('#btnNotes', true);
-  show('#btnInvite', admin);
-  show('#btnDeco', admin);
-  show('#btnTicket', admin);
-  show('#btnKick', admin);
-  show('#btnAdmin', isHaku);
-  $('#inviteField').classList.remove('hidden');
+  /* 하단 도구 6개 가로 바 : [✨ 스킬] 하나로 통합 (AI 방문객은 도구를 쓰지 않아요) */
+  const toolsEl = $('#tools');
+  if (toolsEl) toolsEl.classList.toggle('hidden', isAi);
+  show('#btnChar', !isAi);
+  show('#btnRank', !isAi);
+  show('#btnNotes', !isAi);
+  show('#btnSkill', !isAi && (S.skills || []).length > 0);
+  show('#btnOut', !isAi);
+  show('#btnPhoto', !isAi);
+  show('#btnInvite', false);
+  show('#btnDeco', false);
+  show('#btnTicket', false);
+  show('#btnKick', false);
+  show('#btnAdmin', false);
+  if ($('#inviteField')) $('#inviteField').classList.remove('hidden');
   if (!admin && S.edit) setEdit(false);
   buildInvite();
   buildDojo();
   renderTickets();
+  buildSkills();
 }
 
 /* ═══════════ 내 캐릭터 · 캐릭터 변경 · 탈퇴 ═══════════ */
@@ -1430,16 +1844,21 @@ function openAdmin() {
   send({ t: 'admin_users' });
   send({ t: 'admin_bots' });
   send({ t: 'admin_invites' });
+  send({ t: 'skill_list' });
 }
 let adminTab = 'stars';
 function setAdminTab(t) {
   adminTab = t;
   document.querySelectorAll('#admin .tabs button').forEach((b) => b.classList.toggle('sel', b.dataset.atab === t));
-  $('#atab-stars').classList.toggle('hidden', t !== 'stars');
-  $('#atab-users').classList.toggle('hidden', t !== 'users');
-  $('#atab-bots').classList.toggle('hidden', t !== 'bots');
-  $('#atab-invites').classList.toggle('hidden', t !== 'invites');
-  $('#atab-new').classList.toggle('hidden', t !== 'new');
+  ['stars', 'starctl', 'users', 'skills', 'bots', 'invites', 'tut', 'new'].forEach((k) => {
+    const el = $('#atab-' + k);
+    if (el) el.classList.toggle('hidden', t !== k);
+  });
+  if (t === 'skills') {
+    renderSkillAdmin();
+    if (!S.skillMatrix) send({ t: 'skill_list' });
+  }
+  if (t === 'tut') renderTutAdmin();
 }
 function smallBtn(txt, fn, danger) {
   const b = document.createElement('button');
@@ -1545,7 +1964,7 @@ function renderAdminBots() {
   });
 }
 /* ── 하쿠 : 사진으로 새 소환 캐릭터 만들기 ── */
-let newCut = null, newFacing = 'right', newCutL = null, newCutR = null;
+let newCut = null, newFacing = 'right', newCutL = null, newCutR = null, newCutB = null;
 function paintNewPrev() {
   const cv = $('#newPrev');
   if (!cv) return;
@@ -1565,6 +1984,7 @@ $('#newImgBtn').addEventListener('click', () => $('#newImgIn').click());
 $('#newFrontBtn').addEventListener('click', () => $('#newImgIn').click());
 $('#newLeftBtn').addEventListener('click', () => $('#newLeftIn').click());
 $('#newRightBtn').addEventListener('click', () => $('#newRightIn').click());
+$('#newBackBtn').addEventListener('click', () => $('#newBackIn').click());
 async function handleNewImg(file, which) {
   try {
     const img = await loadImgFile(file);
@@ -1572,9 +1992,10 @@ async function handleNewImg(file, which) {
     if ($('#newDot').checked) cv = dotify(cv);
     if (which === 'left') newCutL = cv;
     else if (which === 'right') newCutR = cv;
+    else if (which === 'back') newCutB = cv;
     else newCut = cv;
     paintNewPrev();
-    const label = which === 'left' ? '왼쪽면' : which === 'right' ? '오른쪽면' : '앞면';
+    const label = which === 'left' ? '왼쪽면' : which === 'right' ? '오른쪽면' : which === 'back' ? '뒷면' : '앞면';
     $('#newCharMsg').textContent = label + '을 넣었어요. 이름과 별을 정해 주세요';
   } catch (err) {
     $('#newCharMsg').textContent = '사진을 읽지 못했어요. 다른 사진으로 해 주세요.';
@@ -1583,13 +2004,14 @@ async function handleNewImg(file, which) {
 $('#newImgIn').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; if (f) handleNewImg(f, 'front'); });
 $('#newLeftIn').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; if (f) handleNewImg(f, 'left'); });
 $('#newRightIn').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; if (f) handleNewImg(f, 'right'); });
+$('#newBackIn').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; if (f) handleNewImg(f, 'back'); });
 $('#newMulti').addEventListener('change', () => {
   const on = $('#newMulti').checked;
   $('#newViews').classList.toggle('hidden', !on);
   $('#newImgBtn').classList.toggle('hidden', on);
   const faceRow = document.querySelector('#atab-new .facing');
   if (faceRow) faceRow.classList.toggle('hidden', on);
-  $('#newCharMsg').textContent = on ? '앞면·왼쪽면·오른쪽면을 각각 넣어 주세요' : '';
+  $('#newCharMsg').textContent = on ? '앞면·뒷면·왼쪽면·오른쪽면을 각각 넣어 주세요' : '';
 });
 $('#newDot').addEventListener('change', () => {
   $('#newCharMsg').textContent = $('#newDot').checked ? '2D 도트 필터를 켰어요' : '';
@@ -1605,13 +2027,14 @@ $('#newCharAdd').addEventListener('click', () => {
   const scale = clamp((Number($('#newScale').value) || 100) / 100, 0.5, 2);
   const msg = { t: 'char_add', name, cost, img: newCut.toDataURL('image/png'), facing: newFacing, scale };
   if ($('#newMulti').checked) {
+    if (newCutB) msg.back = newCutB.toDataURL('image/png');
     if (newCutL) msg.left = newCutL.toDataURL('image/png');
     if (newCutR) msg.right = newCutR.toDataURL('image/png');
     msg.facing = 'right';
   }
   send(msg);
   $('#newCharName').value = '';
-  newCut = null; newCutL = null; newCutR = null;
+  newCut = null; newCutL = null; newCutR = null; newCutB = null;
   paintNewPrev();
   $('#newCharMsg').textContent = '추가했어요. [✨ 친구 초대하기] 카드에 나타나요';
   toast(name + ' 캐릭터를 추가했어요');
@@ -1644,6 +2067,7 @@ function registerCharSprites() {
     reg(c.art, c.img, multi);
     reg(c.art + '|L', c.left || c.img, multi);
     reg(c.art + '|R', c.right || c.img, multi);
+    if (c.back) reg(c.art + '|U', c.back, true);
   });
 }
 
@@ -1771,17 +2195,20 @@ $('#newAdd').addEventListener('click', () => {
 });
 $('#dojoClose').addEventListener('click', () => $('#dojo').classList.add('hidden'));
 
-/* ═══════════ 친구 초대 (이솜·하쿠) ═══════════ */
+/* ═══════════ 초대하기 슬라이드 : 사람초대 → AI 아스라다 → AI 건빵이 → 원작 캐릭터 ═══════════ */
 function buildInvite() {
   const row = $('#inviteRow');
   if (!row) return;
   row.innerHTML = '';
+  row.appendChild(personInviteCard());
+  ['asrarada', 'gunppang'].forEach((ai) => row.appendChild(aiInviteCard(ai)));
   (S.chars || []).forEach((c) => {
     const s = SPR[c.art];
     if (!s) return;
     const card = document.createElement('div');
     card.className = 'icard';
     card.dataset.char = c.id;
+    card.dataset.kind = 'char';
     const cv = mk(s.w, s.h);
     cv.getContext('2d').drawImage(s.img, 0, 0, s.w, s.h);
     card.appendChild(cv);
@@ -1800,18 +2227,68 @@ function buildInvite() {
   });
   refreshInviteCards();
 }
+function personInviteCard() {
+  const card = document.createElement('div');
+  card.className = 'icard';
+  card.dataset.kind = 'person';
+  card.style.flexBasis = '124px';
+  const big = document.createElement('div');
+  big.style.cssText = 'font-size:34px;line-height:1.1;margin:6px 0 2px';
+  big.textContent = '🎟️';
+  card.appendChild(big);
+  const b = document.createElement('b'); b.textContent = '사람 초대'; card.appendChild(b);
+  const i = document.createElement('i'); i.textContent = '기차 티켓 초대장'; card.appendChild(i);
+  const btn = document.createElement('button');
+  btn.textContent = '초대장 열기';
+  btn.addEventListener('click', () => { closeInviteSlide(); openTickets(); });
+  card.appendChild(btn);
+  return card;
+}
+function aiInviteCard(ai) {
+  const meta = (S.meta && S.meta.aiChars && S.meta.aiChars[ai]) || { name: ai === 'asrarada' ? '아스라다' : '건빵이', desc: '' };
+  const card = document.createElement('div');
+  card.className = 'icard';
+  card.dataset.kind = 'ai';
+  card.dataset.ai = ai;
+  const s = SPR[ai];
+  if (s) {
+    const cv = mk(s.w, s.h);
+    cv.getContext('2d').drawImage(s.img, 0, 0, s.w, s.h);
+    card.appendChild(cv);
+  }
+  const b = document.createElement('b'); b.textContent = meta.name; card.appendChild(b);
+  const i = document.createElement('i'); i.textContent = 'AI · 10분 방문'; card.appendChild(i);
+  const btn = document.createElement('button');
+  btn.textContent = '예약';
+  btn.addEventListener('click', () => { closeInviteSlide(); openAiReserve(ai); });
+  card.appendChild(btn);
+  return card;
+}
+function openInviteSlide(part) {
+  buildInvite();
+  $('#invite').classList.add('open');
+  const row = $('#inviteRow');
+  setTimeout(() => {
+    if (!row) return;
+    const first = part === 'ai' ? row.querySelector('[data-kind="ai"]') : part === 'chars' ? row.querySelector('[data-kind="char"]') : row.firstElementChild;
+    if (first) row.scrollTo({ left: first.offsetLeft - 12, behavior: 'smooth' });
+  }, 60);
+}
+function closeInviteSlide() { $('#invite').classList.remove('open'); }
 function refreshInviteCards() {
   const row = $('#inviteRow');
   if (!row) return;
   const cards = [...row.children];
   const state = cards.map((card) => {
+    if (!card.dataset.char) return { card, on: null };
     const c = (S.chars || []).find((x) => x.id === card.dataset.char);
-    const on = c && [...S.bots.values()].find((b) => b.char === c.art && b.mode === 'invite');
+    const on = c ? [...S.bots.values()].find((b) => b.char === c.art && b.mode === 'invite') : null;
     return { card, on };
   });
   state.sort((a, b) => (a.on ? 1 : 0) - (b.on ? 1 : 0));
   state.forEach(({ card, on }) => {
     row.appendChild(card);
+    if (!card.dataset.char) return;
     card.classList.toggle('done', !!on);
     const btn = card.querySelector('button');
     btn.textContent = on ? '소환됨' : '소환';
@@ -1822,10 +2299,7 @@ $('#btnInvite').addEventListener('click', () => {
   const open = $('#invite').classList.toggle('open');
   $('#btnInvite').classList.toggle('on', open);
 });
-$('#inviteClose').addEventListener('click', () => {
-  $('#invite').classList.remove('open');
-  $('#btnInvite').classList.remove('on');
-});
+$('#inviteClose').addEventListener('click', closeInviteSlide);
 
 /* ═══════════ 초대장 (기차 티켓) ═══════════ */
 function inviteLink(code) { return location.origin + '/?invite=' + code; }
@@ -1855,23 +2329,76 @@ function renderTickets() {
       (inv.used || inv.revoked ? '<div class="stamp">' + (inv.used ? 'USED' : 'VOID') + '</div>' : '');
     const acts = document.createElement('div');
     acts.className = 'acts';
-    const copy = document.createElement('button');
-    copy.textContent = '🔗 링크 복사';
-    copy.addEventListener('click', () => { copyText(inviteLink(inv.code)); toast('초대 링크를 복사했어요'); });
-    acts.appendChild(copy);
+    acts.appendChild(ticketShareBtn(inv, 'kakao'));
+    acts.appendChild(ticketShareBtn(inv, 'sms'));
+    acts.appendChild(ticketShareBtn(inv, 'copy'));
+    d.appendChild(acts);
     if (!inv.used && !inv.revoked) {
+      const acts2 = document.createElement('div');
+      acts2.className = 'acts';
       const rev = document.createElement('button');
       rev.textContent = '🧺 회수 (별 환불)';
       rev.addEventListener('click', () => send({ t: 'invite_revoke', code: inv.code }));
-      acts.appendChild(rev);
+      acts2.appendChild(rev);
+      d.appendChild(acts2);
     }
-    d.appendChild(acts);
     box.appendChild(d);
   });
+  /* 하쿠는 솜이가 만든 초대장도 볼 수 있다 (하쿠가 만든 초대장은 솜이에게 보이지 않음) */
+  if (S.role === 'haku') {
+    const others = (S.adminInvites || []).filter((i) => i.by !== (S.me && S.me.nick) && !i.used && !i.revoked);
+    if (others.length) {
+      const h = document.createElement('p');
+      h.className = 'modalSub';
+      h.style.margin = '10px 0 6px';
+      h.textContent = '다른 사람이 만든 초대장 (하쿠는 회수할 수 있어요)';
+      box.appendChild(h);
+      others.forEach((inv) => {
+        const d = document.createElement('div');
+        d.className = 'li';
+        d.innerHTML = '<span class="nm">' + esc(inv.code) + ' · ' + esc(inv.by || '?') + '</span><span class="zz">사용 전</span>';
+        d.appendChild(smallBtn('회수', () => send({ t: 'invite_revoke', code: inv.code }), true));
+        box.appendChild(d);
+      });
+    }
+  }
   $('#ticketCost').textContent = String((S.meta && S.meta.starRules && S.meta.starRules.inviteCost) || 5);
   $('#ticketCost2').textContent = String((S.meta && S.meta.starRules && S.meta.starRules.inviteCost) || 5);
 }
-$('#btnTicket').addEventListener('click', () => { renderTickets(); $('#ticket').classList.remove('hidden'); });
+function ticketShareBtn(inv, kind) {
+  const b = document.createElement('button');
+  const link = inviteLink(inv.code);
+  const text = '🏮 솜이 아지트 초대장\n기차 티켓 코드: ' + inv.code + '\n' + link;
+  if (kind === 'kakao') {
+    b.textContent = '💬 카톡';
+    b.addEventListener('click', async () => {
+      if (navigator.share) {
+        try { await navigator.share({ title: '🏮 솜이 아지트 초대장', text }); toast('카톡으로 보냈어요'); return; } catch (e) {}
+      }
+      const ok = copyText(text);
+      toast(ok ? '복사했어요. 카톡에 붙여 넣어 주세요' : '복사하지 못했어요. 링크를 길게 눌러 복사해 주세요');
+    });
+  } else if (kind === 'sms') {
+    b.textContent = '✉️ 문자';
+    b.addEventListener('click', () => { location.href = 'sms:?&body=' + encodeURIComponent(text); });
+  } else {
+    b.textContent = '🔗 링크 복사';
+    b.addEventListener('click', () => {
+      const ok = copyText(link);
+      toast(ok ? '초대 링크를 복사했어요' : '복사하지 못했어요. 링크를 길게 눌러 복사해 주세요');
+      const el = document.createElement('div');
+      el.style.cssText = 'font-size:9.5px;color:#7a4a24;word-break:break-all;margin-top:3px';
+      el.textContent = link;
+      b.parentNode.parentNode.appendChild(el);
+    });
+  }
+  return b;
+}
+function openTickets() {
+  renderTickets();
+  if (S.role === 'haku') send({ t: 'admin_invites' });
+  $('#ticket').classList.remove('hidden');
+}
 $('#ticketClose').addEventListener('click', () => $('#ticket').classList.add('hidden'));
 $('#ticketNew').addEventListener('click', () => send({ t: 'invite_new' }));
 
@@ -1899,13 +2426,33 @@ function buildDecoBar() {
     });
     row.appendChild(b);
   });
+  /* 비밀 가구 : 별을 모으면 열린다 */
+  SECRET_FURN.forEach((sf) => {
+    if (!FURN[sf.type]) return;
+    const on = S.myStars >= sf.need;
+    const b = document.createElement('button');
+    b.className = 'fchip' + (on ? '' : ' locked');
+    b.textContent = (on ? '🔓 ' : '🔒 ') + sf.label + ' (★' + sf.need + ')';
+    if (on) {
+      b.addEventListener('click', () => {
+        const wx = clamp(S.cam.x + VW / ZOOM / 2, WORLD.minX, WORLD.maxX);
+        const wy = clamp(S.cam.y + VH / ZOOM * 0.62, WORLD.minY + 40, WORLD.maxY);
+        const spot = walkable(wx, wy) ? { x: wx, y: wy } : findSpot(wx, wy);
+        send({ t: 'furn_add', type: sf.type, x: Math.round(spot.x), y: Math.round(spot.y) });
+      });
+    } else {
+      b.addEventListener('click', () => toast('별을 ' + sf.need + '개 모으면 열리는 비밀 가구예요'));
+    }
+    row.appendChild(b);
+  });
 }
 function setEdit(on) {
   S.edit = on;
   S.sel = null;
   if (S.drag) endDrag();
   $('#decoBar').classList.toggle('hidden', !on);
-  $('#pad').classList.toggle('hidden', on);
+  const padEl = $('#pad') || $('#joy');
+  if (padEl) padEl.classList.toggle('hidden', on);
   $('#btnDeco').classList.toggle('on', on);
   const dlab = $('#btnDeco').querySelector('b');
   if (dlab) dlab.textContent = on ? '꾸미기중' : '꾸미기';
@@ -1936,7 +2483,7 @@ const BGM = {
     if (!AC) return;
     this.ac = new AC();
     this.master = this.ac.createGain();
-    this.master.gain.value = (S.muted ? 0 : S.vol) * 0.42;
+    this.master.gain.value = volGain();
     /* 앰비언트 멜로디는 전용 gain 을 거친다 — 업로드 음악이 나오면 이 gain 을 0 으로 끊는다 */
     this.amb = this.ac.createGain();
     this.amb.gain.value = 1;
@@ -2030,8 +2577,8 @@ const BGM = {
   },
   setVolume(v) {
     S.vol = v;
-    if (this.master) this.master.gain.value = (S.muted ? 0 : v) * 0.42;
-    if (this.audio) this.audio.volume = S.muted ? 0 : v;
+    if (this.master) this.master.gain.value = volGain();
+    if (this.audio) this.audio.volume = volAudio();
   },
   /* 업로드 BGM : <audio> 한 갈래로만 재생한다 (WebAudio 디코딩·앰비언트와 절대 겹치지 않게) */
   async loadCustom(ver) {
@@ -2054,7 +2601,7 @@ const BGM = {
       this.audio.src = '/api/bgm?v=' + v;
       this.audio.load();
     }
-    this.audio.volume = S.muted ? 0 : S.vol;
+    this.audio.volume = volAudio();
     try {
       const p = this.audio.play();
       if (p && p.catch) p.catch(() => {});
@@ -2095,44 +2642,51 @@ const SFX = {
   }
 };
 
-/* ═══════════ 볼륨 팝업 ═══════════ */
+/* ═══════════ 볼륨 팝업 : 10단계 좌우 버튼 (최대여도 크지 않게 상한을 낮춤) ═══════════ */
+function volGain() { return (S.muted ? 0 : S.volLv / 10) * 0.18; }
+function volAudio() { return (S.muted ? 0 : S.volLv / 10) * 0.35; }
 function paintVolume() {
-  const v = Math.round(S.vol * 100);
-  $('#volBig').value = String(v);
-  $('#volVal').textContent = S.muted ? '음소거' : String(v);
-  $('#volBtn').textContent = (S.muted || S.vol <= 0.005) ? '🔇 볼륨조절' : S.vol < 0.34 ? '🔉 볼륨조절' : '🔊 볼륨조절';
-  document.querySelectorAll('#volQuick button').forEach((b) => {
-    const bv = Number(b.dataset.v);
-    b.classList.toggle('on', bv === 0 ? S.muted : Math.abs(bv / 100 - S.vol) < 0.06 && !S.muted);
-  });
+  const lv = S.muted ? 0 : S.volLv;
+  const val = $('#volVal');
+  if (val) val.innerHTML = String(lv) + '<span>/10</span>';
+  const bar = $('#volBar');
+  if (bar) {
+    if (bar.children.length !== 10) { bar.innerHTML = ''; for (let i = 0; i < 10; i++) bar.appendChild(document.createElement('i')); }
+    [...bar.children].forEach((el, i) => el.classList.toggle('on', i < lv));
+  }
+  $('#volBtn').textContent = S.muted ? '🔇 볼륨조절' : S.volLv <= 3 ? '🔉 볼륨조절' : S.volLv <= 7 ? '🔊 볼륨조절' : '🔊 볼륨조절';
 }
 (function initVolume() {
-  let v = 0.55;
-  try { const s = localStorage.getItem('somi.vol'); if (s !== null) v = clamp(parseFloat(s), 0, 1); } catch (e) {}
-  S.vol = isNaN(v) ? 0.55 : v;
-  S.muted = S.vol <= 0.005;
+  let lv = 4;
+  try {
+    const s = localStorage.getItem('somi.volLv');
+    if (s !== null) lv = parseInt(s, 10);
+    else {
+      const old = localStorage.getItem('somi.vol');
+      if (old !== null) lv = Math.round(clamp(parseFloat(old), 0, 1) * 10);
+    }
+  } catch (e) {}
+  S.volLv = isNaN(lv) ? 4 : clamp(lv, 0, 10);
+  S.muted = S.volLv <= 0;
+  if (S.volLv <= 0) S.volLv = 4;
+  S.vol = S.volLv / 10;
   paintVolume();
 })();
-function setVolume(v, muted) {
-  S.vol = clamp(v, 0, 1);
-  if (muted === undefined) S.muted = S.vol <= 0.005;
-  else S.muted = muted;
+function setVolume(lv, muted) {
+  if (lv !== undefined) S.volLv = clamp(Math.round(lv), 1, 10);
+  S.muted = muted === undefined ? false : !!muted;
+  S.vol = S.volLv / 10;
   BGM.setVolume(S.vol);
   paintVolume();
-  try { localStorage.setItem('somi.vol', String(S.vol)); } catch (e) {}
+  try { localStorage.setItem('somi.volLv', String(S.volLv)); } catch (e) {}
   BGM.unlock();
   if (!S.muted) BGM.start();
 }
 $('#volBtn').addEventListener('click', () => { paintVolume(); $('#volPop').classList.remove('hidden'); });
 $('#volClose').addEventListener('click', () => $('#volPop').classList.add('hidden'));
-$('#volBig').addEventListener('input', (e) => setVolume(parseInt(e.target.value, 10) / 100));
-document.querySelectorAll('#volQuick button').forEach((b) => {
-  b.addEventListener('click', () => {
-    const v = Number(b.dataset.v);
-    if (v === 0) setVolume(0, true);
-    else setVolume(v / 100, false);
-  });
-});
+if ($('#volDown')) $('#volDown').addEventListener('click', () => setVolume(S.muted ? 1 : S.volLv - 1, false));
+if ($('#volUp')) $('#volUp').addEventListener('click', () => setVolume(S.muted ? 1 : S.volLv + 1, false));
+if ($('#volMute')) $('#volMute').addEventListener('click', () => setVolume(S.volLv, !S.muted));
 
 /* ═══════════ BGM 업로드 (하쿠) ═══════════ */
 $('#bgmFile').addEventListener('change', async (e) => {
@@ -2160,7 +2714,7 @@ function readProfile() {
 function writeProfile(nick, pw) {
   try { localStorage.setItem('somi.profile', JSON.stringify({ nick, pw })); } catch (e) {}
 }
-function hideScreens() { $('#login').classList.add('hidden'); $('#create').classList.add('hidden'); $('#claim').classList.add('hidden'); }
+function hideScreens() { $('#login').classList.add('hidden'); $('#create').classList.add('hidden'); $('#claim').classList.add('hidden'); if ($('#join')) $('#join').classList.add('hidden'); }
 function loginErr(t) { $('#lErr').textContent = t; }
 function createErr(t) { $('#crErr').textContent = t; }
 
@@ -2179,25 +2733,25 @@ $('#lGo').addEventListener('click', () => {
   connect(nick, pw);
 });
 $('#lInvite').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase(); });
+/* 4자리 숫자 비밀번호: 숫자 외 문자는 즉시 제거 */
+for (const pid of ['lPw', 'jPw', 'jPw2']) {
+  const pel = $('#' + pid);
+  if (pel) pel.addEventListener('input', () => {
+    const v = pel.value.replace(/\D/g, '').slice(0, 4);
+    if (pel.value !== v) pel.value = v;
+  });
+}
 $('#lPw').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#lGo').click(); });
 $('#lInvite').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#lGo').click(); });
 $('#claimYes').addEventListener('click', () => {
   S.claimSomi = 1;
-  S.pending.nick = '이솜';
   $('#claim').classList.add('hidden');
-  showCreate();
+  openJoin({ somi: true });
 });
 $('#claimNo').addEventListener('click', () => {
   S.claimSomi = 0;
   $('#claim').classList.add('hidden');
-  if (S.pending.nick === '이솜') {
-    S.pending.nick = '';
-    $('#lNick').value = '';
-    $('#login').classList.remove('hidden');
-    loginErr('주인공이 아니라면 다른 닉네임으로 들어와 주세요.');
-    return;
-  }
-  showCreate();
+  openJoin();
 });
 
 /* 랜덤 조합 */
@@ -2408,7 +2962,7 @@ function cutout(img) {
   oc.putImageData(od, 0, 0);
   return out;
 }
-let cutCanvas = null, cutLeft = null, cutRight = null;
+let cutCanvas = null, cutLeft = null, cutRight = null, cutBackCv = null;
 async function handleCutFile(file, which) {
   try {
     const img = await loadImgFile(file);
@@ -2416,9 +2970,10 @@ async function handleCutFile(file, which) {
     if ($('#cutDot').checked) cv = dotify(cv);
     if (which === 'left') cutLeft = cv;
     else if (which === 'right') cutRight = cv;
+    else if (which === 'back') cutBackCv = cv;
     else cutCanvas = cv;
     paintFacing();
-    const label = which === 'left' ? '왼쪽면' : which === 'right' ? '오른쪽면' : '앞면';
+    const label = which === 'left' ? '왼쪽면' : which === 'right' ? '오른쪽면' : which === 'back' ? '뒷면' : '앞면';
     $('#cutMsg').textContent = '[캐릭터이미지] ' + label + '으로 만들었어요' + ($('#cutDot').checked ? ' (2D 도트 필터)' : '');
   } catch (e) {
     $('#cutMsg').textContent = '[캐릭터이미지]를 읽지 못했어요.';
@@ -2428,15 +2983,17 @@ $('#cutBtn').addEventListener('click', () => $('#cutIn').click());
 $('#cutFrontBtn').addEventListener('click', () => $('#cutIn').click());
 $('#cutLeftBtn').addEventListener('click', () => $('#cutLeftIn').click());
 $('#cutRightBtn').addEventListener('click', () => $('#cutRightIn').click());
+$('#cutBackBtn').addEventListener('click', () => $('#cutBackIn').click());
 $('#cutIn').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) handleCutFile(f, 'front'); });
 $('#cutLeftIn').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) handleCutFile(f, 'left'); });
 $('#cutRightIn').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) handleCutFile(f, 'right'); });
+$('#cutBackIn').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) handleCutFile(f, 'back'); });
 $('#cutMulti').addEventListener('change', () => {
   const on = $('#cutMulti').checked;
   $('#cutViews').classList.toggle('hidden', !on);
   $('#cutFacing').classList.toggle('hidden', on);
   $('#cutBtn').classList.toggle('hidden', on);
-  $('#cutMsg').textContent = on ? '앞면·왼쪽면·오른쪽면을 각각 넣어 주세요' : '';
+  $('#cutMsg').textContent = on ? '앞면·뒷면·왼쪽면·오른쪽면을 각각 넣어 주세요' : '';
 });
 $('#cutDot').addEventListener('change', () => {
   $('#cutMsg').textContent = $('#cutDot').checked ? '2D 도트 필터를 켰어요 — 다시 넣으면 도트로 바뀌어요' : '';
@@ -2466,6 +3023,7 @@ $('#faceL').addEventListener('click', () => { facing = 'left'; paintFacing(); })
 function showCreate() {
   $('#login').classList.add('hidden');
   $('#claim').classList.add('hidden');
+  if ($('#join')) $('#join').classList.add('hidden');
   $('#create').classList.remove('hidden');
   $('#crWho').textContent = (S.claimSomi ? '👑 이솜' : S.pending.nick) + ' 의 캐릭터';
   $('#lErr').textContent = '';
@@ -2491,6 +3049,7 @@ $('#crGo').addEventListener('click', () => {
     if (!cutCanvas) return createErr('[캐릭터이미지]를 먼저 넣어 주세요.');
     prof = { kind: 'cut', img: cutCanvas.toDataURL('image/png'), facing };
     if ($('#cutMulti').checked) {
+      if (cutBackCv) prof.back = cutBackCv.toDataURL('image/png');
       if (cutLeft) prof.left = cutLeft.toDataURL('image/png');
       if (cutRight) prof.right = cutRight.toDataURL('image/png');
       prof.facing = 'right';
@@ -2528,7 +3087,7 @@ $('#logout').addEventListener('click', () => {
 function shareText() {
   const nick = (S.me && S.me.nick) || S.pending.nick;
   const pw = (readProfile() && readProfile().pw) || S.pending.pw;
-  return '🏮 이솜이 아지트\n닉네임: ' + nick + '\n비밀번호: ' + pw + '\n아지트 주소: ' + location.origin + '/';
+  return '🏮 솜이 아지트\n닉네임: ' + nick + '\n비밀번호: ' + pw + '\n아지트 주소: ' + location.origin + '/';
 }
 function showShare() {
   const nick = (S.me && S.me.nick) || S.pending.nick;
@@ -2544,7 +3103,7 @@ $('#shareGo').addEventListener('click', async () => {
   const text = shareText();
   if (navigator.share) {
     try {
-      await navigator.share({ title: '🏮 이솜이 아지트', text });
+      await navigator.share({ title: '🏮 솜이 아지트', text });
       $('#shareMsg').textContent = '보냈어요!';
       return;
     } catch (e) { /* 취소·미지원 → 복사 안내 */ }
@@ -2555,20 +3114,33 @@ $('#shareGo').addEventListener('click', async () => {
 $('#shareCopy').addEventListener('click', () => { copyText(shareText()); $('#shareMsg').textContent = '복사했어요. 카톡 나와의 채팅에 붙여 넣어 주세요.'; });
 $('#shareClose').addEventListener('click', () => $('#share').classList.add('hidden'));
 function copyText(txt) {
+  let ok = false;
   try {
-    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(txt).catch(() => fallbackCopy(txt)); return; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).catch(() => fallbackCopy(txt));
+      return true;
+    }
   } catch (e) {}
-  fallbackCopy(txt);
+  ok = fallbackCopy(txt);
+  return ok;
 }
 function fallbackCopy(txt) {
   const ta = document.createElement('textarea');
   ta.value = txt;
-  ta.style.position = 'fixed';
-  ta.style.opacity = '0';
+  ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0.01;border:0;padding:0';
   document.body.appendChild(ta);
+  ta.focus();
   ta.select();
-  try { document.execCommand('copy'); } catch (e) {}
+  try { ta.setSelectionRange(0, txt.length); } catch (e) {}
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) {}
   ta.remove();
+  if (!ok) {
+    /* 최후 수단 : 사용자가 길게 눌러 복사할 수 있게 보여 준다 */
+    try { window.prompt('아래 링크를 길게 눌러 복사해 주세요', txt); } catch (e) {}
+  }
+  return ok;
 }
 
 /* ═══════════ 쪽지판 · 순위 · 강퇴 ═══════════ */
@@ -2707,6 +3279,988 @@ function drawLoginArt() {
   x.fillStyle = '#2b1b12'; x.fillRect(lx - 3, ly - 11, 6, 3); x.fillRect(lx - 3, ly + 8, 6, 3);
 }
 
+/* ═══════════════════════ v5 : 가입 · 스킬 · 초대 · AI · 나만의 친구 ═══════════════════════ */
+
+/* ── 가입 : 초대장 코드 확인 → 닉네임·비밀번호 2번 → 캐릭터 ── */
+async function worldStatus() {
+  try { const r = await fetch('/api/status', { cache: 'no-store' }); return await r.json(); } catch (e) { return { somi: true }; }
+}
+function openJoin(opts) {
+  opts = opts || {};
+  $('#login').classList.add('hidden');
+  $('#create').classList.add('hidden');
+  $('#claim').classList.add('hidden');
+  $('#join').classList.remove('hidden');
+  $('#jErr').textContent = '';
+  $('#jErr2').textContent = '';
+  $('#joinInfoStep').classList.add('hidden');
+  $('#joinCodeStep').classList.remove('hidden');
+  S.joinSomi = !!opts.somi;
+  S.joinCode = '';
+  S.pending = { nick: '', pw: '', invite: '', fromJoin: true };
+  if (opts.somi) {
+    $('#joinWho').textContent = '👑 이솜이의 아지트를 처음 열어요';
+    $('#joinCodeStep').classList.add('hidden');
+    revealJoinInfo('이솜', '✅ 주인공 이솜은 초대장 없이 들어와요');
+    return;
+  }
+  $('#joinWho').textContent = '처음 오셨나요?';
+  const pre = String(S.pendingInvite || '').trim().toUpperCase();
+  if (pre) { $('#jCode').value = pre; checkJoinCode(pre); }
+  else { $('#jCode').value = ''; setTimeout(() => $('#jCode').focus(), 80); }
+}
+async function checkJoinCode(code) {
+  const c = String(code || '').trim().toUpperCase();
+  if (!c) { $('#jErr').textContent = '초대장 코드를 넣어 주세요.'; return; }
+  try {
+    const r = await fetch('/api/invite-check?code=' + encodeURIComponent(c), { cache: 'no-store' });
+    const j = await r.json();
+    if (!j.ok) { $('#jErr').textContent = '쓸 수 없는 초대장이에요. 코드를 다시 확인해 주세요.'; return; }
+    S.joinCode = j.code;
+    revealJoinInfo('', '✅ ' + (j.by || '솜이') + '님의 초대장을 확인했어요');
+  } catch (e) { $('#jErr').textContent = '초대장을 확인하지 못했어요. 잠시 뒤 다시 해 주세요.'; }
+}
+function revealJoinInfo(nick, msg) {
+  $('#joinCodeStep').classList.add('hidden');
+  $('#joinInfoStep').classList.remove('hidden');
+  $('#jOkMsg').textContent = msg || '✅ 초대장을 확인했어요';
+  $('#jNick').value = nick || '';
+  $('#jNick').readOnly = !!nick;
+  $('#jPw').value = ''; $('#jPw2').value = '';
+}
+$('#lNew').addEventListener('click', async () => {
+  const st = await worldStatus();
+  if (!st.somi) $('#claim').classList.remove('hidden');
+  else openJoin();
+});
+$('#jCodeGo').addEventListener('click', () => checkJoinCode($('#jCode').value));
+$('#jCode').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase(); });
+$('#jCode').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#jCodeGo').click(); });
+$('#jGo').addEventListener('click', () => {
+  const nick = $('#jNick').value.trim();
+  const pw = $('#jPw').value.trim();
+  const pw2 = $('#jPw2').value.trim();
+  if (!nick) { $('#jErr2').textContent = '닉네임을 적어 주세요.'; return; }
+  if (!/^\d{4}$/.test(pw)) { $('#jErr2').textContent = '비밀번호는 숫자 4자리예요.'; return; }
+  if (pw !== pw2) { $('#jErr2').textContent = '비밀번호가 서로 달라요. 두 번 똑같이 넣어 주세요.'; return; }
+  $('#jErr2').textContent = '';
+  S.pending = { nick, pw, invite: S.joinCode, fromJoin: true };
+  S.claimSomi = S.joinSomi ? 1 : 0;
+  showCreate();
+});
+$('#jBack').addEventListener('click', () => { $('#join').classList.add('hidden'); $('#login').classList.remove('hidden'); });
+
+/* ── 스킬 ── */
+const SKILL_ICON = { deco: '🛋️', friend: '✨', invite: '🎟️', ai: '🤖', kick: '🚪', myfriend: '🐾', movefriend: '💤', star: '⭐', skilladmin: '🎛️', admin: '⚙️', bgm: '🎵' };
+function buildSkills() {
+  const grid = $('#skillGrid');
+  if (!grid) return;
+  grid.innerHTML = '';
+  const list = (S.skills || []).filter((s) => s.on);
+  if (!list.length) {
+    const p = document.createElement('p');
+    p.className = 'modalSub';
+    p.textContent = '지금 쓸 수 있는 스킬이 없어요.';
+    grid.appendChild(p);
+  }
+  list.forEach((s) => {
+    const b = document.createElement('button');
+    b.className = 'skillBtn' + (s.ready ? '' : ' pending');
+    b.innerHTML = '<i>' + (SKILL_ICON[s.id] || '✨') + '</i><div><b>' + esc(s.name) + '</b><span>' + esc(s.body || '') + '</span></div>' + (s.ready ? '' : '<em>준비중</em>');
+    b.addEventListener('click', () => runSkill(s));
+    grid.appendChild(b);
+  });
+  const who = $('#skillWho');
+  if (who) who.textContent = S.role === 'haku' ? '하쿠는 모든 스킬을 쓸 수 있어요.' : S.role === 'somi' ? '솜이는 모든 스킬을 쓸 수 있어요.' : '내가 쓸 수 있는 스킬이에요.';
+  if (S.pickSleep) $('#walkHint').classList.remove('hidden'); else $('#walkHint').classList.add('hidden');
+}
+function closeSkills() { $('#skills').classList.add('hidden'); }
+function runSkill(s) {
+  if (!s.ready) { toast(s.name + '은(는) 준비 중이에요'); return; }
+  closeSkills();
+  switch (s.id) {
+    case 'deco': setEdit(true); break;
+    case 'friend': openInviteSlide('chars'); break;
+    case 'invite': openInviteSlide('person'); break;
+    case 'ai': openInviteSlide('ai'); break;
+    case 'kick': renderKick(); $('#kick').classList.remove('hidden'); break;
+    case 'myfriend': openMyFriend(); break;
+    case 'movefriend': startMoveSleep(); break;
+    case 'star': openAdmin(); setAdminTab('starctl'); break;
+    case 'skilladmin': openAdmin(); setAdminTab('skills'); break;
+    case 'admin': openAdmin(); setAdminTab('stars'); break;
+    case 'bgm': $('#bgmFile').click(); break;
+    default: toast(s.name + '은(는) 준비 중이에요');
+  }
+}
+$('#btnSkill').addEventListener('click', () => {
+  if (!S.skills || !S.skills.length) send({ t: 'skill_list' });
+  buildSkills();
+  $('#skills').classList.remove('hidden');
+});
+$('#skillsClose').addEventListener('click', closeSkills);
+
+/* ── 나만의 친구 (1명 · 기본 캐릭터 이하 크기 · 주인 따라다님) ── */
+let mfCut = null;
+function paintMfPrev() {
+  const cv = $('#mfPrev');
+  if (!cv) return;
+  const c = cv.getContext('2d');
+  c.imageSmoothingEnabled = false;
+  c.clearRect(0, 0, cv.width, cv.height);
+  if (!mfCut) return;
+  const scale = Math.min(cv.width / mfCut.width, cv.height / mfCut.height);
+  const w = mfCut.width * scale, h = mfCut.height * scale;
+  c.drawImage(mfCut, (cv.width - w) / 2, cv.height - h, w, h);
+}
+function openMyFriend() {
+  const mine = (S.myFriends || []).find((f) => S.me && f.nick === S.me.nick);
+  mfCut = null;
+  paintMfPrev();
+  $('#mfName').value = mine ? mine.name : '';
+  $('#mfMsg').textContent = mine ? ('지금 ' + mine.name + '이가 함께 있어요. 새 그림으로 교체할 수 있어요.') : '';
+  $('#myFriend').classList.remove('hidden');
+}
+$('#mfPick').addEventListener('click', () => $('#mfIn').click());
+$('#mfIn').addEventListener('change', async (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  try {
+    const img = await loadImgFile(f);
+    let cv = cutout(img);
+    if ($('#mfDot').checked) cv = dotify(cv);
+    mfCut = cv;
+    paintMfPrev();
+    $('#mfMsg').textContent = '친구 그림을 넣었어요. 이름을 적고 소환해 주세요.';
+  } catch (err) { $('#mfMsg').textContent = '사진을 읽지 못했어요. 다른 사진으로 해 주세요.'; }
+});
+$('#mfGo').addEventListener('click', () => {
+  if (!mfCut) { $('#mfMsg').textContent = '[캐릭터이미지]를 먼저 넣어 주세요.'; return; }
+  const name = $('#mfName').value.trim();
+  if (!name) { $('#mfMsg').textContent = '이름을 적어 주세요.'; return; }
+  send({ t: 'myfriend_set', name, img: mfCut.toDataURL('image/png'), scale: 1 });
+  $('#mfMsg').textContent = '소환했어요. 나를 따라다녀요!';
+  toast(name + '이(가) 왔어요');
+  $('#myFriend').classList.add('hidden');
+});
+$('#mfDel').addEventListener('click', () => {
+  send({ t: 'myfriend_del' });
+  $('#mfMsg').textContent = '친구를 회수했어요.';
+  toast('나만의 친구를 회수했어요');
+});
+$('#mfClose').addEventListener('click', () => $('#myFriend').classList.add('hidden'));
+function registerFriends() {
+  (S.myFriends || []).forEach((f) => {
+    if (!f.img) return;
+    const key = 'mf-' + f.nick;
+    const tag = f.img.length + '|' + f.img.slice(-24) + '|' + (f.scale || 1);
+    const old = SPR[key];
+    if (old && old._key === tag) return;
+    const im = new Image();
+    const rec = { img: im, cv: null, w: 100, h: 196, face: null, facing: 'right', noFlip: false, _key: tag };
+    im.onload = () => {
+      const k = clamp(Number(f.scale) || 1, 0.4, 1);
+      const cv = mk(Math.max(1, Math.round(im.width * k)), Math.max(1, Math.round(im.height * k)));
+      const g = cv.getContext('2d');
+      g.imageSmoothingEnabled = false;
+      g.drawImage(im, 0, 0, cv.width, cv.height);
+      rec.cv = cv; rec.w = cv.width; rec.h = cv.height;
+    };
+    im.src = f.img;
+    SPR[key] = rec;
+  });
+}
+
+/* ── AI 초대 예약 ── */
+function aiName(ai) { return ((S.meta && S.meta.aiChars && S.meta.aiChars[ai]) || {}).name || ai; }
+function openAiReserve(ai) {
+  S.aiSel = ai;
+  S.aiDay = 0;
+  $('#aiTitle').textContent = '🤖 AI ' + aiName(ai) + ' 초대';
+  $('#aiErr').textContent = '';
+  document.querySelectorAll('#aiReserve .aiChip').forEach((b) => b.classList.toggle('sel', b.id === 'aiToday'));
+  const d = new Date(Date.now() + 10 * 60000);
+  $('#aiTime').value = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  renderAiList();
+  send({ t: 'ai_list' });
+  $('#aiReserve').classList.remove('hidden');
+}
+$('#aiToday').addEventListener('click', () => { S.aiDay = 0; $('#aiToday').classList.add('sel'); $('#aiTom').classList.remove('sel'); });
+$('#aiTom').addEventListener('click', () => { S.aiDay = 1; $('#aiTom').classList.add('sel'); $('#aiToday').classList.remove('sel'); });
+document.querySelectorAll('#aiReserve .aiChip[data-mins]').forEach((b) => {
+  b.addEventListener('click', () => {
+    const mins = Number(b.dataset.mins) || 0;
+    const d = new Date(Date.now() + mins * 60000);
+    S.aiDay = 0;
+    $('#aiToday').classList.add('sel'); $('#aiTom').classList.remove('sel');
+    $('#aiTime').value = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  });
+});
+function aiAt() {
+  const t = $('#aiTime').value || '20:00';
+  const parts = t.split(':');
+  const hh = Number(parts[0]) || 0, mm = Number(parts[1]) || 0;
+  const d = new Date();
+  if (S.aiDay) d.setDate(d.getDate() + 1);
+  d.setHours(hh, mm, 0, 0);
+  return d.getTime();
+}
+$('#aiMake').addEventListener('click', () => {
+  const at = aiAt();
+  if (at < Date.now() - 10 * 60000) { $('#aiErr').textContent = '지난 시간이에요. 지금 이후로 정해 주세요.'; return; }
+  $('#aiErr').textContent = '';
+  send({ t: 'ai_reserve', ai: S.aiSel, at });
+});
+$('#aiClose').addEventListener('click', () => $('#aiReserve').classList.add('hidden'));
+function fmtAt(ts) {
+  const d = new Date(ts);
+  const w = ['일', '월', '화', '수', '목', '금', '토'][d.getDay()];
+  return (d.getMonth() + 1) + '/' + d.getDate() + '(' + w + ') ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+function renderAiList() {
+  const box = $('#aiList');
+  if (!box) return;
+  box.innerHTML = '';
+  const rows = [];
+  (S.aiInvites || []).forEach((v) => rows.push({ v, mine: true }));
+  if (S.role === 'haku') {
+    (S.aiPending || []).forEach((v) => { if (!rows.some((r) => r.v.token === v.token)) rows.push({ v, mine: v.by === (S.me && S.me.nick) }); });
+  }
+  if (!rows.length) {
+    const p = document.createElement('p');
+    p.className = 'modalSub';
+    p.textContent = '예약한 AI 방문이 없어요.';
+    box.appendChild(p);
+    return;
+  }
+  rows.sort((a, b) => a.v.at - b.v.at);
+  rows.forEach(({ v, mine }) => {
+    const d = document.createElement('div');
+    d.className = 'aiItem';
+    const state = v.canceled ? '취소됨' : v.used ? '방문함' : (v.at < Date.now() ? '시간 지남' : '예약됨');
+    d.innerHTML = '<b>' + esc(v.name || aiName(v.ai)) + '</b> · ' + fmtAt(v.at) + ' · ' + state +
+      (mine ? '' : ' · ' + esc(v.by || '')) +
+      '<div class="tk">' + esc(v.token) + '</div>';
+    const acts = document.createElement('div');
+    acts.className = 'acts';
+    const link = location.origin + '/?ai_visit=' + v.token;
+    if (!v.used && !v.canceled) {
+      const cp = document.createElement('button');
+      cp.textContent = '🔗 복사';
+      cp.addEventListener('click', () => { const ok = copyText(link); toast(ok ? '방문 링크를 복사했어요' : '복사하지 못했어요'); });
+      acts.appendChild(cp);
+      const sm = document.createElement('button');
+      sm.textContent = '✉️ 문자';
+      sm.addEventListener('click', () => { location.href = 'sms:?&body=' + encodeURIComponent('🤖 ' + (v.name || aiName(v.ai)) + ' 방문 초대\n' + link); });
+      acts.appendChild(sm);
+      const cc = document.createElement('button');
+      cc.textContent = '취소';
+      cc.addEventListener('click', () => send({ t: 'ai_cancel', token: v.token }));
+      acts.appendChild(cc);
+    }
+    d.appendChild(acts);
+    box.appendChild(d);
+  });
+}
+
+/* ── AI 10분 방문 ── */
+function startAiVisit(token) {
+  S.logout = false;
+  hideScreens();
+  const box = $('#aiVisitBox');
+  box.classList.remove('hidden');
+  box.innerHTML = '🤖 <b>AI 방문</b> 준비 중…';
+  const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  const ws = new WebSocket(proto + location.host + '/ws');
+  S.ws = ws;
+  ws.onopen = () => send({ t: 'ai_login', token });
+  ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } onMsg(m); };
+  ws.onclose = () => { S.online = false; };
+}
+function paintAiVisitBox() {
+  const box = $('#aiVisitBox');
+  if (!box || !S.aiMode) return;
+  const left = Math.max(0, Math.ceil((S.aiUntil - Date.now()) / 1000));
+  const mm = Math.floor(left / 60), ss = String(left % 60).padStart(2, '0');
+  box.innerHTML = '🤖 <b>' + esc(S.aiMode.name) + '</b> 10분 방문 중 · <span class="cd">' + mm + ':' + ss + '</span>';
+}
+setInterval(() => {
+  if (!S.aiMode) return;
+  if (!S.aiUntil) return;
+  paintAiVisitBox();
+  if (Date.now() > S.aiUntil + 4000 && S.ws) {
+    S.aiMode = null;
+    try { S.ws.close(); } catch (e) {}
+    const box = $('#aiVisitBox');
+    if (box) box.innerHTML = '🤖 AI가 10분 방문을 마치고 돌아갔어요. <a href="/" style="color:#a9d4ff">아지트로 가기</a>';
+  }
+}, 1000);
+function aiVisitError(m) {
+  const title = $('#aiErrTitle'), body = $('#aiErrBody');
+  const name = m.name || 'AI';
+  let txt = '이 방문 링크는 쓸 수 없어요.';
+  if (m.code === 'ai_used') txt = '이미 사용한 일회성 방문 링크예요.';
+  else if (m.code === 'ai_canceled') txt = '취소된 방문 예약이에요.';
+  else if (m.code === 'ai_none') txt = '없는 방문 링크예요. 링크를 다시 확인해 주세요.';
+  else if (m.code === 'ai_early') txt = name + '의 방문 예약 시간은 ' + fmtAt(m.at) + '이에요. 예약 1시간 전부터 들어올 수 있어요.';
+  else if (m.code === 'ai_late') txt = name + '의 방문 시간(' + fmtAt(m.at) + ')이 많이 지났어요. 새로 예약해 주세요.';
+  if (title) title.textContent = '🤖 ' + name + ' 방문';
+  if (body) body.textContent = txt;
+  $('#aiErr').classList.remove('hidden');
+}
+$('#aiErrHome').addEventListener('click', () => { location.href = '/'; });
+
+/* ── 잠자는 친구 옮기기 ── */
+function startMoveSleep() {
+  if (!S.me) return;
+  S.pickSleep = 1;
+  S.sleepSel = null;
+  toast('잠자는(Zzz) 친구를 터치하세요');
+}
+/* 잠자는 캐릭터 터치 판정 반경 (모바일 손가락 기준) */
+const SLEEP_TAP_R = 80;
+function sleepingAt(x, y) {
+  /* 잠든 사람 캐릭터와 잠든 AI 캐릭터를 모두 고를 수 있게, 모바일에서 누르기 쉽게 반경을 넓혔다 */
+  let best = null, bestD = SLEEP_TAP_R;
+  for (const p of S.players.values()) {
+    if (!p.sleeping) continue;
+    const d = dist(x, y, p.rx, p.ry);
+    if (d < bestD) { bestD = d; best = { kind: 'p', id: p.nick, label: p.nick }; }
+  }
+  for (const b of S.bots.values()) {
+    if (!b.sleeping) continue;
+    const d = dist(x, y, b.rx, b.ry);
+    if (d < bestD) { bestD = d; best = { kind: 'b', id: b.id, label: b.name || b.char || 'AI 친구' }; }
+  }
+  return best;
+}
+function anySleeper() {
+  for (const p of S.players.values()) if (p.sleeping) return true;
+  for (const b of S.bots.values()) if (b.sleeping) return true;
+  return false;
+}
+
+/* ── 하쿠 : 별 실조종 · 스킬 관리 ── */
+$('#starClear').addEventListener('click', () => askConfirm('별을 전부 지울까요?', '월드에 있는 별사탕을 모두 지워요. 되돌릴 수 없어요.', () => send({ t: 'star_clear' })));
+document.querySelectorAll('#atab-starctl [data-spawn]').forEach((b) => b.addEventListener('click', () => send({ t: 'star_spawn', n: Number(b.dataset.spawn) })));
+$('#starSpawn').addEventListener('click', () => send({ t: 'star_spawn', n: Number($('#starN').value) || 1 }));
+$('#skAdd').addEventListener('click', () => {
+  const name = $('#skName').value.trim();
+  const body = $('#skBody').value.trim();
+  if (!name) { $('#skMsg').textContent = '[스킬 이름]을 적어 주세요.'; return; }
+  send({ t: 'skill_add', name, body });
+  $('#skName').value = ''; $('#skBody').value = '';
+  $('#skMsg').textContent = '등록했어요. [스킬 준비중]으로 보여요.';
+});
+function renderSkillAdmin() {
+  const box = $('#skillAdminList');
+  if (!box) return;
+  box.innerHTML = '';
+  const data = S.skillMatrix;
+  if (!data || !data.users) {
+    const p = document.createElement('p');
+    p.className = 'modalSub';
+    p.textContent = '불러오는 중…';
+    box.appendChild(p);
+    return;
+  }
+  data.users.forEach((u) => {
+    const d = document.createElement('div');
+    d.className = 'li';
+    d.style.flexWrap = 'wrap';
+    const nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.style.flexBasis = '100%';
+    nm.textContent = (u.role === 'somi' ? '👑 ' : u.role === 'haku' ? '🐉 ' : '') + u.nick;
+    d.appendChild(nm);
+    data.skills.forEach((s) => {
+      const label = document.createElement('label');
+      label.style.cssText = 'display:flex;align-items:center;gap:3px;font-size:9px;font-weight:800;color:#5b3a24;background:#f6e8cd;border:1px solid #d8bd93;border-radius:9px;padding:2px 5px';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !!u.on[s.id];
+      cb.style.accentColor = '#7a2418';
+      cb.addEventListener('change', () => send({ t: 'skill_toggle', nick: u.nick, skill: s.id, on: cb.checked ? 1 : 0 }));
+      const t = document.createElement('span');
+      t.textContent = s.name + (s.ready ? '' : ' (준비중)');
+      label.appendChild(cb); label.appendChild(t);
+      d.appendChild(label);
+    });
+    box.appendChild(d);
+  });
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   v6 : 오프닝 튜토리얼 · 바깥(밤의 온천 거리) · 조이스틱 · 4방향 · 기념사진
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── 비밀 가구 (별 30 · 50 · 100) ── */
+const SECRET_FURN = [
+  { type: 'snack', need: 30, label: '가오나시 간식상' },
+  { type: 'dragon', need: 50, label: '하쿠의 용 인형' },
+  { type: 'footbath', need: 100, label: '온천 족욕통' }
+];
+try { S.secretSeen = JSON.parse(localStorage.getItem('somi.secret') || '[]') || []; } catch (e) { S.secretSeen = []; }
+function checkSecrets() {
+  SECRET_FURN.forEach((sf) => {
+    if ((S.myStars || 0) >= sf.need && S.secretSeen.indexOf(sf.type) < 0) {
+      S.secretSeen.push(sf.type);
+      toast('🔓 비밀 가구 해금! ' + sf.label + ' (★' + sf.need + ')');
+      try { localStorage.setItem('somi.secret', JSON.stringify(S.secretSeen)); } catch (e) {}
+      buildDecoBar();
+    }
+  });
+}
+
+/* ── 장면(다실 ↔ 바깥) ── */
+function setSceneUI() {
+  const out = S.scene === 'out';
+  const ob = $('#outBar');
+  if (ob) ob.classList.toggle('hidden', !out);
+  const bo = $('#btnOut');
+  if (bo) bo.classList.toggle('on', out);
+  if (out && S.edit) setEdit(false);
+  paintOutHud();
+}
+function paintOutHud() {
+  const a = $('#outStars');
+  if (a) a.textContent = String(S.myStars || 0);
+  const b = $('#outHits');
+  if (b) b.textContent = String(S.outHits || 0);
+}
+function kstBanText(ts) {
+  const d = new Date(ts);
+  return (d.getMonth() + 1) + '/' + d.getDate() + ' 00:00';
+}
+function openOutGate() {
+  if (!S.me || S.role === 'ai' || S.scene === 'out') return;
+  if (S.role === 'haku') {
+    $('#outGuideSay').textContent = '밤 거리를 구경하러 갈까? 하쿠는 별 조건 없이 나가고, 요괴에게도 깎이지 않아.';
+    $('#outGuideTip').textContent = '하쿠는 외출 제한도 없어요';
+    $('#outGuide').classList.remove('hidden');
+    return;
+  }
+  if (S.outBan && Date.now() < S.outBan) {
+    hakuSay('오늘은 밖에 나갈 수 없어... 내일 ' + kstBanText(S.outBan) + '에 다시 오자.', 5200);
+    return;
+  }
+  if ((S.myStars || 0) < 10) {
+    hakuSay('밖에 나가려면 별이 10개는 필요해. 지금은 ' + (S.myStars || 0) + '개야. 다실에서 별을 모아 보자.', 5200);
+    return;
+  }
+  $('#outGuideSay').textContent = '밖에 나가면 별을 얻을 수 있지만 요괴를 조심해. 닿으면 별이 1개씩 깎이고, 3번 깎이면 내가 구해 줄게.';
+  $('#outGuideTip').textContent = '지금 별 ' + S.myStars + '개 · 바깥에서는 하루 20개까지 모을 수 있어요';
+  $('#outGuide').classList.remove('hidden');
+}
+$('#btnOut').addEventListener('click', openOutGate);
+$('#outBack').addEventListener('click', () => send({ t: 'out_leave' }));
+$('#outStay').addEventListener('click', () => $('#outGuide').classList.add('hidden'));
+$('#outGo').addEventListener('click', () => {
+  $('#outGuide').classList.add('hidden');
+  S.outHits = 0;
+  send({ t: 'out_enter' });
+});
+function enterOutScene() {
+  if (!S.me) return;
+  S.posIn = { x: S.me.x, y: S.me.y };
+  S.scene = 'out';
+  S.outHits = 0;
+  S.target = null;
+  S.me.x = S.me.rx = OUT_SPAWN.x;
+  S.me.y = S.me.ry = OUT_SPAWN.y;
+  S.cam.x = clamp(S.me.rx - VW / ZOOM / 2, 0, OUTWORLD.W - VW / ZOOM);
+  S.cam.y = clamp(S.me.ry - VH / ZOOM * 0.6, 0, OUTWORLD.H - VH / ZOOM);
+  spawnYokai();
+  setSceneUI();
+  buildSkills();
+  toast('🌉 밤의 온천 거리에 나왔어요 — 별을 모아 보자!');
+}
+function leaveOutScene(silent) {
+  S.scene = 'in';
+  S.yokai = [];
+  S.outHits = 0;
+  const p = S.posIn || { x: 520, y: 760 };
+  if (S.me) {
+    const spot = walkable(p.x, p.y) ? p : findSpot(p.x, p.y);
+    S.me.x = S.me.rx = spot.x;
+    S.me.y = S.me.ry = spot.y;
+    S.target = null;
+    send({ t: 'move', x: Math.round(spot.x), y: Math.round(spot.y), d: S.me.dir || 'down', w: 0 });
+  }
+  setSceneUI();
+  if (!silent) toast('🏮 다실로 돌아왔어요');
+}
+function outRescued() {
+  leaveOutScene(true);
+  const line = '위험했어! 내가 구해 줬어. 오늘은 여기까지야 — 내일 다시 나가 보자.';
+  $('#outGuideSay').textContent = line;
+  $('#outGuideTip').textContent = S.outBan ? ('다음 외출: ' + kstBanText(S.outBan) + ' 이후') : '';
+  $('#outGuide').classList.remove('hidden');
+  $('#outGo').classList.add('hidden');
+  setTimeout(() => { $('#outGo').classList.remove('hidden'); }, 900);
+  SFX.pop();
+}
+function drawOutFx(now) {
+  if (now < S.outInv) {
+    const a = 0.30 * ((S.outInv - now) / 1600);
+    g2.fillStyle = 'rgba(190,40,28,' + a.toFixed(3) + ')';
+    g2.fillRect(0, 0, VW, VH);
+  }
+}
+
+/* ── 바깥 별 ── */
+function drawOutStar(st, now) {
+  const k = Math.max(0.9, ZOOM) * 1.5;
+  const px = sx(st.x), py = sy(st.y) + Math.sin(now / 620 + st.id * 1.7) * 3 * k;
+  if (px < -40 || px > VW + 40 || py < -40 || py > VH + 40) return;
+  const gold = !!st.gold;
+  const tw = 0.55 + 0.45 * Math.sin(now / 240 + st.id);
+  const halo = g2.createRadialGradient(px, py, 1, px, py, (gold ? 26 : 20) * k);
+  halo.addColorStop(0, gold ? 'rgba(255,214,110,' + (0.42 * tw).toFixed(3) + ')' : 'rgba(220,240,255,' + (0.34 * tw).toFixed(3) + ')');
+  halo.addColorStop(0.5, gold ? 'rgba(255,190,70,.12)' : 'rgba(190,220,255,.10)');
+  halo.addColorStop(1, 'rgba(255,200,90,0)');
+  g2.fillStyle = halo;
+  g2.beginPath(); g2.arc(px, py, (gold ? 26 : 20) * k, 0, 7); g2.fill();
+  g2.save();
+  g2.translate(px, py);
+  g2.fillStyle = 'rgba(10,12,20,.24)';
+  g2.beginPath(); g2.ellipse(0, 6 * k, 6.5 * k, 2.2 * k, 0, 0, 7); g2.fill();
+  const R = (gold ? 8.6 : 7) * k;
+  g2.beginPath();
+  for (let i = 0; i < 16; i++) {
+    const a = -Math.PI / 2 + i * Math.PI / 8;
+    const rr = i % 2 ? R * 0.42 : R;
+    const x = Math.cos(a) * rr, y = Math.sin(a) * rr;
+    if (i === 0) g2.moveTo(x, y); else g2.lineTo(x, y);
+  }
+  g2.closePath();
+  const gd = g2.createLinearGradient(-R, -R, R, R);
+  if (gold) { gd.addColorStop(0, '#fff6cf'); gd.addColorStop(0.5, '#ffd35a'); gd.addColorStop(1, '#e0961c'); }
+  else { gd.addColorStop(0, '#f4fbff'); gd.addColorStop(0.5, '#cfe8ff'); gd.addColorStop(1, '#8fc0ea'); }
+  g2.fillStyle = gd;
+  g2.fill();
+  g2.strokeStyle = gold ? 'rgba(140,80,10,.5)' : 'rgba(70,110,150,.45)';
+  g2.lineWidth = 0.8;
+  g2.stroke();
+  g2.fillStyle = 'rgba(255,255,255,.9)';
+  g2.beginPath(); g2.arc(-2 * k, -2.4 * k, 1.5 * k, 0, 7); g2.fill();
+  g2.restore();
+  if (gold) {
+    g2.fillStyle = 'rgba(255,236,170,.9)';
+    g2.font = '800 ' + (9 * k).toFixed(1) + 'px "Apple SD Gothic Neo",sans-serif';
+    g2.textAlign = 'center';
+    g2.fillText('+3', px, py - 12 * k);
+  }
+}
+
+/* ── 요괴 (순찰 + 추격) : 메모리에서만 움직인다 ── */
+function spawnYokai() {
+  S.yokai = [];
+  const pts = [[320, 980], [700, 640], [1160, 560], [1650, 980], [2010, 760]];
+  for (let i = 0; i < 4; i++) {
+    const p = pts[i];
+    S.yokai.push({ x: p[0], y: p[1], rx: p[0], ry: p[1], tx: p[0], ty: p[1], dir: 'down', walking: false, chase: false, next: 0, alert: 0, seed: i + 1 });
+  }
+}
+function yokaiSpot(){ return OUT_SPAWN; }
+function updateYokai(dt, now) {
+  if (!S.me) return;
+  const CW = OUTWORLD;
+  for (const y of S.yokai) {
+    const d = dist(S.me.x, S.me.y, y.x, y.y);
+    if (!y.chase && d < 240) {
+      y.chase = true;
+      y.alert = now + 1400;
+      SFX.pop();
+    } else if (y.chase && d > 340) y.chase = false;
+    let tx = y.tx, ty = y.ty, sp = y.chase ? 64 : 34;
+    if (y.chase) { tx = S.me.x; ty = S.me.y; }
+    else if (now > y.next || (Math.abs(y.tx - y.x) < 4 && Math.abs(y.ty - y.y) < 4)) {
+      const nx = clamp(CW.minX + 40 + Math.random() * (CW.W - 120), CW.minX + 40, CW.maxX - 40);
+      const ny = clamp(CW.minY + 60 + Math.random() * (CW.H - CW.minY - 120), CW.minY + 60, CW.maxY - 40);
+      if (walkable(nx, ny)) { y.tx = nx; y.ty = ny; }
+      y.next = now + 2400 + Math.random() * 2600;
+      tx = y.tx; ty = y.ty;
+    }
+    const dx = tx - y.x, dy = ty - y.y;
+    const dd = Math.hypot(dx, dy);
+    if (dd > 1) {
+      const step = Math.min(dd, sp * dt);
+      const nx = y.x + dx / dd * step, ny = y.y + dy / dd * step;
+      if (walkable(nx, ny)) { y.x = nx; y.y = ny; }
+      else { y.tx = y.x; y.ty = y.y; y.next = 0; }
+      y.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
+      y.walking = true;
+    } else y.walking = false;
+    y.rx += (y.x - y.rx) * Math.min(1, dt * 10);
+    y.ry += (y.y - y.ry) * Math.min(1, dt * 10);
+    if (S.role !== 'haku' && now > S.outInv && dist(S.me.x, S.me.y, y.x, y.y) < 26) outHit(y);
+  }
+}
+function drawYokai(y, now) {
+  const px = sx(y.rx), py = sy(y.ry);
+  if (px < -80 || px > VW + 80 || py < -120 || py > VH + 80) return;
+  const H = 78 * Math.max(0.85, ZOOM);
+  const bob = y.walking ? Math.sin(now / 160) * 2 : Math.sin(now / 900) * 1.4;
+  g2.save();
+  g2.fillStyle = 'rgba(6,8,14,.34)';
+  g2.beginPath(); g2.ellipse(px, py, H * 0.34, H * 0.10, 0, 0, 7); g2.fill();
+  g2.translate(px, py + bob);
+  const W = H * 0.72;
+  /* 연기 같은 몸 */
+  const grd = g2.createLinearGradient(0, -H, 0, 0);
+  grd.addColorStop(0, 'rgba(96,80,118,.96)');
+  grd.addColorStop(1, 'rgba(30,22,40,.97)');
+  g2.fillStyle = grd;
+  g2.beginPath();
+  g2.moveTo(-W * 0.5, 0);
+  g2.quadraticCurveTo(-W * 0.62, -H * 0.55, -W * 0.24, -H * 0.92);
+  g2.quadraticCurveTo(0, -H * 1.02, W * 0.24, -H * 0.92);
+  g2.quadraticCurveTo(W * 0.62, -H * 0.55, W * 0.5, 0);
+  g2.closePath();
+  g2.fill();
+  g2.strokeStyle = 'rgba(150,124,190,.40)';
+  g2.lineWidth = 1.2;
+  g2.stroke();
+  /* 자락 */
+  g2.fillStyle = 'rgba(10,8,14,.9)';
+  for (let i = 0; i < 4; i++) {
+    const bx = -W * 0.42 + i * W * 0.28;
+    g2.beginPath();
+    g2.moveTo(bx, -H * 0.06);
+    g2.quadraticCurveTo(bx + 4, H * 0.10, bx + W * 0.16, H * 0.02);
+    g2.lineTo(bx + W * 0.2, -H * 0.10);
+    g2.closePath(); g2.fill();
+  }
+  /* 가면 얼굴 */
+  g2.fillStyle = 'rgba(238,232,216,.94)';
+  g2.beginPath(); g2.ellipse(0, -H * 0.62, W * 0.26, H * 0.24, 0, 0, 7); g2.fill();
+  g2.fillStyle = '#1c1620';
+  g2.beginPath(); g2.ellipse(-W * 0.10, -H * 0.65, W * 0.055, H * 0.055, 0, 0, 7); g2.fill();
+  g2.beginPath(); g2.ellipse(W * 0.10, -H * 0.65, W * 0.055, H * 0.055, 0, 0, 7); g2.fill();
+  g2.strokeStyle = 'rgba(90,70,110,.85)';
+  g2.lineWidth = 1.2;
+  g2.beginPath(); g2.moveTo(-W * 0.10, -H * 0.60); g2.lineTo(-W * 0.10, -H * 0.50); g2.stroke();
+  g2.beginPath(); g2.moveTo(W * 0.10, -H * 0.60); g2.lineTo(W * 0.10, -H * 0.50); g2.stroke();
+  g2.restore();
+  if (y.alert > now) {
+    g2.fillStyle = '#ff5a48';
+    g2.font = '900 ' + (18 * Math.max(0.9, ZOOM)).toFixed(1) + 'px sans-serif';
+    g2.textAlign = 'center';
+    g2.fillText('!', px, py - H - 8);
+  }
+}
+function outHit(y) {
+  S.outInv = performance.now() + 1600;
+  S.outHits = Math.min(9, S.outHits + 1);
+  paintOutHud();
+  send({ t: 'out_hit', hits: S.outHits });
+  SFX.pop();
+  if (S.me && y) {
+    const dx = S.me.x - y.x, dy = S.me.y - y.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const nx = S.me.x + dx / d * 46, ny = S.me.y + dy / d * 46;
+    if (walkable(nx, S.me.y)) S.me.x = S.me.rx = nx;
+    if (walkable(S.me.x, ny)) S.me.y = S.me.ry = ny;
+  }
+  toast('💥 요괴에게 닿았어! 별 1개를 잃었어요 (' + S.outHits + '/3)');
+}
+
+/* ── 하쿠에게 말 걸기 ── */
+function hakuHit(wx, wy) {
+  if (!S.me) return null;
+  const cands = [];
+  const hk = S.players.get('하쿠');
+  if (hk) cands.push(hk);
+  const hb = S.bots.get('haku');
+  if (hb) cands.push(hb);
+  for (const c of cands) {
+    if (wx > c.rx - 48 && wx < c.rx + 48 && wy > c.ry - 196 && wy < c.ry + 18) return c;
+  }
+  return null;
+}
+const HAKU_NIGHT = ['밤이 깊었어. 창밖 기차 소리가 들리지?', '이 시간엔 다실이 제일 조용해.', '늦게까지 깨어 있으면 요괴가 좋아한단다.']; const HAKU_DAY = ['오늘은 바깥이 밝구나. 별을 모으기 좋은 날이야.', '차 한 잔 하고 갈래?', '심심하면 나한테 말을 걸어.']; const HAKU_DUSK = ['해가 지고 있어. 노을이 예쁘지?', '저녁에는 기차가 자주 지나가.']; const HAKU_TIPS = ['별이 10개가 넘으면 바깥으로 나갈 수 있어.', '다리 위 황금 별은 3개씩 줘. 대신 요괴가 많아.', '별 30개를 모으면 비밀 가구가 열려.', '이름을 잊으면 돌아갈 길도 잊는단다.']; const HAKU_RAIN = ['비가 오네. 창밖 바다가 더 깊어 보여.', '비 오는 날엔 요괴도 조용해.']; const HAKU_SNOW = ['눈이 와! 다실이 따뜻해 보이지?'];
+function hakuSay(txt, ms) {
+  const t = txt || '';
+  const ent = S.players.get('하쿠') || S.bots.get('haku');
+  if (ent) ent.bubble = { txt: t, until: performance.now() + (ms || 4600) };
+  else toast(t);
+}
+function talkHaku() {
+  const h = new Date().getHours();
+  let line;
+  if (SKY.wx === 'rain') line = HAKU_RAIN[Math.floor(Math.random() * HAKU_RAIN.length)];
+  else if (SKY.wx === 'snow') line = HAKU_SNOW[0];
+  else if (h >= 22 || h < 6) line = HAKU_NIGHT[Math.floor(Math.random() * HAKU_NIGHT.length)];
+  else if (h >= 17) line = HAKU_DUSK[Math.floor(Math.random() * HAKU_DUSK.length)];
+  else line = HAKU_DAY[Math.floor(Math.random() * HAKU_DAY.length)];
+  if ((S.myStars || 0) < 10) line += ' ' + HAKU_TIPS[0];
+  else if (Math.random() < 0.55) line += ' ' + HAKU_TIPS[Math.floor(Math.random() * HAKU_TIPS.length)];
+  hakuSay(line, 5600);
+}
+
+/* ── 오프닝 튜토리얼 ── */
+const TUT_SOMI = [
+  { say: '.....?', rep: ['응?'] },
+  { say: '넌... 누구지? 여기에 어떻게 들어왔어?', rep: [{ txt: '난.. 아빠가 채팅방을 만들어줘서 들어왔어..' }, { txt: '미안. 나갈게 ㅠㅠ', act: 'leave' }] },
+  { say: '뭐? 아빠가 널 이곳으로 보냈다고? 넌 누구지?', rep: ['난.. 이솜이야. 초등학교 다녀.'] },
+  { say: '네가 어떻게 이곳에 왔는지는 모르겠지만...', rep: ['응..'] },
+  { say: '이곳은 인간이 올 수 있는 곳이 아니야.', rep: ['헉.. 진짜..?'] },
+  { say: '나는 하쿠라고 해. 두려워하지 마. 나는 네 편이야.', rep: ['고마워ㅠ'] },
+  { say: '중요한 걸 말해 줄게. 잘 기억해.', rep: ['뭔데?'] },
+  { say: '너의 이름을 절대 잃어버리면 안 돼.', rep: ['응. 알았어!'] },
+  { say: '이름을 빼앗기면 돌아가는 길을 찾을 수 없어.', rep: ['응. 알았어!'] },
+  { say: '네가 누구인지 잊지 마.', rep: ['응!'] }
+];
+const TUT_GEN = [
+  { say: '.....?', rep: ['응?'] },
+  { say: '넌... 누구지? 여기에 어떻게 들어왔어?', rep: [{ txt: '난.. 솜이한테 초대를 받았어...' }, { txt: '미안. 나갈게 ㅠㅠ', act: 'leave' }] },
+  { say: '초대를 받았다고? 솜이와는 어떤 사이야?', input: true },
+  { say: (rel) => '아하, 솜이의 ' + rel + ' 사이구나.', rep: ['응..'] },
+  { say: '혹시.. 우리 서로 본 적이 있나?', rep: ['아니. 처음보는데..'] },
+  { say: '한 번 만난 인연은 잊혀지는 것이 아니라, 잊고 있을 뿐이야.', rep: ['응..'] },
+  { say: '난, 솜이를 지키고 있는 하쿠라고 해.', rep: ['응. 안녕.'] },
+  { say: '그런데, 이곳은 인간이 올 수 있는 곳이 아니야.', rep: ['헉.. 진짜..?'] },
+  { say: '두려워하지 마. 나는 네 편이야.', rep: ['고마워ㅠ'] },
+  { say: '중요한 걸 말해 줄게. 잘 기억해.', rep: ['뭔데?'] },
+  { say: '너의 이름을 절대 잃어버리면 안 돼.', rep: ['응. 알았어!'] },
+  { say: '이름을 빼앗기면 돌아가는 길을 찾을 수 없어.', rep: ['응. 알았어!'] },
+  { say: '네가 누구인지 잊지 마.', rep: ['응!'] }
+];
+function tutList() { return S.tutKind === 'somi' ? TUT_SOMI : TUT_GEN; }
+function hasJong(s) {
+  const t = String(s || '').trim();
+  if (!t) return false;
+  const c = t.charCodeAt(t.length - 1);
+  if (c < 0xac00 || c > 0xd7a3) return false;
+  return (c - 0xac00) % 28 !== 0;
+}
+function maybeTutorial() {
+  if (S.role === 'haku' || S.role === 'ai') return;
+  tutStart(S.role === 'somi' ? 'somi' : 'gen', {});
+}
+function tutStart(kind, opts) {
+  const el = $('#tut');
+  if (!el) return;
+  S.tutKind = kind;
+  S.tutStep = 0;
+  S.tutPreview = !!(opts && opts.preview);
+  $('#tutArt').style.backgroundImage = 'url("' + (typeof SOMI_HAKU_FACE === 'string' ? SOMI_HAKU_FACE : '') + '")';
+  $('#tutArt').classList.remove('on');
+  $('#tutSay').textContent = '';
+  $('#tutReplies').innerHTML = '';
+  $('#tutReplies').classList.remove('on');
+  $('#tutSkip').classList.toggle('hidden', !S.tutPreview);
+  el.classList.remove('hidden');
+  void el.offsetWidth;
+  setTimeout(() => $('#tutArt').classList.add('on'), 60);
+  setTimeout(() => tutSayScene(0, 1000), 1600);
+}
+function tutSayScene(i, delay) {
+  const list = tutList();
+  const sc = list[i];
+  if (!sc) { tutFinish(); return; }
+  S.tutStep = i;
+  const box = $('#tutReplies');
+  box.classList.remove('on');
+  box.innerHTML = '';
+  $('#tutSay').textContent = typeof sc.say === 'function' ? sc.say(S.tutRel || '친구') : sc.say;
+  setTimeout(() => { if (S.tutStep === i) tutRenderReplies(sc); }, Math.max(0, delay || 1000));
+}
+function tutRenderReplies(sc) {
+  const box = $('#tutReplies');
+  if (!box) return;
+  box.innerHTML = '';
+  if (sc.input) {
+    const row = document.createElement('div');
+    row.className = 'tutInputRow';
+    const pre = document.createElement('span');
+    pre.textContent = '응.. 나는 솜이의';
+    const inp = document.createElement('input');
+    inp.maxLength = 12;
+    inp.placeholder = '친구, 할머니, 이모 등 입력';
+    inp.value = S.tutRel || '';
+    const suf = document.createElement('span');
+    suf.className = 'tutSuf';
+    suf.style.marginLeft = '-2px';
+    const upd = () => { suf.textContent = (hasJong(inp.value) ? '이야.' : '야.'); };
+    inp.addEventListener('input', () => { upd(); err.textContent = ''; });
+    upd();
+    const err = document.createElement('div');
+    err.className = 'tutErr';
+    const go = document.createElement('button');
+    go.className = 'tutGo';
+    go.textContent = '이렇게 말할게';
+    go.addEventListener('click', () => {
+      const v = inp.value.trim();
+      if (!v) { err.textContent = '솜이와의 관계를 적어 주세요.'; inp.focus(); return; }
+      S.tutRel = v;
+      tutAdvance();
+    });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go.click(); } });
+    const say = document.createElement('span');
+    say.style.cssText = 'display:inline-flex;align-items:center;gap:0;flex:1;min-width:140px';
+    say.appendChild(inp);
+    say.appendChild(suf);
+    row.appendChild(pre); row.appendChild(say);
+    row.appendChild(err); row.appendChild(go);
+    box.appendChild(row);
+    setTimeout(() => { try { inp.focus(); } catch (e) {} }, 60);
+  } else {
+    (sc.rep || ['응?']).forEach((r) => {
+      const rep = typeof r === 'string' ? { txt: r } : r;
+      const b = document.createElement('button');
+      b.textContent = rep.txt;
+      b.addEventListener('click', () => {
+        if (rep.act === 'leave') { tutQuit(); return; }
+        tutAdvance();
+      });
+      box.appendChild(b);
+    });
+  }
+  requestAnimationFrame(() => box.classList.add('on'));
+}
+function tutAdvance() {
+  const list = tutList();
+  if (S.tutStep >= list.length - 1) tutFinish();
+  else tutSayScene(S.tutStep + 1, 1000);
+}
+function tutFinish() {
+  const el = $('#tut');
+  if (!el || el.classList.contains('hidden')) return;
+  el.classList.add('hidden');
+  $('#tutArt').classList.remove('on');
+  if (S.tutPreview) {
+    S.tutPreview = false;
+    toast('미리보기를 마쳤어요');
+    return;
+  }
+  S.tut = 1;
+  send({ t: 'tut_done', rel: S.tutRel || '' });
+  toast('이제 다실로 들어왔어요 🏮');
+}
+function tutQuit() {
+  if (S.tutPreview) { tutFinish(); return; }
+  const el = $('#tut');
+  if (el) el.classList.add('hidden');
+  S.logout = true;
+  S.joined = false;
+  try { send({ t: 'bye' }); } catch (e) {}
+  try { S.ws && S.ws.close(); } catch (e) {}
+  try { localStorage.removeItem('somi.profile'); } catch (e) {}
+  setTimeout(() => location.reload(), 260);
+}
+$('#tutSkip').addEventListener('click', () => { if (S.tutPreview) tutFinish(); });
+
+/* ── 하쿠 관리 : 오프닝 제어 ── */
+function renderTutAdmin() {
+  const box = $('#tutUserList');
+  if (!box) return;
+  box.innerHTML = '';
+  const list = (S.adminUsers || []).filter((u) => u.role !== 'haku');
+  if (!list.length) {
+    const p = document.createElement('p');
+    p.className = 'modalSub';
+    p.textContent = '아직 이용자가 없어요.';
+    box.appendChild(p);
+    return;
+  }
+  list.forEach((u) => {
+    const d = document.createElement('div');
+    d.className = 'li';
+    const nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.textContent = (u.role === 'somi' ? '👑 ' : '') + u.nick;
+    const st = document.createElement('span');
+    st.className = 'zz';
+    st.textContent = (u.tut ? '오프닝 봤음' : '오프닝 전') + (u.rel ? ' · 솜이의 ' + u.rel : '');
+    const b = document.createElement('button');
+    b.textContent = '초기화';
+    b.addEventListener('click', () => {
+      send({ t: 'tut_reset', nick: u.nick });
+      $('#tutMsg').textContent = u.nick + '의 오프닝을 처음부터 다시 볼 수 있게 했어요';
+    });
+    d.appendChild(nm); d.appendChild(st); d.appendChild(b);
+    box.appendChild(d);
+  });
+}
+$('#tutPrevSomi').addEventListener('click', () => { $('#admin').classList.add('hidden'); tutStart('somi', { preview: true }); });
+$('#tutPrevGen').addEventListener('click', () => { $('#admin').classList.add('hidden'); tutStart('gen', { preview: true }); });
+$('#somiReset').addEventListener('click', () => {
+  askConfirm('이솜 계정을 삭제할까요?', '이솜의 계정과 캐릭터가 지워지고, 다음에 [캐릭터 생성]으로 처음부터 다시 시작해요. 되돌릴 수 없어요.', () => send({ t: 'admin_user_del', nick: '이솜', resetSomi: 1 }));
+});
+
+/* ── 가상 조이스틱 ── */
+(function joystick() {
+  const el = $('#joy');
+  const knob = $('#joyKnob');
+  if (!el || !knob) return;
+  const setKnob = (dx, dy) => { knob.style.transform = 'translate(-50%,-50%) translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px)'; };
+  const move = (e) => {
+    const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let dx = e.clientX - cx, dy = e.clientY - cy;
+    const R = r.width * 0.34;
+    const d = Math.hypot(dx, dy);
+    if (d > R) { dx = dx / d * R; dy = dy / d * R; }
+    setKnob(dx, dy);
+    S.joy.x = dx / R;
+    S.joy.y = dy / R;
+    S.joy.on = d > R * 0.18;
+    if (S.joy.on) S.target = null;
+  };
+  const reset = () => { S.joyId = null; S.joy.x = 0; S.joy.y = 0; S.joy.on = false; setKnob(0, 0); };
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); S.joyId = e.pointerId; try { el.setPointerCapture(e.pointerId); } catch (err) {} BGM.unlock(); move(e); });
+  el.addEventListener('pointermove', (e) => { if (S.joyId !== e.pointerId) return; move(e); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => el.addEventListener(ev, (e) => { if (S.joyId === e.pointerId || ev !== 'pointermove') reset(); }));
+  window.addEventListener('blur', reset);
+})();
+
+/* ── 기념사진 찰칵 ── */
+function takePhoto() {
+  if (!S.me) return;
+  const hides = ['#top', '#countsBar', '#chatPanel', '#joy', '#outBar', '#toast', '#bubbles', '#boardTag', '#trainMsg', '#aiVisitBox'];
+  const state = [];
+  hides.forEach((sel) => {
+    const el = $(sel);
+    if (!el) return;
+    state.push([el, el.classList.contains('hidden')]);
+    el.classList.add('hidden');
+  });
+  setTimeout(() => {
+    resize();
+    S.photoMode = true;
+    draw(performance.now());
+    let url = '';
+    try { url = canvas.toDataURL('image/png'); } catch (e) { url = ''; }
+    S.photoMode = false;
+    draw(performance.now());
+    state.forEach(([el, wasHidden]) => { if (!wasHidden) el.classList.remove('hidden'); });
+    resize();
+    if (!url) { toast('사진을 만들지 못했어요'); return; }
+    S.photoData = url;
+    $('#photoImg').src = url;
+    $('#photoMsg').textContent = '방과 캐릭터만 담았어요';
+    $('#photo').classList.remove('hidden');
+  }, 90);
+}
+$('#btnPhoto').addEventListener('click', takePhoto);
+$('#photoClose').addEventListener('click', () => $('#photo').classList.add('hidden'));
+$('#photoSave').addEventListener('click', () => {
+  if (!S.photoData) return;
+  try {
+    const a = document.createElement('a');
+    a.href = S.photoData;
+    a.download = 'somi-' + new Date().toISOString().slice(0, 10) + '.png';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    $('#photoMsg').textContent = '저장했어요. 사진첩을 확인해 주세요 (안 되면 길게 눌러 저장)';
+  } catch (e) {
+    $('#photoMsg').textContent = '이 화면에서는 길게 눌러 저장해 주세요';
+  }
+});
+
 /* ═══════════ 부팅 ═══════════ */
 resize();
 (function fitViewport() {
@@ -2730,14 +4284,18 @@ refreshWeather();
 setInterval(refreshWeather, 18 * 60 * 1000);
 requestAnimationFrame(loop);
 (function boot() {
-  /* 초대 링크 ?invite=CODE */
+  /* AI 전용 10분 방문 링크 ?ai_visit=토큰 */
+  try {
+    const ai = new URL(location.href).searchParams.get('ai_visit');
+    if (ai) { startAiVisit(ai.trim().toUpperCase()); return; }
+  } catch (e) {}
+  /* 초대 링크 ?invite=CODE → 코드 입력 없이 바로 캐릭터 생성 */
   try {
     const inv = new URL(location.href).searchParams.get('invite');
     if (inv) {
-      S.pending.invite = inv.trim().toUpperCase();
-      $('#inviteField').classList.remove('hidden');
-      $('#lInvite').value = S.pending.invite;
-      loginErr('🎟️ 초대장이 도착했어요. 닉네임과 비밀번호를 정해 주세요.');
+      S.pendingInvite = inv.trim().toUpperCase();
+      openJoin();
+      return;
     }
   } catch (e) {}
   let kickedBy = '';
@@ -2751,7 +4309,7 @@ requestAnimationFrame(loop);
   if (saved && !kickedBy) {
     $('#lNick').value = saved.nick;
     $('#lPw').value = saved.pw;
-    S.pending = { nick: saved.nick, pw: saved.pw, invite: S.pending.invite };
+    S.pending = { nick: saved.nick, pw: saved.pw, invite: S.pending.invite || "" };
     connect(saved.nick, saved.pw);
   }
 })();
