@@ -259,8 +259,19 @@ function tint(r, g, b, hue) {
   const rgb = hslToRgb(((hue % 360) + 360) % 360, sat, hsl[2]);
   return rgb;
 }
-function variant(id, hairHue, outfitHue) {
-  const key = id + '|' + hairHue + '|' + outfitHue;
+/* ── 부위별 색 : 머리 / 옷 / 구두 ──
+   · 머리 : 저장된 머리 마스크(둘레 보정 포함) 픽셀만
+   · 옷   : 턱선 아래 ~ 발목 위의 옷(원피스·셔츠·바지) 픽셀만 — 구두·양말·피부·머리는 건드리지 않는다
+   · 구두 : 발끝 띠(아래 8%) 안의 신발 픽셀만 — 옷색이 구두를 물들이지 않는다
+   이렇게 하면 화면에서 고른 부위와 실제로 바뀌는 부위가 정확히 같아진다. */
+function shoeTopOf(s) {
+  if (s.shoeTop !== undefined) return s.shoeTop;
+  /* 발끝 띠 : 스프라이트 높이의 아래 8% (196px 기준 약 16px) */
+  s.shoeTop = Math.round(s.h * 0.918);
+  return s.shoeTop;
+}
+function variant(id, hairHue, outfitHue, shoeHue) {
+  const key = id + '|' + hairHue + '|' + outfitHue + '|' + shoeHue;
   if (SPCACHE.has(key)) return SPCACHE.get(key);
   const s = SPR[id];
   const cv = mk(s.w, s.h);
@@ -269,8 +280,20 @@ function variant(id, hairHue, outfitHue) {
   c.drawImage(s.cv, 0, 0);
   const mask = fullHairMask(id);
   const chin = s.face ? s.face[3] : s.h * 0.55;
+  const shoeTop = shoeTopOf(s);
   const img = c.getImageData(0, 0, s.w, s.h);
   const d = img.data;
+  const color = (hue, r, g, b, satMin) => {
+    const hsl = rgb2hsl(r, g, b);
+    const h = ((hue % 360) + 360) % 360;
+    /* 흰 천(원피스·운동화)도 고른 색으로 물든다 : 아주 옅게 색을 입혀 음영은 남긴다 */
+    if (hsl[1] < 0.13) {
+      if (hsl[2] < 0.55) return null;              /* 회색 그림자·검정은 그대로 */
+      return hslToRgb(h, 0.34, Math.max(0.42, Math.min(0.9, hsl[2] * 0.95)));
+    }
+    if (hsl[1] < 0.16 || hsl[2] < 0.14 || hsl[2] > 0.985) return null;
+    return hslToRgb(h, Math.max(satMin, Math.min(0.8, hsl[1])), hsl[2]);
+  };
   for (let y = 0; y < s.h; y++) {
     for (let x = 0; x < s.w; x++) {
       const idx = y * s.w + x;
@@ -287,12 +310,19 @@ function variant(id, hairHue, outfitHue) {
       }
       if (y < chin * 0.96) continue;
       if (isSkin(r, g, b)) continue;
-      /* 마스크가 놓친 머리카락 픽셀에도 옷색을 입히지 않는다 */
+      /* 마스크가 놓친 머리카락 픽셀에는 옷·구두색을 입히지 않는다 */
       if (nearHair(s, r, g, b, 34)) continue;
-      const hsl = rgb2hsl(r, g, b);
-      if (hsl[1] < 0.16 || hsl[2] < 0.14 || hsl[2] > 0.93) continue;
+      if (y >= shoeTop) {
+        /* 발끝 띠 = 구두. 흰 양말·운동화의 흰 부분은 그대로 둔다 */
+        if (shoeHue === null) continue;
+        const rgb = color(shoeHue, r, g, b, 0.3);
+        if (!rgb) continue;
+        d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2];
+        continue;
+      }
       if (outfitHue === null) continue;
-      const rgb = hslToRgb(((outfitHue % 360) + 360) % 360, Math.max(0.32, Math.min(0.8, hsl[1])), hsl[2]);
+      const rgb = color(outfitHue, r, g, b, 0.32);
+      if (!rgb) continue;
       d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2];
     }
   }
@@ -356,7 +386,7 @@ function spriteOf(prof) {
     return rec;
   }
   const id = prof.kit || 'boy1';
-  const cv = variant(id, prof.hair === undefined ? null : prof.hair, prof.outfit === undefined ? null : prof.outfit);
+  const cv = variant(id, prof.hair === undefined ? null : prof.hair, prof.outfit === undefined ? null : prof.outfit, prof.shoe === undefined ? null : prof.shoe);
   const s = SPR[id];
   return { cv, w: s.w, h: s.h, face: s.face };
 }
@@ -1687,6 +1717,100 @@ const FURN = {
         g.bezierCurveTo(28 + i * 22, 22, 42 + i * 22, 18, 34 + i * 22, 6);
         g.stroke();
       }
+    } },
+
+  /* ── 달구집 : 달구가 들어가 한 바퀴 돌고 머리를 내밀어 쉬는 집 ── */
+  doghouse: { w: 148, h: 122, solid: [116, 30], label: '달구집',
+    draw(g, dir) {
+      const W = 148, H = 122, cx = W / 2;
+      fShadow(g, cx + 4, H - 6, 60, 9, 0.28);
+      /* 앞면 벽 */
+      const b = fBody(g, W, H, dir, { dep: 10, x0: 14, x1: W - 14, y0: 46, y1: H - 5, front: '#b98a4e', top: '#d0a468', side: '#8a6132' });
+      /* 나무 판결 */
+      g.fillStyle = 'rgba(122,80,36,.35)';
+      for (let x = b.x + 7; x < b.x + b.w - 3; x += 11) g.fillRect(x, b.y + 3, 1, b.h - 5);
+      g.fillStyle = 'rgba(255,236,190,.28)';
+      g.fillRect(b.x, b.y + 1, b.w, 1);
+      /* 지붕 : 짚/나무 기와 */
+      g.fillStyle = '#7a4a26';
+      g.beginPath();
+      g.moveTo(6, 52); g.lineTo(cx, 8); g.lineTo(W - 6, 52); g.lineTo(W - 14, 58); g.lineTo(cx, 20); g.lineTo(14, 58);
+      g.closePath(); g.fill();
+      g.fillStyle = '#9a6434';
+      g.beginPath(); g.moveTo(6, 52); g.lineTo(cx, 8); g.lineTo(W - 6, 52); g.lineTo(W - 10, 52); g.lineTo(cx, 14); g.lineTo(10, 52); g.closePath(); g.fill();
+      for (let i = 0; i < 7; i++) {
+        const t = i / 6;
+        const x = 10 + (W - 20) * t, y = 52 - Math.sin(t * Math.PI) * 30;
+        g.fillStyle = 'rgba(70,40,18,.28)';
+        g.fillRect(Math.round(x), Math.round(y), 1, 8);
+      }
+      g.fillStyle = '#5a3618';
+      g.fillRect(4, 50, W - 8, 5);
+      g.fillStyle = '#c08a4a';
+      g.fillRect(4, 50, W - 8, 1);
+      /* 굴 입구 : 어두운 아치 */
+      const dx = cx, dy = H - 6, dw = 40, dh = 44;
+      g.fillStyle = '#2a1a0e';
+      g.beginPath();
+      g.moveTo(dx - dw / 2, dy);
+      g.lineTo(dx - dw / 2, dy - dh * 0.55);
+      g.quadraticCurveTo(dx, dy - dh - 6, dx + dw / 2, dy - dh * 0.55);
+      g.lineTo(dx + dw / 2, dy);
+      g.closePath(); g.fill();
+      g.fillStyle = 'rgba(0,0,0,.45)';
+      g.beginPath();
+      g.moveTo(dx - dw / 2 + 5, dy);
+      g.lineTo(dx - dw / 2 + 5, dy - dh * 0.52);
+      g.quadraticCurveTo(dx, dy - dh + 1, dx + dw / 2 - 5, dy - dh * 0.52);
+      g.lineTo(dx + dw / 2 - 5, dy);
+      g.closePath(); g.fill();
+      /* 입구 테두리 */
+      g.strokeStyle = '#7a4a26'; g.lineWidth = 3;
+      g.beginPath();
+      g.moveTo(dx - dw / 2, dy);
+      g.lineTo(dx - dw / 2, dy - dh * 0.55);
+      g.quadraticCurveTo(dx, dy - dh - 6, dx + dw / 2, dy - dh * 0.55);
+      g.lineTo(dx + dw / 2, dy);
+      g.stroke();
+      /* 이름 팻말 */
+      g.fillStyle = '#3a2414'; g.fillRect(cx - 22, 52, 44, 13);
+      g.fillStyle = '#f0d7a4'; g.fillRect(cx - 20, 54, 40, 9);
+      g.fillStyle = '#6a3f18';
+      g.font = '700 7px "Apple SD Gothic Neo","Malgun Gothic",sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('달구집', cx, 59);
+      g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+    } },
+
+  /* ── 달구 밥그릇 : 밥을 먹으러 오는 자리 ── */
+  bowl: { w: 76, h: 50, solid: [56, 14], label: '달구 밥그릇',
+    draw(g, dir) {
+      const W = 76, H = 50, cx = W / 2;
+      fShadow(g, cx + 2, H - 5, 28, 5, 0.24);
+      /* 그릇 몸통 */
+      const body = g.createLinearGradient(0, 22, 0, H - 6);
+      body.addColorStop(0, '#d8d2c4'); body.addColorStop(1, '#a49c8c');
+      g.fillStyle = body;
+      g.beginPath();
+      g.moveTo(10, 24); g.lineTo(W - 10, 24);
+      g.quadraticCurveTo(W - 6, H - 6, cx, H - 6);
+      g.quadraticCurveTo(6, H - 6, 10, 24);
+      g.closePath(); g.fill();
+      /* 물그릇 테두리 */
+      g.fillStyle = '#efe9dc';
+      g.beginPath(); g.ellipse(cx, 24, 28, 8, 0, 0, 7); g.fill();
+      /* 밥 : 갈색 사료 더미 */
+      g.fillStyle = '#8a5a30';
+      g.beginPath(); g.ellipse(cx, 22, 20, 6, 0, 0, 7); g.fill();
+      g.fillStyle = '#a56f3c';
+      for (let i = 0; i < 12; i++) {
+        const a = i / 12 * Math.PI * 2;
+        g.beginPath(); g.arc(cx + Math.cos(a) * (5 + (i % 3) * 4), 21 + Math.sin(a) * 2.4, 1.6, 0, 7); g.fill();
+      }
+      /* 물그릇 옆 물컵 */
+      g.fillStyle = '#9fc6d8'; g.fillRect(W - 22, 14, 12, 10);
+      g.fillStyle = '#c8e6f0'; g.fillRect(W - 22, 14, 12, 2);
+      g.fillStyle = 'rgba(255,255,255,.6)'; g.fillRect(W - 20, 17, 2, 5);
     } }
 };
 

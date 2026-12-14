@@ -494,6 +494,81 @@
   #shareInfo .r b{font-weight:800;word-break:break-all}
   #shareGo{background:#f2c230;border:2px solid #8a6410;color:#3a2416;box-shadow:inset 0 -3px 0 #c99b1c}
   #shareCopy{background:#eadcbe;color:#6b4a30;box-shadow:inset 0 -3px 0 #cbb289;height:38px;font-size:12px;margin-top:6px}
+
+  /* ── v16 : 안전/위험 구역 배지 · 필드 스킬 · AI 초대 카운트다운 · 보스 경고 ── */
+  #zoneBadge{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);z-index:7;pointer-events:none;
+      padding:7px 22px;border-radius:999px;font-size:14px;font-weight:900;letter-spacing:-.2px;white-space:nowrap;
+      border:2px solid;box-shadow:0 6px 18px rgba(0,0,0,.55)}
+  #zoneBadge.safe{color:#eafff0;background:linear-gradient(#1c6b3a,#0e3d21);border-color:#6cf2a0;
+      text-shadow:0 0 10px rgba(110,255,160,.85);animation:zgSafe 2.6s ease-in-out infinite}
+  #zoneBadge.danger{color:#fff0ec;background:linear-gradient(#8a1c14,#4a0c08);border-color:#ff9a80;
+      text-shadow:0 0 10px rgba(255,120,90,.9);animation:zgDanger .9s ease-in-out infinite}
+  @keyframes zgSafe{0%,100%{box-shadow:0 6px 18px rgba(0,0,0,.55),0 0 0 rgba(90,240,150,0)}
+      50%{box-shadow:0 6px 18px rgba(0,0,0,.55),0 0 22px rgba(90,240,150,.75)}}
+  @keyframes zgDanger{0%,100%{transform:translateX(-50%) scale(1);box-shadow:0 6px 18px rgba(0,0,0,.55),0 0 14px rgba(255,90,60,.5)}
+      50%{transform:translateX(-50%) scale(1.045);box-shadow:0 6px 18px rgba(0,0,0,.55),0 0 26px rgba(255,90,60,.95)}}
+  #bossWarn{position:absolute;left:50%;top:8px;transform:translateX(-50%);z-index:8;pointer-events:none;
+      width:max-content;max-width:94%;text-align:center;padding:8px 16px;border-radius:10px;
+      background:rgba(58,10,6,.92);border:2px solid #ff9a6a;color:#ffe6da;font-size:12.5px;font-weight:900;
+      text-shadow:0 0 10px rgba(255,120,80,.8);box-shadow:0 8px 22px rgba(0,0,0,.6);animation:bwPulse 1.4s ease-in-out infinite}
+  @keyframes bwPulse{0%,100%{box-shadow:0 8px 22px rgba(0,0,0,.6),0 0 0 rgba(255,120,80,0)}
+      50%{box-shadow:0 8px 22px rgba(0,0,0,.6),0 0 24px rgba(255,120,80,.85)}}
+  /* 필드 전용 둥근 스킬 버튼 */
+  #fieldBar{position:absolute;right:10px;bottom:52px;z-index:7;display:flex;flex-direction:column;gap:9px;align-items:center}
+  .fskill{position:relative;width:60px;height:60px;border-radius:50%;border:2px solid #ffd27a;
+      background:radial-gradient(circle at 38% 32%,#5a3a18,#2a1a08 72%);color:#ffe9c4;
+      display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;
+      font-family:inherit;box-shadow:0 5px 14px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,236,180,.35)}
+  .fskill i{font-style:normal;font-size:24px;line-height:1;filter:drop-shadow(0 0 6px rgba(255,200,110,.7))}
+  .fskill b{font-size:8.5px;font-weight:900;letter-spacing:-.4px;margin-top:1px;color:#ffe9c4}
+  .fskill u{position:absolute;right:-3px;top:-3px;min-width:19px;height:19px;border-radius:999px;background:#c0562f;
+      border:1.5px solid #ffe0a8;color:#fff8e8;font-size:10px;font-weight:900;text-decoration:none;
+      display:flex;align-items:center;justify-content:center;padding:0 4px}
+  .fskill:active{transform:scale(.94)}
+  .fskill.off{opacity:.42;border-color:#8a7a5a}
+  .fskill.off u{background:#4a4238}
+  .fskill.on{box-shadow:0 0 22px rgba(120,235,255,.85),inset 0 1px 0 rgba(255,255,255,.4);border-color:#a8f0ff}
+  /* AI 초대 카운트다운 (왼쪽 아래) */
+  #aiCount{position:absolute;left:8px;bottom:10px;z-index:7;pointer-events:none;
+      background:linear-gradient(#2e1c0a,#160c04);border:1.6px solid #ffcf6a;border-radius:10px;
+      padding:6px 10px 7px;color:#ffe9b8;box-shadow:0 6px 16px rgba(0,0,0,.55),0 0 16px rgba(255,196,74,.35);
+      line-height:1.3;max-width:74%}
+  #aiCount .who{font-size:10.5px;font-weight:900;color:#ffd98a;letter-spacing:-.2px}
+  #aiCount .left{font-size:12px;font-weight:900;color:#fff6d8;text-shadow:0 0 10px rgba(255,206,110,.8)}
+  #aiCount .left b{font-variant-numeric:tabular-nums;color:#ffe27a}
+  /* 초대 카드 : 필요한 별 개수를 확실히 보이게 */
+  .icard .cost{display:inline-block;font-size:10px;color:#2a1408;font-weight:900;background:linear-gradient(#ffe6a0,#ffc44d);
+      border:1px solid #8a4f1e;border-radius:999px;padding:2px 8px;margin-top:4px;letter-spacing:-.2px;
+      box-shadow:0 2px 6px rgba(0,0,0,.35)}
+  .icard .cost.short{background:linear-gradient(#ffd0c4,#ff8a72);color:#4a0c04}
+  /* 달구 산책 타이머 · 상호작용 원형 메뉴 */
+  #dogTimer{position:absolute;left:8px;top:8px;z-index:7;pointer-events:none;padding:5px 10px;border-radius:999px;
+      background:rgba(24,14,8,.86);border:1.5px solid #b6e08a;color:#eaffd8;font-size:11px;font-weight:900}
+  #botMenu{position:fixed;z-index:44;width:0;height:0;pointer-events:none}
+  #botMenu .bm{position:absolute;width:58px;height:58px;margin:-29px 0 0 -29px;border-radius:50%;
+      border:2px solid #ffd27a;background:radial-gradient(circle at 38% 32%,#4a2f16,#1e1207 74%);color:#ffe9c4;
+      font-family:inherit;font-size:23px;display:flex;align-items:center;justify-content:center;
+      box-shadow:0 6px 16px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,236,180,.35);animation:bmIn .22s ease-out}
+  #botMenu .bm span{position:absolute;bottom:-15px;left:50%;transform:translateX(-50%);font-size:9px;font-weight:900;
+      color:#ffe9c4;text-shadow:0 1px 3px #000;white-space:nowrap}
+  @keyframes bmIn{from{opacity:0;transform:scale(.5)}to{opacity:1;transform:scale(1)}}
+  #botMenu .bm:disabled{opacity:.45}
+  #botMenu .bmWrap{position:absolute;pointer-events:auto}
+  /* 필드스킬 상점 */
+  .shopCard{background:#fdf4e2;border:2px solid #d8bd93;border-radius:8px;padding:9px 10px;margin-bottom:7px}
+  .shopCard h3{margin:0 0 3px;font-size:13px;color:#7a2418;display:flex;align-items:center;gap:6px}
+  .shopCard p{margin:0 0 7px;font-size:10.5px;color:#5b3a24;line-height:1.45}
+  .shopCard .buyRow{display:flex;align-items:center;gap:7px}
+  .shopCard .price{font-size:11px;font-weight:900;color:#a2542c;flex:1}
+  .shopCard button{background:#c8813c;border:1px solid #8a4f1e;border-radius:5px;color:#2a1408;font-size:11px;
+      font-weight:900;padding:7px 11px;font-family:inherit}
+  .shopCard button:disabled{opacity:.5}
+  /* v16 : 필드로 나갈 때 하쿠의 안내를 중앙에 크게 */
+  #outGuide .paper{max-width:366px;text-align:center}
+  #outGuide .modalTitle{font-size:19px;margin-bottom:8px}
+  #outGuide #outGuideSay{font-size:15px;line-height:1.62;font-weight:800;color:#4a2a14;text-align:center;margin:0 0 12px;word-break:keep-all}
+  #outGuide .tiny{font-size:10.5px;line-height:1.55;margin-top:8px}
+  #inGuide #inGuideSay{font-size:13.5px;line-height:1.55}
 </style>
 </head>
 <body>
@@ -518,7 +593,17 @@
     <div id="toast"></div>
     <div id="boardTag">📜 메모장</div>
     <div id="starNotice" class="hidden">✨ 다실에 반짝이는 별이 나타났어요!</div>
-    <div id="outBar" class="hidden"><span>⭐ <b id="outStars">0</b></span><span>💥 <b id="outHits">0</b>/3</span><span id="outHint">🏮 입구 문으로 들어가요</span></div>
+    <div id="outBar" class="hidden"><span>⭐ <b id="outStars">0</b></span><span>💥 <b id="outHits">0</b></span><span id="outHint">🏮 입구 문으로 들어가요</span></div>
+    <div id="zoneBadge" class="hidden">안전구역</div>
+    <div id="bossWarn" class="hidden">⚠ 방망이 대왕 요괴의 구역이에요 — 방망이 사거리와 탐지 범위를 조심해!</div>
+    <div id="fieldBar" class="hidden">
+      <button class="fskill" data-fs="teleport" title="순간이동"><i>⚡</i><b>순간이동</b><u id="fsTeleport">0</u></button>
+      <button class="fskill" data-fs="return" title="귀환"><i>🏮</i><b>귀환</b><u id="fsReturn">0</u></button>
+      <button class="fskill" data-fs="invis" title="투명"><i>👻</i><b>투명</b><u id="fsInvis">0</u></button>
+    </div>
+    <div id="aiCount" class="hidden"></div>
+    <div id="dogTimer" class="hidden"></div>
+    <div id="botMenu"></div>
     <div id="trainMsg" class="hidden">🚂 기차가 지나가요!<span>창밖 기차를 터치하면 별을 받을 수 있어요 ⭐</span></div>
     <div id="decoBar" class="hidden">
       <div id="decoHint">바닥을 콕 찍어 가구를 놓고, 끌어서 옮겨 보세요</div>
@@ -712,6 +797,7 @@
       <button class="btn" id="reroll">🎲 랜덤 뽑기</button>
       <div class="swrow" id="hairRow"><span>머리색</span></div>
       <div class="swrow" id="outfitRow"><span>옷 색</span></div>
+      <div class="swrow" id="shoeRow"><span>구두 색</span></div>
 
       <!-- 나의 얼굴 사진 : 뽑은 캐릭터 얼굴 위에 크고 둥근 원으로 합성 -->
       <input type="file" id="camIn" accept="image/*" capture="user" hidden>
@@ -800,6 +886,18 @@
       <button class="btn ghost" id="outStay">다실에 있을게</button>
     </div>
     <div class="tiny" id="outGuideTip"></div>
+    <button class="btn" id="outShopBtn" style="margin-top:8px">🛒 필드스킬 구매 (별로 사기)</button>
+  </div>
+</div>
+
+<!-- 필드스킬 상점 -->
+<div id="fieldShop" class="modal hidden">
+  <div class="paper">
+    <p class="modalTitle">🛒 필드스킬 상점</p>
+    <p class="modalSub">별로 필드스킬을 사서 횟수만큼 써요.<br>산 횟수는 다실에 돌아갔다 다시 나와도 그대로 남아 있어요.</p>
+    <div id="fieldShopList"></div>
+    <div class="tiny" id="fieldShopMsg"></div>
+    <div class="row2"><button class="btn ghost" id="fieldShopClose">닫기</button></div>
   </div>
 </div>
 
@@ -913,11 +1011,9 @@
     <p class="modalSub" id="giftSub">지금 함께 있는 친구와 잠자는 친구에게 별을 나눠 줄 수 있어요.<br>하쿠·AI·나 자신에게는 보낼 수 없어요.</p>
     <div id="giftList" class="list" style="max-height:32vh"></div>
     <div id="giftNRow">
-      <label>보낼 별</label>
-      <button class="gbtn" data-gn="1">1</button>
-      <button class="gbtn" data-gn="3">3</button>
-      <button class="gbtn" data-gn="5">5</button>
-      <input id="giftN" type="number" min="1" max="99" value="1">
+      <label>보낼 별 (직접 입력)</label>
+      <input id="giftN" type="number" min="1" max="99" value="1" inputmode="numeric" placeholder="숫자">
+      <span class="tiny" style="flex:1 0 100%;text-align:center;margin-top:2px">보낼 개수를 숫자로 적어 주세요</span>
     </div>
     <div class="tiny" id="giftMsg">선물할 친구를 먼저 골라 주세요</div>
     <div class="row2"><button class="btn ghost" id="giftClose">닫기</button></div>
@@ -982,6 +1078,7 @@
       <button data-atab="bots">🐾 소환</button>
       <button data-atab="invites">🎟️ 초대</button>
       <button data-atab="tut">🎬 튜토리얼</button>
+      <button data-atab="field">🌉 필드</button>
       <button data-atab="new">➕ 캐릭터</button>    </div>
     <div id="atab-stars">
       <div class="list" id="starAdminList"></div>
@@ -1064,6 +1161,41 @@
       <div class="list" id="tutUserList" style="max-height:30vh;margin-top:8px"></div>
       <button class="btn" id="somiReset" style="background:#a8321f;color:#fff6e4;box-shadow:inset 0 -3px 0 #7a2014">🗑 이솜 계정 삭제 · 처음부터</button>
       <div class="tiny" id="tutMsg"></div>
+    </div>
+    <div id="atab-field" class="hidden">
+      <p class="modalSub" style="margin-bottom:6px">필드의 몬스터·기차·별·이동 속도와 필드스킬 가격을 여기서 정해요. 저장하면 바로 적용되고 새로 들어온 화면에도 적용돼요.</p>
+      <div class="adminBox" style="margin-top:0;border-top:0;padding-top:0">
+        <h4>👹 일반 몬스터</h4>
+        <div class="adminRow"><label>이동 속도</label><input id="frMonSpeed" type="number" min="5" max="120" value="42"><button id="frSave1">저장</button></div>
+        <div class="adminRow"><label>탐지 범위</label><input id="frMonDetect" type="number" min="80" max="1600" value="520"></div>
+        <div class="adminRow"><label>마릿수 (필드에 자동 배치)</label><input id="frMonCount" type="number" min="1" max="24" value="6"></div>
+        <div class="adminRow"><label>닿으면 깎이는 별</label><input id="frMonStar" type="number" min="1" max="10" value="1"></div>
+        <div class="adminRow"><label>탐지 범위 표시 (원)</label><input id="frMonShow" type="number" min="0" max="1" value="1" style="width:40px"></div>
+      </div>
+      <div class="adminBox">
+        <h4>👺 중간 보스 (방망이 대왕 요괴)</h4>
+        <div class="adminRow"><label>전용 이동 속도</label><input id="frBossSpeed" type="number" min="5" max="120" value="30"></div>
+        <div class="adminRow"><label>공격력 (차감 별)</label><input id="frBossStar" type="number" min="1" max="10" value="2"></div>
+        <div class="adminRow"><label>방망이 사거리 표시</label><input id="frBossShow" type="number" min="0" max="1" value="1" style="width:40px"></div>
+      </div>
+      <div class="adminBox">
+        <h4>🚂 기차 · 별 · 이동</h4>
+        <div class="adminRow"><label>기차 간격 (분)</label><input id="frTrainMin" type="number" min="1" max="60" value="5"></div>
+        <div class="adminRow"><label>기차 터치 보상 (별)</label><input id="frTrainStar" type="number" min="1" max="20" value="1"></div>
+        <div class="adminRow"><label>캐릭터 이동 속도</label><input id="frCharSpeed" type="number" min="40" max="200" value="78"></div>
+        <div class="adminRow"><label>필드 동시 별 최대</label><input id="frStarMax" type="number" min="1" max="80" value="20"></div>
+        <div class="adminRow"><label>하루 획득 한도 (별)</label><input id="frStarCap" type="number" min="1" max="200" value="20"></div>
+        <div class="adminRow"><label>리스폰 간격 (초)</label><input id="frStarRespawn" type="number" min="3" max="600" value="15"></div>
+      </div>
+      <div class="adminBox">
+        <h4>🛒 필드스킬 상품 (가격 별 · 횟수)</h4>
+        <div class="adminRow"><label>⚡ 순간이동</label><input id="fsPriceTeleport" type="number" min="0" max="99" value="1"><input id="fsCountTeleport" type="number" min="1" max="99" value="3"></div>
+        <div class="adminRow"><label>🏮 귀환</label><input id="fsPriceReturn" type="number" min="0" max="99" value="1"><input id="fsCountReturn" type="number" min="1" max="99" value="1"></div>
+        <div class="adminRow"><label>👻 투명 (5초)</label><input id="fsPriceInvis" type="number" min="0" max="99" value="2"><input id="fsCountInvis" type="number" min="1" max="99" value="1"></div>
+        <p class="tiny" style="text-align:left;line-height:1.5">왼쪽 칸 = 가격(별), 오른쪽 칸 = 한 번에 주는 횟수</p>
+      </div>
+      <button class="btn" id="frSaveAll" style="margin-top:6px">💾 필드 설정 모두 저장</button>
+      <div class="tiny" id="frMsg"></div>
     </div>
     <div id="atab-new" class="hidden">
       <p class="modalSub" style="margin-bottom:6px">사진을 넣으면 배경을 지우고 캐릭터로 등록해요. 등록하면 이솜의 [✨ 친구 초대하기] 카드에 바로 나타나요.</p>

@@ -541,10 +541,19 @@ function buildMap(W, H, FLOOR_Y) {
 }
 
 /* ══════════════════════════════════════════════════════════════
-   바깥 : 밤의 온천 거리 + 붉은 다리 (다실의 2배 크기, 2320×1260)
+   바깥 : 밤의 온천 거리 + 붉은 다리 (다실의 4배 넓이, 4640×2520)
    위쪽은 상점가, 가운데는 강과 붉은 다리, 아래쪽은 노점 거리.
-   다리 위가 위험 구역(황금 별)이다.
+   다실 입구 앞은 큰 원형 안전 구역(결계)이다 — 안에는 장애물이 없다.
    ══════════════════════════════════════════════════════════════ */
+const OUT2 = {
+  W: 4640, H: 2520,
+  SKY: 900,                       /* 밤하늘·상점가 높이 */
+  RIVER: { y0: 900, y1: 1520 },
+  BRIDGE: { x0: 1980, x1: 2940 },
+  DOOR: { x: 2320, y: 2210, w: 136, h: 140 },
+  SAFE: { cx: 2320, cy: 2080, r: 430 },   /* 원형 안전 구역 */
+  BOSS: { x: 3560, y: 1800 }              /* 중간 보스 자리 (동쪽 광장) */
+};
 function buildOutside(W, H, FLOOR_Y) {
   const cv = mk(W, H);
   const g = cv.getContext('2d');
@@ -554,105 +563,123 @@ function buildOutside(W, H, FLOOR_Y) {
   const ell = (cx, cy, rx, ry, c) => { g.fillStyle = c; g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, 7); g.fill(); };
   const solids = [];
   const lanterns = [];
-  const RIVER = { y0: 430, y1: 744 };
-  const BRIDGE = { x0: 900, x1: 1420 };
+  const SKYH = OUT2.SKY;
+  const RIVER = OUT2.RIVER;
+  const BRIDGE = OUT2.BRIDGE;
+  const DOOR = OUT2.DOOR;
+  const SAFE = OUT2.SAFE;
 
   /* ── 밤하늘 ── */
-  const sky = g.createLinearGradient(0, 0, 0, 430);
+  const sky = g.createLinearGradient(0, 0, 0, SKYH);
   sky.addColorStop(0, '#0a1020');
   sky.addColorStop(0.55, '#14203a');
   sky.addColorStop(1, '#2a2a46');
   g.fillStyle = sky;
-  g.fillRect(0, 0, W, 430);
-  for (let i = 0; i < 240; i++) {
-    const x = rnd(i) * W, y = rnd(i + 50) * 320;
-    const a = 0.25 + rnd(i + 7) * 0.6;
+  g.fillRect(0, 0, W, SKYH);
+  for (let i = 0; i < 900; i++) {
+    const x = rnd(i) * W, y = rnd(i + 50) * (SKYH - 120);
+    const a = 0.22 + rnd(i + 7) * 0.6;
     R(x, y, 1.5, 1.5, 'rgba(226,236,255,' + a.toFixed(2) + ')');
   }
   /* 달 */
-  ell(W * 0.76, 96, 54, 54, 'rgba(255,244,214,.16)');
-  ell(W * 0.76, 96, 40, 40, '#f6efd2');
-  ell(W * 0.76 - 10, 86, 9, 8, 'rgba(214,206,180,.55)');
-  ell(W * 0.76 + 12, 106, 13, 10, 'rgba(214,206,180,.45)');
+  ell(W * 0.78, 210, 104, 104, 'rgba(255,244,214,.16)');
+  ell(W * 0.78, 210, 78, 78, '#f6efd2');
+  ell(W * 0.78 - 20, 190, 17, 15, 'rgba(214,206,180,.55)');
+  ell(W * 0.78 + 24, 232, 25, 19, 'rgba(214,206,180,.45)');
+  /* 멀리 구름 */
+  for (let i = 0; i < 8; i++) {
+    const y = 120 + rnd(i + 3) * 520, x = rnd(i + 9) * W;
+    ell(x, y, 220 + rnd(i) * 180, 26 + rnd(i + 1) * 16, 'rgba(70,90,130,.10)');
+  }
 
-  /* ── 위쪽 상점가 (여관 · 온천집) ── */
-  R(0, 300, W, 140, '#1a1420');
+  /* ── 위쪽 상점가 (여관 · 온천집) : 넓어진 거리에 맞춰 이어 붙인다 ── */
+  R(0, SKYH - 300, W, 300, '#1a1420');
   const shops = [
-    { x: 40, w: 300, h: 210, c: '#3a2a24', sign: '溫' },
-    { x: 360, w: 260, h: 180, c: '#33262a', sign: '湯' },
-    { x: 1480, w: 280, h: 200, c: '#302630', sign: '宿' },
-    { x: 1780, w: 260, h: 176, c: '#362a26', sign: '茶' },
-    { x: 2060, w: 220, h: 196, c: '#2c2228', sign: '酒' }
+    { x: 70, w: 520, h: 420, c: '#3a2a24', sign: '溫' },
+    { x: 640, w: 460, h: 360, c: '#33262a', sign: '湯' },
+    { x: 1140, w: 480, h: 400, c: '#302630', sign: '宿' },
+    { x: 3020, w: 470, h: 380, c: '#362a26', sign: '茶' },
+    { x: 3540, w: 440, h: 350, c: '#2c2228', sign: '酒' },
+    { x: 4030, w: 520, h: 410, c: '#342630', sign: '湯' }
   ];
-  shops.forEach((s, i) => {
-    const y = 430 - s.h;
+  shops.forEach((s) => {
+    const y = SKYH - s.h;
     R(s.x, y, s.w, s.h, s.c);
-    R(s.x, y, s.w, 10, '#4a3a30');
-    R(s.x + 8, y + 16, s.w - 16, 6, '#241a18');
-    /* 창문 불빛 */
-    for (let k = 0; k < Math.floor(s.w / 70); k++) {
-      const wx = s.x + 20 + k * 70, wy = y + 46;
-      R(wx, wy, 42, 52, 'rgba(255,196,110,.82)');
-      R(wx, wy, 42, 3, 'rgba(255,232,170,.9)');
-      R(wx + 20, wy, 2, 52, 'rgba(120,60,20,.35)');
-      R(wx, wy + 24, 42, 2, 'rgba(120,60,20,.28)');
-      R(wx - 3, wy - 3, 48, 3, '#1c1210');
+    R(s.x, y, s.w, 18, '#4a3a30');
+    R(s.x + 14, y + 30, s.w - 28, 10, '#241a18');
+    for (let k = 0; k < Math.floor(s.w / 140); k++) {
+      const wx = s.x + 40 + k * 140, wy = y + 92;
+      R(wx, wy, 84, 104, 'rgba(255,196,110,.82)');
+      R(wx, wy, 84, 6, 'rgba(255,232,170,.9)');
+      R(wx + 40, wy, 4, 104, 'rgba(120,60,20,.35)');
+      R(wx, wy + 48, 84, 4, 'rgba(120,60,20,.28)');
+      R(wx - 6, wy - 6, 96, 6, '#1c1210');
+      const lx = wx + 42, ly = wy - 26;
+      if (k % 2 === 0) {
+        const halo = g.createRadialGradient(lx, ly, 2, lx, ly, 60);
+        halo.addColorStop(0, 'rgba(255,180,100,.38)');
+        halo.addColorStop(1, 'rgba(255,150,70,0)');
+        g.fillStyle = halo;
+        g.beginPath(); g.arc(lx, ly, 60, 0, 7); g.fill();
+        ell(lx, ly, 18, 24, '#e0563c');
+        R(lx - 18, ly - 6, 36, 4, 'rgba(150,40,24,.4)');
+        R(lx - 2, ly - 28, 4, 8, '#2a1a12');
+        lanterns.push({ x: lx, y: ly, r: 18 });
+      }
     }
     /* 지붕 */
     g.fillStyle = '#151018';
     g.beginPath();
-    g.moveTo(s.x - 14, y + 4);
-    g.lineTo(s.x + s.w / 2, y - 34);
-    g.lineTo(s.x + s.w + 14, y + 4);
+    g.moveTo(s.x - 28, y + 8);
+    g.lineTo(s.x + s.w / 2, y - 68);
+    g.lineTo(s.x + s.w + 28, y + 8);
     g.closePath(); g.fill();
-    R(s.x - 14, y + 2, s.w + 28, 8, '#221a20');
+    R(s.x - 28, y + 4, s.w + 56, 16, '#221a20');
     /* 간판 */
-    R(s.x + s.w - 56, y + 12, 34, 62, '#7a2418');
-    R(s.x + s.w - 52, y + 16, 26, 54, '#e8d8b0');
+    R(s.x + s.w - 112, y + 26, 68, 124, '#7a2418');
+    R(s.x + s.w - 104, y + 34, 52, 108, '#e8d8b0');
     g.fillStyle = '#5a1a12';
-    g.font = '700 20px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
+    g.font = '700 40px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(s.sign, s.x + s.w - 39, y + 44);
-    /* 초롱 */
-    const lx = s.x + 26;
-    const ly = y + 30;
-    const halo = g.createRadialGradient(lx, ly, 2, lx, ly, 70);
+    g.fillText(s.sign, s.x + s.w - 78, y + 88);
+    /* 커다란 초롱 */
+    const lx = s.x + 60, ly = y + 70;
+    const halo = g.createRadialGradient(lx, ly, 4, lx, ly, 150);
     halo.addColorStop(0, 'rgba(255,170,90,.40)');
     halo.addColorStop(1, 'rgba(255,140,60,0)');
     g.fillStyle = halo;
-    g.beginPath(); g.arc(lx, ly, 70, 0, 7); g.fill();
-    ell(lx, ly, 9, 12, '#e0563c');
-    R(lx - 9, ly - 3, 18, 2, 'rgba(150,40,24,.4)');
-    R(lx - 9, ly + 3, 18, 2, 'rgba(150,40,24,.4)');
-    R(lx - 1, ly - 14, 2, 4, '#2a1a12');
-    lanterns.push({ x: lx, y: ly, r: 9 });
-    solids.push({ x: s.x, y: y + 40, w: s.w, h: s.h - 40 });
+    g.beginPath(); g.arc(lx, ly, 150, 0, 7); g.fill();
+    ell(lx, ly, 20, 27, '#e0563c');
+    R(lx - 20, ly - 7, 40, 4, 'rgba(150,40,24,.4)');
+    R(lx - 20, ly + 7, 40, 4, 'rgba(150,40,24,.4)');
+    R(lx - 2, ly - 32, 4, 9, '#2a1a12');
+    lanterns.push({ x: lx, y: ly, r: 20 });
+    solids.push({ x: s.x, y: y + 80, w: s.w, h: s.h - 80 });
   });
-  solids.push({ x: 0, y: 0, w: W, h: 430 });
+  solids.push({ x: 0, y: 0, w: W, h: SKYH });
 
   /* ── 다리 건너 큰 목욕탕 (油屋) ── */
   (function bathhouse() {
-    const x0 = 620, x1 = 1500, base = 436;
-    /* 본관 */
-    R(x0, 210, x1 - x0, base - 210, '#3a2028');
-    R(x0, 210, x1 - x0, 6, '#5a3438');
-    R(x0 + 12, 224, x1 - x0 - 24, base - 238, '#2a1620');
-    /* 창문 불빛 (3줄) */
-    for (let r = 0; r < 3; r++) {
-      for (let c = 0; c < 9; c++) {
-        const wx = x0 + 46 + c * 88, wy = 250 + r * 58;
-        R(wx, wy, 50, 36, r === 1 && c === 4 ? 'rgba(255,246,206,.95)' : 'rgba(255,196,110,.86)');
+    const x0 = 1240, x1 = 3000, base = SKYH - 24;
+    R(x0, 440, x1 - x0, base - 440, '#3a2028');
+    R(x0, 440, x1 - x0, 12, '#5a3438');
+    R(x0 + 24, 468, x1 - x0 - 48, base - 496, '#2a1620');
+    /* 창문 불빛 (4줄) */
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 18; c++) {
+        const wx = x0 + 92 + c * 88, wy = 500 + r * 78;
+        R(wx, wy, 50, 38, (r === 1 && c === 9) ? 'rgba(255,246,206,.95)' : 'rgba(255,196,110,.86)');
         R(wx, wy, 50, 3, 'rgba(255,238,180,.9)');
-        R(wx + 24, wy, 2, 36, 'rgba(110,50,20,.32)');
-        R(wx, wy + 17, 50, 1, 'rgba(110,50,20,.26)');
+        R(wx + 24, wy, 2, 38, 'rgba(110,50,20,.32)');
+        R(wx, wy + 18, 50, 1, 'rgba(110,50,20,.26)');
         R(wx - 4, wy - 4, 58, 3, '#1c1216');
-        if (c % 2 === 0) {
-          const lx = wx + 25, ly = wy - 12;
-          ell(lx, ly, 6, 8, '#e0563c');
-          R(lx - 6, ly - 2, 12, 2, 'rgba(150,40,24,.32)');
-          R(lx - 1, ly - 11, 2, 4, '#2a1a12');
-          lanterns.push({ x: lx, y: ly, r: 6 });
+        if (c % 2 === 0 && r === 3) {
+          const lx = wx + 25, ly = wy - 20;
+          ell(lx, ly, 11, 14, '#e0563c');
+          R(lx - 11, ly - 3, 22, 3, 'rgba(150,40,24,.32)');
+          R(lx - 2, ly - 20, 4, 7, '#2a1a12');
+          lanterns.push({ x: lx, y: ly, r: 11 });
         }
       }
     }
@@ -667,46 +694,44 @@ function buildOutside(W, H, FLOOR_Y) {
       g.quadraticCurveTo(cx - half * 0.6, y + h * 0.18, cx - half, y);
       g.closePath(); g.fill();
       g.fillStyle = edge;
-      g.fillRect(cx - half, y - 2, half * 2, 3);
+      g.fillRect(cx - half, y - 4, half * 2, 6);
     }
-    roof((x0 + x1) / 2, 214, (x1 - x0) / 2 + 12, 34, '#22161c', '#4a3038');
-    roof((x0 + x1) / 2, 168, (x1 - x0) / 2 - 70, 30, '#22161c', '#4a3038');
-    roof((x0 + x1) / 2, 124, (x1 - x0) / 2 - 190, 28, '#22161c', '#4a3038');
-    /* 꼭대기 장식 */
-    R((x0 + x1) / 2 - 3, 70, 6, 30, '#6a4a30');
-    ell((x0 + x1) / 2, 66, 8, 8, '#c9a04a');
+    roof((x0 + x1) / 2, 446, (x1 - x0) / 2 + 24, 68, '#22161c', '#4a3038');
+    roof((x0 + x1) / 2, 352, (x1 - x0) / 2 - 140, 60, '#22161c', '#4a3038');
+    roof((x0 + x1) / 2, 262, (x1 - x0) / 2 - 380, 56, '#22161c', '#4a3038');
+    R((x0 + x1) / 2 - 6, 148, 12, 60, '#6a4a30');
+    ell((x0 + x1) / 2, 140, 16, 16, '#c9a04a');
     /* 큰 간판 油屋 */
-    const sx2 = (x0 + x1) / 2 + 210, sy2 = 300;
-    R(sx2 - 26, sy2 - 52, 52, 104, '#7a2418');
-    R(sx2 - 22, sy2 - 48, 44, 96, '#f0dcae');
+    const sx2 = (x0 + x1) / 2 + 430, sy2 = 640;
+    R(sx2 - 52, sy2 - 104, 104, 208, '#7a2418');
+    R(sx2 - 44, sy2 - 96, 88, 192, '#f0dcae');
     g.fillStyle = '#5a1a12';
-    g.font = '700 26px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
+    g.font = '700 52px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText('油', sx2, sy2 - 26);
-    g.fillText('屋', sx2, sy2 + 18);
+    g.fillText('油', sx2, sy2 - 52);
+    g.fillText('屋', sx2, sy2 + 36);
     g.textBaseline = 'alphabetic';
     g.textAlign = 'left';
     /* 입구 */
-    R((x0 + x1) / 2 - 90, 340, 180, 96, '#1c1216');
-    R((x0 + x1) / 2 - 78, 352, 156, 84, 'rgba(255,206,130,.55)');
-    R((x0 + x1) / 2 - 78, 352, 156, 3, '#c9a86a');
-    for (let x = (x0 + x1) / 2 - 60; x < (x0 + x1) / 2 + 60; x += 8) R(x, 356, 2, 78, 'rgba(120,60,24,.30)');
-    /* 입구 초롱 */
-    [[-96, 356], [96, 356]].forEach(([dx, dy]) => {
+    R((x0 + x1) / 2 - 180, 700, 360, 200, '#1c1216');
+    R((x0 + x1) / 2 - 156, 724, 312, 172, 'rgba(255,206,130,.55)');
+    R((x0 + x1) / 2 - 156, 724, 312, 6, '#c9a86a');
+    for (let x = (x0 + x1) / 2 - 120; x < (x0 + x1) / 2 + 120; x += 16) R(x, 732, 4, 160, 'rgba(120,60,24,.30)');
+    [[-196, 740], [196, 740]].forEach(([dx, dy]) => {
       const lx = (x0 + x1) / 2 + dx, ly = dy;
-      const halo = g.createRadialGradient(lx, ly, 2, lx, ly, 64);
+      const halo = g.createRadialGradient(lx, ly, 3, lx, ly, 130);
       halo.addColorStop(0, 'rgba(255,180,100,.38)');
       halo.addColorStop(1, 'rgba(255,150,70,0)');
       g.fillStyle = halo;
-      g.beginPath(); g.arc(lx, ly, 64, 0, 7); g.fill();
-      R(lx - 2, ly - 26, 4, 16, '#2a1a12');
-      ell(lx, ly, 11, 15, '#e0563c');
-      R(lx - 10, ly - 14, 20, 2, '#7a2a18');
-      R(lx - 10, ly + 12, 20, 2, '#7a2a18');
-      lanterns.push({ x: lx, y: ly, r: 10 });
+      g.beginPath(); g.arc(lx, ly, 130, 0, 7); g.fill();
+      R(lx - 4, ly - 52, 8, 30, '#2a1a12');
+      ell(lx, ly, 22, 30, '#e0563c');
+      R(lx - 20, ly - 28, 40, 4, '#7a2a18');
+      R(lx - 20, ly + 24, 40, 4, '#7a2a18');
+      lanterns.push({ x: lx, y: ly, r: 22 });
     });
-    solids.push({ x: x0, y: 200, w: x1 - x0, h: 36 });
+    solids.push({ x: x0, y: 420, w: x1 - x0, h: 480 });
   })();
 
   /* ── 강 ── */
@@ -716,412 +741,373 @@ function buildOutside(W, H, FLOOR_Y) {
   water.addColorStop(1, '#0f1c2c');
   g.fillStyle = water;
   g.fillRect(0, RIVER.y0, W, RIVER.y1 - RIVER.y0);
-  /* 물결 · 달빛 · 등불 반영 */
-  for (let i = 0; i < 260; i++) {
+  for (let i = 0; i < 900; i++) {
     const x = rnd(i + 11) * W;
-    const y = RIVER.y0 + 8 + rnd(i + 23) * (RIVER.y1 - RIVER.y0 - 14);
-    const w = 6 + rnd(i + 31) * 26;
-    R(x, y, w, 1, 'rgba(150,196,232,' + (0.06 + rnd(i + 41) * 0.16).toFixed(2) + ')');
+    const y = RIVER.y0 + 10 + rnd(i + 23) * (RIVER.y1 - RIVER.y0 - 18);
+    const w = 10 + rnd(i + 31) * 46;
+    R(x, y, w, 1, 'rgba(150,196,232,' + (0.05 + rnd(i + 41) * 0.14).toFixed(2) + ')');
   }
-  for (let i = 0; i < 26; i++) {
+  for (let i = 0; i < 44; i++) {
     const x = (i * 173 + 60) % W;
-    R(x, RIVER.y0 + 26, 3, RIVER.y1 - RIVER.y0 - 52, 'rgba(255,186,110,.10)');
-    R(x + 1, RIVER.y0 + 30, 1, RIVER.y1 - RIVER.y0 - 60, 'rgba(255,214,150,.10)');
+    R(x, RIVER.y0 + 40, 4, RIVER.y1 - RIVER.y0 - 80, 'rgba(255,186,110,.10)');
+    R(x + 2, RIVER.y0 + 50, 2, RIVER.y1 - RIVER.y0 - 100, 'rgba(255,214,150,.10)');
   }
   solids.push({ x: 0, y: RIVER.y0, w: BRIDGE.x0, h: RIVER.y1 - RIVER.y0 });
   solids.push({ x: BRIDGE.x1, y: RIVER.y0, w: W - BRIDGE.x1, h: RIVER.y1 - RIVER.y0 });
 
   /* ── 붉은 다리 ── */
   (function bridge() {
-    const x0 = BRIDGE.x0, x1 = BRIDGE.x1, y0 = RIVER.y0 - 6, y1 = RIVER.y1 + 6;
-    /* 다리 그림자 */
-    R(x0 - 16, y1, x1 - x0 + 32, 10, 'rgba(6,10,18,.45)');
-    /* 다리 바닥 */
+    const x0 = BRIDGE.x0, x1 = BRIDGE.x1, y0 = RIVER.y0 - 10, y1 = RIVER.y1 + 10;
+    R(x0 - 30, y1, x1 - x0 + 60, 20, 'rgba(6,10,18,.45)');
     R(x0, y0, x1 - x0, y1 - y0, '#8a2a21');
-    R(x0, y0, x1 - x0, 8, '#b4432f');
-    R(x0, y1 - 8, x1 - x0, 8, '#5a1611');
-    /* 널판 */
-    for (let x = x0 + 10; x < x1 - 6; x += 26) {
-      R(x, y0 + 8, 2, y1 - y0 - 16, 'rgba(60,14,10,.35)');
-      R(x + 2, y0 + 8, 1, y1 - y0 - 16, 'rgba(214,120,90,.22)');
+    R(x0, y0, x1 - x0, 16, '#b4432f');
+    R(x0, y1 - 16, x1 - x0, 16, '#5a1611');
+    for (let x = x0 + 20; x < x1 - 10; x += 52) {
+      R(x, y0 + 16, 3, y1 - y0 - 32, 'rgba(60,14,10,.35)');
+      R(x + 3, y0 + 16, 2, y1 - y0 - 32, 'rgba(214,120,90,.22)');
     }
-    for (let y = y0 + 24; y < y1 - 12; y += 30) R(x0 + 6, y, x1 - x0 - 12, 1, 'rgba(60,14,10,.28)');
+    for (let y = y0 + 48; y < y1 - 24; y += 60) R(x0 + 12, y, x1 - x0 - 24, 2, 'rgba(60,14,10,.28)');
     /* 난간 */
-    R(x0 + 6, y0 + 6, x1 - x0 - 12, 7, '#c0503c');
-    R(x0 + 6, y0 + 6, x1 - x0 - 12, 2, '#e0705a');
-    R(x0 + 6, y1 - 16, x1 - x0 - 12, 7, '#9a3427');
-    for (let x = x0 + 14; x < x1 - 10; x += 58) {
-      R(x, y0 + 6, 7, y1 - y0 - 20, '#a53a29');
-      R(x, y0 + 6, 2, y1 - y0 - 20, '#d06a52');
-      R(x - 2, y0 + 2, 11, 5, '#7a2219');
+    R(x0 + 12, y0 + 12, x1 - x0 - 24, 14, '#c0503c');
+    R(x0 + 12, y0 + 12, x1 - x0 - 24, 4, '#e0705a');
+    R(x0 + 12, y1 - 32, x1 - x0 - 24, 14, '#9a3427');
+    for (let x = x0 + 28; x < x1 - 20; x += 116) {
+      R(x, y0 + 12, 14, y1 - y0 - 40, '#a53a29');
+      R(x, y0 + 12, 4, y1 - y0 - 40, '#d06a52');
+      R(x - 4, y0 + 4, 22, 10, '#7a2219');
     }
-    /* 다리 위 초롱 */
-    for (let k = 0; k < 4; k++) {
-      const lx = x0 + 70 + k * 130, ly = y0 + 20;
-      const halo = g.createRadialGradient(lx, ly, 2, lx, ly, 62);
+    for (let k = 0; k < 8; k++) {
+      const lx = x0 + 140 + k * 130;
+      const ly = k < 4 ? y0 + 40 : y1 - 40;
+      const halo = g.createRadialGradient(lx, ly, 3, lx, ly, 120);
       halo.addColorStop(0, 'rgba(255,190,110,.38)');
       halo.addColorStop(1, 'rgba(255,150,70,0)');
       g.fillStyle = halo;
-      g.beginPath(); g.arc(lx, ly, 62, 0, 7); g.fill();
-      ell(lx, ly, 8, 11, '#f0b45a');
-      R(lx - 8, ly - 2, 16, 1, 'rgba(160,80,30,.35)');
-      R(lx - 1, ly - 14, 2, 4, '#2a1a12');
+      g.beginPath(); g.arc(lx, ly, 120, 0, 7); g.fill();
+      ell(lx, ly, 16, 22, '#f0b45a');
+      R(lx - 16, ly - 4, 32, 2, 'rgba(160,80,30,.35)');
+      R(lx - 2, ly - 28, 4, 8, '#2a1a12');
+      lanterns.push({ x: lx, y: ly, r: 16 });
     }
-    /* 다리 위 위험 표시 (황금 별 구역) */
-    R(x0 + 40, y0 + 40, x1 - x0 - 80, 2, 'rgba(255,214,120,.20)');
+    R(x0 + 80, y0 + 80, x1 - x0 - 160, 4, 'rgba(255,214,120,.20)');
     g.fillStyle = 'rgba(255,226,150,.55)';
-    g.font = '700 13px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
+    g.font = '700 26px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
     g.textAlign = 'center';
-    g.fillText('⚠ 황금 별은 다리 위에', (x0 + x1) / 2, y0 + 58);
+    g.fillText('⚠ 황금 별은 다리 위에', (x0 + x1) / 2, y0 + 120);
+    g.textAlign = 'left';
   })();
 
-  /* ── 아래쪽 돌길 ── */
-  R(0, RIVER.y1, W, H - RIVER.y1, '#3a3630');
-  for (let y = RIVER.y1; y < H; y += 26) {
-    for (let x = (Math.floor(y / 26) % 2) * 26; x < W; x += 52) {
-      R(x + 1, y + 1, 50, 24, rnd(x * 0.7 + y * 1.3) > 0.5 ? '#43403a' : '#3f3c36');
-      R(x + 1, y + 1, 50, 1, 'rgba(120,112,96,.20)');
-      R(x + 1, y + 24, 50, 1, 'rgba(10,8,6,.35)');
+  /* ── 아래쪽 돌길 : 큰 판석 바닥 (벽처럼 보이지 않게 밝고 넓게) ── */
+  R(0, RIVER.y1, W, H - RIVER.y1, '#57524a');
+  const TW = 168, TH = 84;
+  for (let y = RIVER.y1, row = 0; y < H; y += TH, row++) {
+    const off = (row % 2) * (TW / 2);
+    for (let x = -off; x < W; x += TW) {
+      const v = rnd(x * 0.13 + y * 0.71);
+      const c = v > 0.66 ? '#585349' : v > 0.33 ? '#565147' : '#544f46';
+      R(x + 2, y + 2, TW - 4, TH - 4, c);
+      /* 판석 이음선만 아주 옅게 (벽처럼 보이지 않게) */
+      R(x + 2, y + 2, TW - 4, 1, 'rgba(198,188,170,.10)');
+      R(x + 2, y + TH - 3, TW - 4, 1, 'rgba(22,18,14,.20)');
+      for (let k = 0; k < 4; k++) {
+        const px2 = x + 16 + rnd(x + k * 7 + y) * (TW - 32);
+        const py2 = y + 14 + rnd(y + k * 11 + x) * (TH - 28);
+        R(px2, py2, 2, 1, 'rgba(206,198,182,.12)');
+        R(px2 + 2, py2 + 2, 1, 1, 'rgba(30,26,22,.16)');
+      }
     }
   }
-  /* 물에 젖은 자리 반사 */
-  for (let i = 0; i < 12; i++) {
-    const x = 120 + i * 180, y = RIVER.y1 + 80 + (i % 3) * 90;
-    ell(x, y, 46, 12, 'rgba(140,170,200,.07)');
-    ell(x, y, 22, 6, 'rgba(255,196,130,.06)');
+  for (let i = 0; i < 24; i++) {
+    const x = 240 + i * 190, y = RIVER.y1 + 110 + (i % 3) * 160;
+    ell(x, y, 90, 22, 'rgba(140,170,200,.07)');
+    ell(x, y, 44, 12, 'rgba(255,196,130,.06)');
   }
   /* 노점 · 입간판 */
   (function stalls() {
-    const spots = [[220, 980], [640, 1030], [1660, 990], [2040, 1050]];
+    const spots = [[440, 1980], [1420, 2070], [3640, 1960], [4300, 2080], [2680, 2400], [900, 2400]];
     spots.forEach(([sx, sy], i) => {
-      R(sx - 52, sy - 76, 104, 8, '#5a3a24');
-      R(sx - 46, sy - 68, 4, 60, '#4a2c18');
-      R(sx + 42, sy - 68, 4, 60, '#4a2c18');
-      R(sx - 60, sy - 96, 120, 22, i % 2 ? '#7a2a20' : '#2a3a52');
-      R(sx - 60, sy - 96, 120, 3, i % 2 ? '#a8443a' : '#3f5a7a');
-      for (let x = sx - 56; x < sx + 54; x += 10) R(x, sy - 74, 2, 10, 'rgba(240,220,180,.35)');
-      ell(sx, sy + 2, 54, 10, 'rgba(10,8,6,.30)');
-      R(sx - 48, sy - 44, 96, 14, '#6b4527');
-      R(sx - 48, sy - 44, 96, 2, '#8a5c34');
-      for (let k = 0; k < 5; k++) ell(sx - 34 + k * 17, sy - 48, 6, 4, k % 2 ? '#e8d8b0' : '#c98a5a');
-      /* 작은 초롱 */
-      ell(sx + 62, sy - 88, 7, 9, '#e0563c');
-      lanterns.push({ x: sx + 62, y: sy - 88, r: 7 });
-      solids.push({ x: sx - 54, y: sy - 52, w: 108, h: 18 });
+      R(sx - 104, sy - 152, 208, 16, '#5a3a24');
+      R(sx - 92, sy - 136, 8, 120, '#4a2c18');
+      R(sx + 84, sy - 136, 8, 120, '#4a2c18');
+      R(sx - 120, sy - 192, 240, 44, i % 2 ? '#7a2a20' : '#2a3a52');
+      R(sx - 120, sy - 192, 240, 6, i % 2 ? '#a8443a' : '#3f5a7a');
+      for (let x = sx - 112; x < sx + 108; x += 20) R(x, sy - 148, 4, 20, 'rgba(240,220,180,.35)');
+      ell(sx, sy + 4, 108, 20, 'rgba(10,8,6,.30)');
+      R(sx - 96, sy - 88, 192, 28, '#6b4527');
+      R(sx - 96, sy - 88, 192, 4, '#8a5c34');
+      for (let k = 0; k < 8; k++) ell(sx - 68 + k * 19, sy - 96, 10, 7, k % 2 ? '#e8d8b0' : '#c98a5a');
+      ell(sx + 124, sy - 176, 14, 18, '#e0563c');
+      lanterns.push({ x: sx + 124, y: sy - 176, r: 14 });
+      solids.push({ x: sx - 108, y: sy - 104, w: 216, h: 36 });
     });
   })();
   /* 온천 김이 피어오른다 */
-  for (let i = 0; i < 10; i++) {
-    const x = 90 + i * 220, y = RIVER.y1 - 30 + (i % 3) * 60;
-    const gr = g.createRadialGradient(x, y, 4, x, y, 90);
+  for (let i = 0; i < 22; i++) {
+    const x = 180 + i * 420, y = RIVER.y1 - 60 + (i % 3) * 120;
+    const gr = g.createRadialGradient(x, y, 8, x, y, 180);
     gr.addColorStop(0, 'rgba(220,240,240,.10)');
     gr.addColorStop(1, 'rgba(200,230,230,0)');
     g.fillStyle = gr;
-    g.beginPath(); g.ellipse(x, y, 90, 46, 0, 0, 7); g.fill();
+    g.beginPath(); g.ellipse(x, y, 180, 92, 0, 0, 7); g.fill();
   }
   /* ── 다리 앞 거리 : 초롱 줄 · 입간판 · 돌초롱 ── */
   (function street() {
-    /* 거리 위 초롱 줄 */
-    for (let bx = 60; bx < W - 40; bx += 420) {
-      R(bx, RIVER.y1 + 58, 360, 2, '#241810');
-      for (let k = 0; k < 5; k++) {
-        const lx = bx + 30 + k * 76, ly = RIVER.y1 + 74;
-        const halo = g.createRadialGradient(lx, ly, 2, lx, ly, 46);
+    for (let bx = 120; bx < W - 80; bx += 840) {
+      R(bx, RIVER.y1 + 116, 720, 4, '#241810');
+      for (let k = 0; k < 9; k++) {
+        const lx = bx + 60 + k * 152, ly = RIVER.y1 + 148;
+        const halo = g.createRadialGradient(lx, ly, 4, lx, ly, 92);
         halo.addColorStop(0, 'rgba(255,180,100,.30)');
         halo.addColorStop(1, 'rgba(255,150,70,0)');
         g.fillStyle = halo;
-        g.beginPath(); g.arc(lx, ly, 46, 0, 7); g.fill();
-        R(lx, RIVER.y1 + 58, 1, 8, '#2a1a12');
-        ell(lx, ly, 6, 8, '#e8623e');
-        R(lx - 6, ly - 2, 12, 1, 'rgba(150,40,24,.35)');
-        lanterns.push({ x: lx, y: ly, r: 6 });
+        g.beginPath(); g.arc(lx, ly, 92, 0, 7); g.fill();
+        R(lx, RIVER.y1 + 116, 2, 16, '#2a1a12');
+        ell(lx, ly, 12, 16, '#e8623e');
+        R(lx - 12, ly - 4, 24, 2, 'rgba(150,40,24,.35)');
+        lanterns.push({ x: lx, y: ly, r: 12 });
       }
     }
-    /* 돌초롱 */
-    [[980, 930], [1360, 930], [820, 1120], [1520, 1120]].forEach(([sx, sy]) => {
-      ell(sx, sy + 2, 16, 5, 'rgba(8,8,10,.34)');
-      R(sx - 3, sy - 34, 6, 34, '#6a6660');
-      R(sx - 11, sy - 46, 22, 13, '#7a766e');
-      R(sx - 8, sy - 44, 16, 9, 'rgba(255,196,120,.65)');
-      R(sx - 14, sy - 50, 28, 5, '#5a564e');
-      R(sx - 10, sy - 60, 20, 6, '#6a6660');
-      const halo = g.createRadialGradient(sx, sy - 40, 2, sx, sy - 40, 52);
+    [[1700, 1800], [3000, 1800], [1620, 2340], [3080, 2340], [1180, 1800], [3460, 2280]].forEach(([sx, sy]) => {
+      ell(sx, sy + 4, 32, 10, 'rgba(8,8,10,.34)');
+      R(sx - 6, sy - 68, 12, 68, '#6a6660');
+      R(sx - 22, sy - 92, 44, 26, '#7a766e');
+      R(sx - 16, sy - 88, 32, 18, 'rgba(255,196,120,.65)');
+      R(sx - 28, sy - 100, 56, 10, '#5a564e');
+      R(sx - 20, sy - 120, 40, 12, '#6a6660');
+      const halo = g.createRadialGradient(sx, sy - 80, 3, sx, sy - 80, 104);
       halo.addColorStop(0, 'rgba(255,190,110,.26)');
       halo.addColorStop(1, 'rgba(255,160,60,0)');
       g.fillStyle = halo;
-      g.beginPath(); g.arc(sx, sy - 40, 52, 0, 7); g.fill();
-      lanterns.push({ x: sx, y: sy - 40, r: 8 });
-      solids.push({ x: sx - 12, y: sy - 58, w: 24, h: 26 });
+      g.beginPath(); g.arc(sx, sy - 80, 104, 0, 7); g.fill();
+      lanterns.push({ x: sx, y: sy - 80, r: 16 });
+      solids.push({ x: sx - 24, y: sy - 116, w: 48, h: 52 });
     });
     /* 거리 이름 입간판 */
-    const gx = 1040, gy = 1050;
-    ell(gx, gy + 2, 22, 6, 'rgba(8,8,10,.34)');
-    R(gx - 4, gy - 56, 8, 58, '#4a2c18');
-    R(gx - 46, gy - 92, 92, 40, '#2a160c');
-    R(gx - 43, gy - 89, 86, 34, '#efd9a8');
-    R(gx - 43, gy - 89, 86, 2, '#fff6dc');
+    const gx = 1520, gy = 1940;
+    ell(gx, gy + 4, 44, 12, 'rgba(8,8,10,.34)');
+    R(gx - 8, gy - 112, 16, 116, '#4a2c18');
+    R(gx - 92, gy - 184, 184, 80, '#2a160c');
+    R(gx - 86, gy - 178, 172, 68, '#efd9a8');
+    R(gx - 86, gy - 178, 172, 4, '#fff6dc');
     g.fillStyle = '#5a2a10';
-    g.font = '700 12px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
+    g.font = '700 24px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
     g.textAlign = 'center';
-    g.fillText('온천 거리', gx, gy - 74);
-    g.font = '700 8px "Apple SD Gothic Neo","Malgun Gothic",sans-serif';
+    g.fillText('온천 거리', gx, gy - 148);
+    g.font = '700 16px "Apple SD Gothic Neo","Malgun Gothic",sans-serif';
     g.fillStyle = '#8a5a2a';
-    g.fillText('ゆ · 夜の街', gx, gy - 62);
+    g.fillText('ゆ · 夜の街', gx, gy - 124);
     g.textAlign = 'left';
-    solids.push({ x: gx - 46, y: gy - 92, w: 92, h: 30 });
+    solids.push({ x: gx - 92, y: gy - 184, w: 184, h: 60 });
   })();
 
   /* ── 다실 입구 문 (아래 가운데) : 여기로만 다실에 들어간다 ── */
-  const DOOR = { x: 1096, y: 1100, w: 132, h: 134 };
-  /* 입구 앞 안전 구역(결계) : 널찍하게 (가로 430 · 세로 274) — 요괴가 들어오지 못하는 피난처 */
-  const SAFE = { x: 950, y: 948, w: 430, h: 274 };
   (function outDoor() {
     const dx = DOOR.x, dy = DOOR.y, dw = DOOR.w, dh = DOOR.h;
-    /* 문 뒤 황금빛 */
-    const aura = g.createRadialGradient(dx + dw / 2, dy + dh * 0.55, 6, dx + dw / 2, dy + dh * 0.55, 120);
+    const aura = g.createRadialGradient(dx + dw / 2, dy + dh * 0.55, 8, dx + dw / 2, dy + dh * 0.55, 240);
     aura.addColorStop(0, 'rgba(255,206,124,.30)');
     aura.addColorStop(0.5, 'rgba(255,174,84,.14)');
     aura.addColorStop(1, 'rgba(255,150,50,0)');
     g.fillStyle = aura;
-    g.beginPath(); g.ellipse(dx + dw / 2, dy + dh * 0.55, 120, 118, 0, 0, 7); g.fill();
-    /* 문틀 */
-    R(dx - 8, dy - 10, dw + 16, dh + 10, '#160d08');
-    R(dx - 5, dy - 7, dw + 10, dh + 7, '#5a3820');
-    R(dx - 2, dy - 4, dw + 4, dh + 4, '#7d5530');
-    R(dx, dy, dw, 12, '#6b4527');
-    R(dx, dy, dw, 2, '#9a6c3e');
-    R(dx, dy, 10, dh, '#6b4527');
-    R(dx, dy, 2, dh, '#9a6c3e');
-    R(dx + dw - 10, dy, 10, dh, '#5a3820');
-    /* 문짝 : 격자 + 따뜻한 종이 불빛 */
-    const px = dx + 10, py = dy + 14, pw = dw - 20, ph = dh - 20;
+    g.beginPath(); g.ellipse(dx + dw / 2, dy + dh * 0.55, 240, 236, 0, 0, 7); g.fill();
+    R(dx - 16, dy - 20, dw + 32, dh + 20, '#160d08');
+    R(dx - 10, dy - 14, dw + 20, dh + 14, '#5a3820');
+    R(dx - 4, dy - 8, dw + 8, dh + 8, '#7d5530');
+    R(dx, dy, dw, 24, '#6b4527');
+    R(dx, dy, dw, 4, '#9a6c3e');
+    R(dx, dy, 20, dh, '#6b4527');
+    R(dx, dy, 4, dh, '#9a6c3e');
+    R(dx + dw - 20, dy, 20, dh, '#5a3820');
+    const px = dx + 20, py = dy + 28, pw = dw - 40, ph = dh - 40;
     const paper = g.createLinearGradient(0, py, 0, py + ph);
     paper.addColorStop(0, '#fff4d8');
     paper.addColorStop(0.5, '#f4e2ba');
     paper.addColorStop(1, '#e2c898');
     g.fillStyle = paper;
     g.fillRect(px, py, pw, ph);
-    for (let yy = py + 6; yy < py + ph - 4; yy += 5) R(px + 2, yy, pw - 4, 1, 'rgba(176,146,102,.14)');
-    for (let k = 1; k < 5; k++) R(px, py + Math.round(ph * k / 5), pw, 2, '#8a6134');
-    for (let k = 1; k < 3; k++) R(px + Math.round(pw * k / 3), py, 2, ph, '#8a6134');
-    R(px, py, 3, ph, '#7a4f2c');
-    R(px + pw - 3, py, 3, ph, '#6b4527');
-    /* 손잡이 · 문턱 */
-    ell(dx + dw * 0.5, py + ph * 0.52, 5, 5, '#3a2415');
-    ell(dx + dw * 0.5, py + ph * 0.52, 3.4, 3.4, '#c9a24a');
-    R(dx - 6, dy + dh - 8, dw + 12, 6, '#3a2415');
-    R(dx - 4, dy + dh - 10, dw + 8, 4, '#8a5c34');
-    R(dx - 4, dy + dh - 10, dw + 8, 1, '#c4935c');
-    /* 이름표 */
-    R(dx + 30, dy - 36, dw - 60, 20, '#2a160c');
-    R(dx + 32, dy - 34, dw - 64, 16, '#f3d79a');
+    for (let yy = py + 12; yy < py + ph - 8; yy += 10) R(px + 4, yy, pw - 8, 2, 'rgba(176,146,102,.14)');
+    for (let k = 1; k < 5; k++) R(px, py + Math.round(ph * k / 5), pw, 4, '#8a6134');
+    for (let k = 1; k < 3; k++) R(px + Math.round(pw * k / 3), py, 4, ph, '#8a6134');
+    R(px, py, 6, ph, '#7a4f2c');
+    R(px + pw - 6, py, 6, ph, '#6b4527');
+    ell(dx + dw * 0.5, py + ph * 0.52, 10, 10, '#3a2415');
+    ell(dx + dw * 0.5, py + ph * 0.52, 7, 7, '#c9a24a');
+    R(dx - 12, dy + dh - 16, dw + 24, 12, '#3a2415');
+    R(dx - 8, dy + dh - 20, dw + 16, 8, '#8a5c34');
+    R(dx - 8, dy + dh - 20, dw + 16, 2, '#c4935c');
+    R(dx + 60, dy - 72, dw - 120, 40, '#2a160c');
+    R(dx + 64, dy - 68, dw - 128, 32, '#f3d79a');
     g.fillStyle = '#5a2a10';
-    g.font = '700 10px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
+    g.font = '700 22px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText('🏮 다실', dx + dw / 2, dy - 26);
+    g.fillText('🏮 다실', dx + dw / 2, dy - 50);
     g.textBaseline = 'alphabetic';
     g.textAlign = 'left';
-    /* 문 옆 초롱 */
-    [[dx - 18, dy + 24], [dx + dw + 18, dy + 24]].forEach(([lx, ly]) => {
-      const halo = g.createRadialGradient(lx, ly, 2, lx, ly, 40);
+    [[dx - 36, dy + 48], [dx + dw + 36, dy + 48]].forEach(([lx, ly]) => {
+      const halo = g.createRadialGradient(lx, ly, 4, lx, ly, 90);
       halo.addColorStop(0, 'rgba(255,190,110,.45)');
       halo.addColorStop(1, 'rgba(255,150,60,0)');
       g.fillStyle = halo;
-      g.beginPath(); g.arc(lx, ly, 40, 0, 7); g.fill();
-      R(lx, ly - 30, 1, 22, '#2a1a12');
-      ell(lx, ly, 9, 12, '#e0563c');
-      R(lx - 9, ly - 2, 18, 1, 'rgba(150,40,24,.35)');
-      R(lx - 1, ly - 15, 2, 4, '#2a1a12');
-      lanterns.push({ x: lx, y: ly, r: 9 });
+      g.beginPath(); g.arc(lx, ly, 90, 0, 7); g.fill();
+      R(lx, ly - 60, 2, 44, '#2a1a12');
+      ell(lx, ly, 18, 25, '#e0563c');
+      R(lx - 18, ly - 4, 36, 2, 'rgba(150,40,24,.35)');
+      R(lx - 2, ly - 32, 4, 8, '#2a1a12');
+      lanterns.push({ x: lx, y: ly, r: 18 });
     });
   })();
 
-  /* ── 입구 앞 안전 구역 : 결계(빛 테두리) ── */
+  /* ── 입구 앞 안전 구역 : 큰 원형 결계 (안에 장애물 없음 · 작은 팻말 없음) ── */
   (function safeZone() {
-    const S = SAFE;
-    const cx = S.x + S.w / 2, cy = S.y + S.h / 2;
-    /* 바닥의 은은한 빛 */
-    const gr = g.createRadialGradient(cx, cy + S.h * 0.18, 8, cx, cy + S.h * 0.18, S.w * 0.62);
+    const cx = SAFE.cx, cy = SAFE.cy, r = SAFE.r;
+    const gr = g.createRadialGradient(cx, cy, 10, cx, cy, r);
     gr.addColorStop(0, 'rgba(255,232,170,.20)');
-    gr.addColorStop(0.55, 'rgba(255,214,140,.10)');
+    gr.addColorStop(0.55, 'rgba(255,214,140,.11)');
+    gr.addColorStop(0.9, 'rgba(255,206,120,.06)');
     gr.addColorStop(1, 'rgba(255,200,110,0)');
     g.fillStyle = gr;
-    g.beginPath(); g.ellipse(cx, cy + S.h * 0.16, S.w * 0.52, S.h * 0.44, 0, 0, 7); g.fill();
-    /* 결계 테두리 : 둥근 사각 빛줄 */
-    const rr = 26;
-    const path = () => {
-      g.beginPath();
-      g.moveTo(S.x + rr, S.y);
-      g.lineTo(S.x + S.w - rr, S.y);
-      g.quadraticCurveTo(S.x + S.w, S.y, S.x + S.w, S.y + rr);
-      g.lineTo(S.x + S.w, S.y + S.h - rr);
-      g.quadraticCurveTo(S.x + S.w, S.y + S.h, S.x + S.w - rr, S.y + S.h);
-      g.lineTo(S.x + rr, S.y + S.h);
-      g.quadraticCurveTo(S.x, S.y + S.h, S.x, S.y + S.h - rr);
-      g.lineTo(S.x, S.y + rr);
-      g.quadraticCurveTo(S.x, S.y, S.x + rr, S.y);
-      g.closePath();
-    };
+    g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fill();
+    /* 결계 테두리 : 숨쉬는 금빛 원 */
     g.save();
-    path();
     g.strokeStyle = 'rgba(255,224,150,.55)';
-    g.lineWidth = 3;
+    g.lineWidth = 8;
     g.shadowColor = 'rgba(255,206,120,.9)';
-    g.shadowBlur = 12;
-    g.stroke();
+    g.shadowBlur = 26;
+    g.beginPath(); g.arc(cx, cy, r, 0, 7); g.stroke();
     g.restore();
     g.save();
-    path();
     g.strokeStyle = 'rgba(255,248,214,.9)';
-    g.lineWidth = 1;
-    g.stroke();
+    g.lineWidth = 2.4;
+    g.beginPath(); g.arc(cx, cy, r, 0, 7); g.stroke();
+    g.strokeStyle = 'rgba(255,236,180,.36)';
+    g.lineWidth = 2;
+    g.beginPath(); g.arc(cx, cy, r - 26, 0, 7); g.stroke();
     g.restore();
-    /* 결계 부적 : 네 모서리 · 변 가운데 */
-    const marks = [
-      [S.x + rr, S.y + 2], [S.x + S.w / 2, S.y + 2], [S.x + S.w - rr, S.y + 2],
-      [S.x + 2, cy], [S.x + S.w - 2, cy],
-      [S.x + rr, S.y + S.h - 2], [S.x + S.w / 2, S.y + S.h - 2], [S.x + S.w - rr, S.y + S.h - 2]
-    ];
-    marks.forEach(([mx, my]) => {
+    /* 결계 부적 : 원 둘레 여덟 곳 */
+    for (let i = 0; i < 12; i++) {
+      const a = i / 12 * Math.PI * 2;
+      const mx = cx + Math.cos(a) * r, my = cy + Math.sin(a) * r;
       g.fillStyle = 'rgba(255,240,190,.85)';
-      R(mx, my - 3, 2, 7, 'rgba(255,240,190,.85)');
-      R(mx - 3, my, 8, 2, 'rgba(255,240,190,.85)');
+      R(mx, my - 8, 4, 16, 'rgba(255,240,190,.85)');
+      R(mx - 8, my, 16, 4, 'rgba(255,240,190,.85)');
       g.fillStyle = 'rgba(255,255,236,.95)';
-      g.fillRect(mx, my, 2, 2);
-    });
-    /* 안전 구역 글자 */
-    g.fillStyle = 'rgba(38,24,12,.55)';
-    g.fillRect(S.x + 12, S.y + 10, 74, 20);
-    g.fillStyle = 'rgba(255,238,190,.92)';
-    g.font = '700 11px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
-    g.textAlign = 'left';
-    g.textBaseline = 'middle';
-    g.fillText('🛡 안전 구역', S.x + 18, S.y + 21);
-    g.textBaseline = 'alphabetic';
+      g.fillRect(mx, my, 3, 3);
+    }
+    /* 바닥에 은은한 문양 고리 */
+    g.strokeStyle = 'rgba(255,226,160,.14)';
+    g.lineWidth = 2;
+    g.beginPath(); g.arc(cx, cy, r * 0.62, 0, 7); g.stroke();
+    g.beginPath(); g.arc(cx, cy, r * 0.34, 0, 7); g.stroke();
   })();
 
-  /* ── 걸을 수 있는 곳 / 없는 곳 경계를 또렷하게 ── */
+  /* ── 걸을 수 있는 곳 / 없는 곳 경계 ── */
   (function edges() {
-    /* 강물 : 둑 밝은 선 + 아래 그늘 (물에는 못 들어간다) */
-    R(0, RIVER.y0 - 5, W, 3, 'rgba(196,226,250,.75)');
-    R(0, RIVER.y0 - 2, W, 3, 'rgba(16,28,44,.75)');
-    R(0, RIVER.y1 - 2, W, 4, 'rgba(12,20,32,.8)');
-    R(0, RIVER.y1 + 2, W, 3, 'rgba(200,228,250,.5)');
-    /* 물가 경계 : 못 들어가는 곳 표시 (작은 빗금) */
-    for (let x = 0; x < W; x += 24) {
-      R(x + 4, RIVER.y0 + 3, 12, 2, 'rgba(150,196,238,.28)');
-      R(x + 4, RIVER.y1 - 6, 12, 2, 'rgba(150,196,238,.24)');
+    R(0, RIVER.y0 - 10, W, 6, 'rgba(196,226,250,.75)');
+    R(0, RIVER.y0 - 4, W, 6, 'rgba(16,28,44,.75)');
+    R(0, RIVER.y1 - 4, W, 8, 'rgba(12,20,32,.8)');
+    R(0, RIVER.y1 + 4, W, 6, 'rgba(200,228,250,.5)');
+    for (let x = 0; x < W; x += 48) {
+      R(x + 8, RIVER.y0 + 6, 24, 4, 'rgba(150,196,238,.28)');
+      R(x + 8, RIVER.y1 - 12, 24, 4, 'rgba(150,196,238,.24)');
     }
-    /* 다리 : 걸을 수 있는 널판 경계 */
-    R(BRIDGE.x0 + 4, RIVER.y0 + 2, 2, RIVER.y1 - RIVER.y0 - 4, 'rgba(255,206,160,.55)');
-    R(BRIDGE.x1 - 6, RIVER.y0 + 2, 2, RIVER.y1 - RIVER.y0 - 4, 'rgba(255,206,160,.55)');
-    /* 건물 앞 : 접지 그늘 + 밝은 턱 */
-    const shopBases = [[40, 300], [360, 260], [1480, 280], [1780, 260], [2060, 220]];
-    shopBases.forEach(([x, w]) => {
-      R(x, 428, w, 4, 'rgba(8,6,10,.55)');
-      R(x, 424, w, 2, 'rgba(120,96,80,.45)');
-    });
-    /* 돌길과 마당 : 바깥 테두리 */
-    R(26, RIVER.y1 + 4, 6, H - RIVER.y1 - 30, 'rgba(0,0,0,.35)');
-    R(W - 32, RIVER.y1 + 4, 6, H - RIVER.y1 - 30, 'rgba(0,0,0,.35)');
-    R(0, H - 30, W, 4, 'rgba(6,6,8,.55)');
+    R(BRIDGE.x0 + 8, RIVER.y0 + 4, 4, RIVER.y1 - RIVER.y0 - 8, 'rgba(255,206,160,.55)');
+    R(BRIDGE.x1 - 12, RIVER.y0 + 4, 4, RIVER.y1 - RIVER.y0 - 8, 'rgba(255,206,160,.55)');
+    R(52, RIVER.y1 + 8, 12, H - RIVER.y1 - 60, 'rgba(0,0,0,.35)');
+    R(W - 64, RIVER.y1 + 8, 12, H - RIVER.y1 - 60, 'rgba(0,0,0,.35)');
+    R(0, H - 60, W, 8, 'rgba(6,6,8,.55)');
   })();
 
   /* 가장자리 벽 · 비네트 */
-  solids.push({ x: 0, y: 0, w: 26, h: H });
-  solids.push({ x: W - 26, y: 0, w: 26, h: H });
-  solids.push({ x: 0, y: H - 26, w: W, h: 26 });
-  const vg = g.createLinearGradient(0, 0, 0, 160);
+  solids.push({ x: 0, y: 0, w: 52, h: H });
+  solids.push({ x: W - 52, y: 0, w: 52, h: H });
+  solids.push({ x: 0, y: H - 52, w: W, h: 52 });
+  const vg = g.createLinearGradient(0, 0, 0, 320);
   vg.addColorStop(0, 'rgba(0,0,0,.45)');
   vg.addColorStop(1, 'rgba(0,0,0,0)');
   g.fillStyle = vg;
-  g.fillRect(0, 0, W, 160);
-  const vg2 = g.createLinearGradient(0, H - 180, 0, H);
+  g.fillRect(0, 0, W, 320);
+  const vg2 = g.createLinearGradient(0, H - 360, 0, H);
   vg2.addColorStop(0, 'rgba(0,0,0,0)');
   vg2.addColorStop(1, 'rgba(0,0,0,.45)');
   g.fillStyle = vg2;
-  g.fillRect(0, H - 180, W, 180);
-  const vg3 = g.createLinearGradient(0, 0, 120, 0);
+  g.fillRect(0, H - 360, W, 360);
+  const vg3 = g.createLinearGradient(0, 0, 240, 0);
   vg3.addColorStop(0, 'rgba(0,0,0,.40)');
   vg3.addColorStop(1, 'rgba(0,0,0,0)');
   g.fillStyle = vg3;
-  g.fillRect(0, 0, 120, H);
-  const vg4 = g.createLinearGradient(W - 120, 0, W, 0);
+  g.fillRect(0, 0, 240, H);
+  const vg4 = g.createLinearGradient(W - 240, 0, W, 0);
   vg4.addColorStop(0, 'rgba(0,0,0,0)');
   vg4.addColorStop(1, 'rgba(0,0,0,.40)');
   g.fillStyle = vg4;
-  g.fillRect(W - 120, 0, 120, H);
-  /* ── 걸을 수 있는 곳과 없는 곳 : 전통 나무 울타리 ──
-     광장(아래 돌길) 좌·우·아래 외곽, 강가 좌우 둑, 다리 양옆, 다리 북쪽 막다른 곳을
-     한눈에 보이는 나무 울타리로 이어 붙인다. 울타리 안쪽이 갈 수 있는 곳이다. */
+  g.fillRect(W - 240, 0, 240, H);
+
+  /* ── 걸을 수 있는 곳과 없는 곳 : 전통 나무 울타리 ── */
   (function fences() {
-    const D = '#3a2415', M = '#6b4527', L = '#9a6c3e', H = '#c9975c', SH = 'rgba(6,4,8,.42)';
-    const POST = 46, POST_W = 7, FH = 30;
+    const D = '#3a2415', M = '#6b4527', L = '#9a6c3e', H2 = '#c9975c', SH = 'rgba(6,4,8,.42)';
+    const POST = 92, POST_W = 14, FH = 58;
     function post(x, y) {
       g.fillStyle = M; g.fillRect(Math.round(x), Math.round(y - FH), POST_W, FH);
-      g.fillStyle = L; g.fillRect(Math.round(x), Math.round(y - FH), 3, FH);
-      g.fillStyle = H; g.fillRect(Math.round(x), Math.round(y - FH), 1, FH);
-      g.fillStyle = D; g.fillRect(Math.round(x + POST_W - 2), Math.round(y - FH), 2, FH);
-      g.fillStyle = L; g.fillRect(Math.round(x - 1), Math.round(y - FH - 3), POST_W + 2, 4);
-      g.fillStyle = H; g.fillRect(Math.round(x - 1), Math.round(y - FH - 3), POST_W + 2, 1);
-      g.fillStyle = D; g.fillRect(Math.round(x + 3), Math.round(y - FH), 1, FH);
+      g.fillStyle = L; g.fillRect(Math.round(x), Math.round(y - FH), 6, FH);
+      g.fillStyle = H2; g.fillRect(Math.round(x), Math.round(y - FH), 2, FH);
+      g.fillStyle = D; g.fillRect(Math.round(x + POST_W - 4), Math.round(y - FH), 4, FH);
+      g.fillStyle = L; g.fillRect(Math.round(x - 2), Math.round(y - FH - 6), POST_W + 4, 8);
+      g.fillStyle = H2; g.fillRect(Math.round(x - 2), Math.round(y - FH - 6), POST_W + 4, 2);
+      g.fillStyle = D; g.fillRect(Math.round(x + 6), Math.round(y - FH), 2, FH);
     }
     function railH(x0, x1, y, thick) {
-      g.fillStyle = SH; g.fillRect(Math.round(x0), Math.round(y + 1), Math.round(x1 - x0), 2);
+      g.fillStyle = SH; g.fillRect(Math.round(x0), Math.round(y + 2), Math.round(x1 - x0), 4);
       g.fillStyle = M; g.fillRect(Math.round(x0), Math.round(y), Math.round(x1 - x0), thick);
-      g.fillStyle = L; g.fillRect(Math.round(x0), Math.round(y), Math.round(x1 - x0), 1);
+      g.fillStyle = L; g.fillRect(Math.round(x0), Math.round(y), Math.round(x1 - x0), 2);
     }
-    /* 가로 울타리 : y 는 밑동, x0~x1 */
     function fenceH(x0, x1, y) {
-      if (x1 - x0 < 12) return;
-      g.fillStyle = SH; g.fillRect(Math.round(x0), Math.round(y - 2), Math.round(x1 - x0), 5);
-      railH(x0, x1, y - 26, 5);
-      railH(x0, x1, y - 15, 4);
-      for (let x = x0 + 6; x < x1 - 8; x += 23) { g.fillStyle = 'rgba(38,20,10,.30)'; g.fillRect(Math.round(x), Math.round(y - 21), 1, 5); }
+      if (x1 - x0 < 24) return;
+      g.fillStyle = SH; g.fillRect(Math.round(x0), Math.round(y - 4), Math.round(x1 - x0), 10);
+      railH(x0, x1, y - 52, 10);
+      railH(x0, x1, y - 30, 8);
+      for (let x = x0 + 12; x < x1 - 16; x += 46) { g.fillStyle = 'rgba(38,20,10,.30)'; g.fillRect(Math.round(x), Math.round(y - 42), 2, 10); }
       for (let x = x0; x <= x1 - POST_W; x += POST) post(x, y);
-      g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(Math.round(x0), Math.round(y + 1), Math.round(x1 - x0), 2);
+      g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(Math.round(x0), Math.round(y + 2), Math.round(x1 - x0), 4);
     }
-    /* 세로 울타리 : x 는 밑동 기둥선, y0~y1 */
     function fenceV(x, y0, y1) {
-      if (y1 - y0 < 12) return;
-      g.fillStyle = SH; g.fillRect(Math.round(x - 2), Math.round(y0), 5, Math.round(y1 - y0));
-      g.fillStyle = M; g.fillRect(Math.round(x - 26), Math.round(y0), 5, Math.round(y1 - y0));
-      g.fillStyle = L; g.fillRect(Math.round(x - 26), Math.round(y0), 1, Math.round(y1 - y0));
-      g.fillStyle = M; g.fillRect(Math.round(x - 15), Math.round(y0), 4, Math.round(y1 - y0));
-      g.fillStyle = L; g.fillRect(Math.round(x - 15), Math.round(y0), 1, Math.round(y1 - y0));
-      for (let y = y0 + 6; y < y1 - 8; y += 23) { g.fillStyle = 'rgba(38,20,10,.30)'; g.fillRect(Math.round(x - 21), Math.round(y), 5, 1); }
+      if (y1 - y0 < 24) return;
+      g.fillStyle = SH; g.fillRect(Math.round(x - 4), Math.round(y0), 10, Math.round(y1 - y0));
+      g.fillStyle = M; g.fillRect(Math.round(x - 52), Math.round(y0), 10, Math.round(y1 - y0));
+      g.fillStyle = L; g.fillRect(Math.round(x - 52), Math.round(y0), 2, Math.round(y1 - y0));
+      g.fillStyle = M; g.fillRect(Math.round(x - 30), Math.round(y0), 8, Math.round(y1 - y0));
+      g.fillStyle = L; g.fillRect(Math.round(x - 30), Math.round(y0), 2, Math.round(y1 - y0));
+      for (let y = y0 + 12; y < y1 - 16; y += 46) { g.fillStyle = 'rgba(38,20,10,.30)'; g.fillRect(Math.round(x - 42), Math.round(y), 10, 2); }
       for (let y = y0; y <= y1 - FH; y += POST) {
-        g.fillStyle = D; g.fillRect(Math.round(x - 3), Math.round(y - 3), 13, POST_W + 6);
-        g.fillStyle = M; g.fillRect(Math.round(x - 1), Math.round(y - 1), POST_W + 2, POST_W + 2);
-        g.fillStyle = L; g.fillRect(Math.round(x - 1), Math.round(y - 1), POST_W + 2, 2);
+        g.fillStyle = D; g.fillRect(Math.round(x - 6), Math.round(y - 6), 26, POST_W + 12);
+        g.fillStyle = M; g.fillRect(Math.round(x - 2), Math.round(y - 2), POST_W + 4, POST_W + 4);
+        g.fillStyle = L; g.fillRect(Math.round(x - 2), Math.round(y - 2), POST_W + 4, 4);
       }
     }
     /* 아래 외곽 (다실 입구 문 자리는 비워 둔다) */
-    fenceH(30, DOOR.x - 22, H - 30);
-    fenceH(DOOR.x + DOOR.w + 22, W - 30, H - 30);
+    fenceH(60, DOOR.x - 60, H - 60);
+    fenceH(DOOR.x + DOOR.w + 60, W - 60, H - 60);
     /* 좌·우 외곽 */
-    fenceV(36, RIVER.y1 + 26, H - 34);
-    fenceV(W - 22, RIVER.y1 + 26, H - 34);
+    fenceV(72, RIVER.y1 + 52, H - 68);
+    fenceV(W - 44, RIVER.y1 + 52, H - 68);
     /* 강가 좌우 둑 (다리 자리는 비운다) */
-    fenceH(30, BRIDGE.x0 - 10, RIVER.y1 - 6);
-    fenceH(BRIDGE.x1 + 10, W - 30, RIVER.y1 - 6);
+    fenceH(60, BRIDGE.x0 - 20, RIVER.y1 - 12);
+    fenceH(BRIDGE.x1 + 20, W - 60, RIVER.y1 - 12);
     /* 다리 양옆 */
-    fenceV(BRIDGE.x0 - 2, RIVER.y0 - 12, RIVER.y1 + 14);
-    fenceV(BRIDGE.x1 + 2, RIVER.y0 - 12, RIVER.y1 + 14);
+    fenceV(BRIDGE.x0 - 4, RIVER.y0 - 24, RIVER.y1 + 28);
+    fenceV(BRIDGE.x1 + 4, RIVER.y0 - 24, RIVER.y1 + 28);
     /* 다리 북쪽 끝 (여관 앞 막다른 곳) */
-    fenceH(BRIDGE.x0 + 6, BRIDGE.x1 - 6, 456);
+    fenceH(BRIDGE.x0 + 12, BRIDGE.x1 - 12, RIVER.y0 - 16);
     const sgx = (BRIDGE.x0 + BRIDGE.x1) / 2;
-    g.fillStyle = '#2a160c'; g.fillRect(Math.round(sgx - 54), 414, 108, 22);
-    g.fillStyle = '#efd9a8'; g.fillRect(Math.round(sgx - 51), 417, 102, 16);
+    g.fillStyle = '#2a160c'; g.fillRect(Math.round(sgx - 130), 820, 260, 52);
+    g.fillStyle = '#efd9a8'; g.fillRect(Math.round(sgx - 124), 826, 248, 40);
     g.fillStyle = '#5a2a10';
-    g.font = '700 10px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
+    g.font = '700 22px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText('여관 안으로는 들어갈 수 없어요', sgx, 426);
+    g.fillText('여관 안으로는 들어갈 수 없어요', sgx, 846);
     g.textAlign = 'left';
     g.textBaseline = 'alphabetic';
   })();
 
-  return { cv, solids, windows: [], lanterns, board: null, plaque: null, door: DOOR, safe: SAFE, river: RIVER, bridge: BRIDGE };
+  return { cv, solids, windows: [], lanterns, board: null, plaque: null, door: DOOR, safe: SAFE, river: RIVER, bridge: BRIDGE, boss: OUT2.BOSS };
 }
