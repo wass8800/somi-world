@@ -5014,7 +5014,7 @@ function paintFieldSkills() {
     const active = !!(S.invisUntil && performance.now() < S.invisUntil);
     iv.classList.toggle('on', active);
     /* 몬스터에게 들킨 상태에서는 쓸 수 없다 */
-    iv.classList.toggle('off', !(fs.invis > 0) || !!S.yokaiSeen || active);
+    iv.classList.toggle('off', !(fs.invis > 0) || !!S.yokaiSeen);
   }
 }
 function paintOutHud() {
@@ -5093,6 +5093,7 @@ function enterOutScene() {
 function leaveOutScene(silent) {
   clearWorldBubbles();
   S.outKnock = null; S.outLock = 0;
+  S.retRise = null;
   S.scene = 'in';
   S.yokai = [];
   S.elite = []; S.boss = null; S.bossSwing = []; S.strikeFx = []; S.invisUntil = 0; S.bossNear = 0; S.yokaiSeen = false;
