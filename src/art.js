@@ -6,6 +6,59 @@
 const SPR = Object.create(null);      // id -> {img, cv, w, h, face}
 const SPCACHE = new Map();
 
+
+/* ── 몸·옷 안쪽의 투명 구멍 메우기 ──
+   누끼(배경 지우기)나 도트 변환에서 밝은 옷·머리카락이 배경과 섞여
+   실루엣 '안쪽'에 alpha 0 픽셀이 남는 경우가 있다. 바깥과 이어진 투명은 그대로 두고,
+   바깥에서 닿지 않는(둘러싸인) 투명 픽셀만 주변 색으로 채운다. */
+function fillInnerHoles(cv) {
+  if (!cv || !cv.width || !cv.height) return 0;
+  const W = cv.width, H = cv.height;
+  const c = cv.getContext('2d');
+  let img;
+  try { img = c.getImageData(0, 0, W, H); } catch (e) { return 0; }
+  const d = img.data;
+  const trans = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) trans[i] = d[i * 4 + 3] < 40 ? 1 : 0;
+  const seen = new Uint8Array(W * H);
+  const stack = [];
+  const push = (x, y) => { const i = y * W + x; if (trans[i] && !seen[i]) { seen[i] = 1; stack.push(i); } };
+  for (let x = 0; x < W; x++) { push(x, 0); push(x, H - 1); }
+  for (let y = 0; y < H; y++) { push(0, y); push(W - 1, y); }
+  while (stack.length) {
+    const i = stack.pop();
+    const x = i % W, y = (i - x) / W;
+    if (x > 0) push(x - 1, y);
+    if (x < W - 1) push(x + 1, y);
+    if (y > 0) push(x, y - 1);
+    if (y < H - 1) push(x, y + 1);
+  }
+  let filled = 0;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (!trans[i] || seen[i]) continue;
+      let col = null;
+      for (let r = 1; r <= 5 && !col; r++) {
+        for (let dy = -r; dy <= r && !col; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            const nx = x + dx, ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            const j = (ny * W + nx) * 4;
+            if (d[j + 3] > 60) { col = [d[j], d[j + 1], d[j + 2]]; break; }
+          }
+        }
+      }
+      if (!col) col = [40, 30, 24];
+      const j = i * 4;
+      d[j] = col[0]; d[j + 1] = col[1]; d[j + 2] = col[2]; d[j + 3] = 255;
+      filled++;
+    }
+  }
+  if (filled) c.putImageData(img, 0, 0);
+  return filled;
+}
+
 function initSprites() {
   const jobs = [];
   Object.keys(SPRITE_DATA).forEach((id) => {
@@ -26,6 +79,7 @@ function initSprites() {
       const c = cv.getContext('2d');
       c.imageSmoothingEnabled = false;
       c.drawImage(s.img, 0, 0, s.w, s.h);
+      fillInnerHoles(cv);
       s.cv = cv;
     });
   });
@@ -152,6 +206,7 @@ function spriteOf(prof) {
       const c = cv.getContext('2d');
       c.imageSmoothingEnabled = false;
       c.drawImage(img, 0, 0, img.width, img.height);
+      fillInnerHoles(cv);
       rec.cv = cv; rec.w = img.width; rec.h = img.height;
     };
     img.src = prof.img;
@@ -188,14 +243,17 @@ function imgRec(src) {
     const c = cv.getContext('2d');
     c.imageSmoothingEnabled = false;
     c.drawImage(img, 0, 0);
+    fillInnerHoles(cv);
     rec.cv = cv; rec.w = img.width; rec.h = img.height;
   };
   img.src = src;
   return rec;
 }
 
-/* ── 뒤통수(뒤 방향) 그림 : 얼굴을 머리카락(또는 몸 색)으로 덮어 뒤에서 본 모습을 만든다 ──
-   셀카 합성은 사진 위쪽(머리) 색을 뽑아 뒤통수 머리색으로 쓴다. */
+/* ── 뒤통수(뒤 방향) 그림 : 얼굴만 머리카락으로 덮어 뒤에서 본 자연스러운 뒷머리를 만든다 ──
+   · 옷·몸은 그대로 두고, 얼굴 상자(face) 계산은 [x0,y0,x1,y1] 로 폭·높이를 구한다.
+   · 큰 네모 박스가 아니라 머리 윤곽을 따라 둥근 뒷머리만 그린다(목·깃은 건드리지 않는다).
+   · 셀카 합성은 사진 위쪽(머리) 색을 뽑아 뒤통수 머리색으로 쓴다. */
 const BACKCACHE = new Map();
 function backOf(spr, hair) {
   if (!spr || !spr.cv) return spr;
@@ -210,6 +268,12 @@ function backOf(spr, hair) {
   c.drawImage(src, 0, 0);
   let data = null;
   try { data = src.getContext('2d').getImageData(0, 0, W, H).data; } catch (e) { data = null; }
+  const px = (x, y) => {
+    if (!data) return null;
+    if (x < 0 || y < 0 || x >= W || y >= H) return null;
+    const i = (y * W + x) * 4;
+    return data[i + 3] > 40 ? [data[i], data[i + 1], data[i + 2]] : null;
+  };
   const avg = (x0, y0, w, h) => {
     if (!data) return [44, 34, 26];
     let r = 0, g = 0, b = 0, n = 0;
@@ -223,39 +287,120 @@ function backOf(spr, hair) {
     return n ? [Math.round(r / n), Math.round(g / n), Math.round(b / n)] : [44, 34, 26];
   };
   /* 머리색 : 그림 맨 위 띠 (셀카면 사진 위쪽 머리색) */
-  const band = avg(W * 0.28, 0, W * 0.44, Math.max(2, H * 0.13));
+  const band = avg(W * 0.28, 0, W * 0.44, Math.max(2, H * 0.10));
   /* 몸색 : 아래쪽 가운데 */
   const body = avg(W * 0.42, H * 0.68, W * 0.16, Math.max(2, H * 0.10));
   const col = hair ? band : body;
-  const rgb = (a, f) => 'rgba(' + Math.round(a[0] * f) + ',' + Math.round(a[1] * f) + ',' + Math.round(a[2] * f) + ',1)';
-  /* 얼굴(눈) 자리 */
-  let fx, fy, fw, fh;
-  if (Array.isArray(spr.face) && spr.face.length === 4) {
-    fx = spr.face[0]; fy = spr.face[1]; fw = spr.face[2]; fh = spr.face[3];
-  } else {
-    fx = W * 0.22; fy = H * 0.07; fw = W * 0.56; fh = H * 0.44;
+  /* 머리 영역
+     · 얼굴 상자가 있는 그림 : 얼굴 합성(composeFace)과 똑같은 '크고 둥근 원'을 덮는다
+       → 합성한 얼굴이 조금도 남지 않는다.
+     · 얼굴 상자가 없는 그림(사진 누끼 등) : 실루엣에서 머리 꼭대기 ~ 목(가장 좁은 줄)을 찾아 덮는다. */
+  const rowW = new Array(H).fill(0), rowMin = new Array(H).fill(-1), rowMax = new Array(H).fill(-1);
+  for (let y = 0; y < H; y++) {
+    let x0 = -1, x1 = -1;
+    for (let x = 0; x < W; x++) {
+      if (px(x, y)) { if (x0 < 0) x0 = x; x1 = x; }
+    }
+    rowMin[y] = x0; rowMax[y] = x1;
+    rowW[y] = x0 < 0 ? 0 : x1 - x0 + 1;
   }
-  const bx = fx - fw * 0.08, by = fy - fh * 0.10, bw = fw * 1.16, bh = fh * 1.02;
-  c.fillStyle = rgb(col, 1);
-  c.beginPath();
-  if (c.roundRect) c.roundRect(bx, by, bw, bh, Math.min(bw, bh) * 0.34);
-  else c.rect(bx, by, bw, bh);
-  c.fill();
-  /* 뒤통수 결 : 위쪽 밝은 띠 + 가운데 가르마 */
-  c.fillStyle = rgb(col, 1.14);
-  c.beginPath();
-  if (c.roundRect) c.roundRect(bx + bw * 0.06, by + bh * 0.04, bw * 0.88, bh * 0.26, Math.min(bw, bh) * 0.2);
-  else c.rect(bx + bw * 0.06, by + bh * 0.04, bw * 0.88, bh * 0.26);
-  c.fill();
-  c.strokeStyle = rgb(col, 0.78);
-  c.lineWidth = Math.max(1, W * 0.012);
-  c.beginPath();
-  c.moveTo(bx + bw * 0.5, by + bh * 0.1);
-  c.lineTo(bx + bw * 0.5, by + bh * 0.95);
-  c.stroke();
-  /* 목 그늘 */
-  c.fillStyle = 'rgba(40,26,18,.18)';
-  c.fillRect(bx + bw * 0.2, by + bh * 0.92, bw * 0.6, Math.max(2, bh * 0.10));
+  let headTop = 0;
+  while (headTop < H && rowW[headTop] === 0) headTop++;
+  let widest = 0, wideY = headTop;
+  for (let y = headTop; y < Math.min(H, headTop + H * 0.42); y++) {
+    if (rowW[y] > widest) { widest = rowW[y]; wideY = y; }
+  }
+  let useCircle = false;
+  let cx, cy, rxc, ryc, fw, fh, headBot;
+  if (Array.isArray(spr.face) && spr.face.length === 4) {
+    const fx0 = spr.face[0], fy0 = spr.face[1], fx1 = spr.face[2], fy1 = spr.face[3];
+    const fw0 = Math.max(6, fx1 - fx0), fh0 = Math.max(6, fy1 - fy0);
+    const R = Math.max(8, Math.min(W * 0.46, Math.max(fw0, fh0) * 0.63));
+    cx = clamp(fx0 + fw0 / 2, R + 1, W - R - 1);
+    cy = clamp(fy0 + fh0 / 2 - fh0 * 0.02, R * 0.72 + 1, H - R - 1);
+    rxc = R; ryc = R; fw = R * 2; fh = R * 2;
+    headTop = Math.max(0, Math.round(cy - R - 1));
+    headBot = Math.min(H - 1, Math.round(cy + R + 1));
+    useCircle = true;
+  } else {
+    let neckY = Math.round(headTop + H * 0.34);
+    for (let y = wideY; y < Math.min(H, wideY + H * 0.42); y++) {
+      if (rowW[y] > 0 && rowW[y] < widest * 0.58) { neckY = y; break; }
+    }
+    neckY = Math.min(neckY, Math.round(headTop + H * 0.44));
+    if (neckY <= wideY) neckY = Math.round(wideY + H * 0.10);
+    headBot = Math.max(headTop + 6, Math.min(H - 1, neckY + 2));
+    cx = (rowMin[wideY] + rowMax[wideY]) / 2;
+    fw = widest; fh = Math.max(6, headBot - headTop);
+    rxc = fw / 2 + 1; ryc = Math.max(fh / 2 + 1, 6);
+    cy = (headTop + headBot) / 2;
+  }
+  const img = c.getImageData(0, 0, W, H);
+  const d = img.data;
+  const hairLike = (r, g, b) => Math.abs(r - col[0]) + Math.abs(g - col[1]) + Math.abs(b - col[2]) < 74;
+  const whiteish = (r, g, b) => Math.max(r, g, b) - Math.min(r, g, b) < 16 && Math.min(r, g, b) > 196;
+  const shade = (y) => {
+    const t = Math.max(0, Math.min(1, (y - headTop) / Math.max(1, fh)));
+    return 1.16 - 0.32 * t;
+  };
+  let painted = 0;
+  for (let y = Math.max(0, Math.floor(headTop)); y <= Math.min(H - 1, Math.ceil(headBot)); y++) {
+    const x0 = rowMin[y], x1 = rowMax[y];
+    if (x0 < 0) continue;
+    for (let x = x0; x <= x1; x++) {
+      const i = (y * W + x) * 4;
+      if (d[i + 3] < 40) continue;
+      if (useCircle) {
+        const nx = (x - cx) / rxc, ny = (y - cy) / ryc;
+        if (nx * nx + ny * ny > 1.0) continue;
+      }
+      /* 흰 깃·소매처럼 밝은 옷은 목선 근처에서 그대로 둔다 */
+      if (whiteish(d[i], d[i + 1], d[i + 2]) && y > headBot - fh * 0.16) continue;
+      if (hairLike(d[i], d[i + 1], d[i + 2])) continue;
+      const nxx = Math.abs((x - cx) / Math.max(1, rxc));
+      const f = shade(y) * (1.05 - 0.16 * nxx * nxx);
+      d[i] = Math.min(255, Math.round(col[0] * f));
+      d[i + 1] = Math.min(255, Math.round(col[1] * f));
+      d[i + 2] = Math.min(255, Math.round(col[2] * f));
+      painted++;
+    }
+  }
+  /* 머리카락 결 · 가운데 가르마 · 목덜미 그늘 */
+  for (let y = Math.max(0, Math.floor(headTop)); y <= Math.min(H - 1, Math.ceil(headBot)); y++) {
+    const x0 = rowMin[y], x1 = rowMax[y];
+    if (x0 < 0) continue;
+    for (let x = x0; x <= x1; x++) {
+      const i = (y * W + x) * 4;
+      if (d[i + 3] < 100) continue;
+      if (useCircle) {
+        const nx = (x - cx) / rxc, ny = (y - cy) / ryc;
+        if (nx * nx + ny * ny > 1.0) continue;
+      }
+      if (!hairLike(d[i], d[i + 1], d[i + 2])) continue;
+      if ((x * 5 + y * 11) % 19 === 0) {
+        d[i] = Math.min(255, Math.round(d[i] * 1.16) + 3);
+        d[i + 1] = Math.min(255, Math.round(d[i + 1] * 1.16) + 3);
+        d[i + 2] = Math.min(255, Math.round(d[i + 2] * 1.16) + 3);
+      } else if ((x * 3 + y * 7) % 13 === 0) {
+        d[i] = Math.round(d[i] * 0.87); d[i + 1] = Math.round(d[i + 1] * 0.87); d[i + 2] = Math.round(d[i + 2] * 0.87);
+      }
+    }
+  }
+  const pcx = Math.round(cx);
+  for (let y = headTop + Math.round(fh * 0.06); y < headBot - Math.round(fh * 0.10); y++) {
+    const i = (y * W + pcx) * 4;
+    if (d[i + 3] > 100) { d[i] = Math.round(d[i] * 0.82); d[i + 1] = Math.round(d[i + 1] * 0.82); d[i + 2] = Math.round(d[i + 2] * 0.82); }
+  }
+  for (let y = headBot - Math.round(fh * 0.22); y <= headBot; y++) {
+    if (y < 0 || y >= H) continue;
+    const al = Math.max(0, (y - (headBot - fh * 0.22)) / Math.max(1, fh * 0.22)) * 0.20;
+    for (let x = Math.round(cx - fw * 0.42); x <= Math.round(cx + fw * 0.42); x++) {
+      if (x < 0 || x >= W) continue;
+      const i = (y * W + x) * 4;
+      if (d[i + 3] > 100) { d[i] = Math.round(d[i] * (1 - al)); d[i + 1] = Math.round(d[i + 1] * (1 - al)); d[i + 2] = Math.round(d[i + 2] * (1 - al)); }
+    }
+  }
+  c.putImageData(img, 0, 0);
   const res = { cv: out, w: W, h: H, face: null, noFlip: true, facing: 'right' };
   rec[k] = res;
   return res;
@@ -323,10 +468,13 @@ function dotify(cv) {
     }
   }
   oc.putImageData(id, 0, 0);
+  fillInnerHoles(out);
   return out;
 }
 
-/* ── 얼굴 합성 : 사진 얼굴을 SD 얼굴 자리에 (adj 로 위치·크기 미세 조정) ── */
+/* ── 얼굴 합성 : 사진 얼굴을 SD 얼굴 자리에 (adj 로 위치·크기 미세 조정) ──
+   얼굴 자리를 머리 전체를 덮는 크고 둥근 원으로 넓혀서(16267 빨간 원처럼)
+   답답하지 않게 사진 얼굴이 들어간다. */
 function composeFace(kit, photo, adj) {
   adj = adj || {};
   const zoom = clamp(adj.zoom === undefined ? 1 : adj.zoom, 0.6, 1.8);
@@ -337,26 +485,32 @@ function composeFace(kit, photo, adj) {
   const c = cv.getContext('2d');
   c.imageSmoothingEnabled = false;
   c.drawImage(s.cv, 0, 0);
-  const f = s.face || [s.w * 0.2, s.h * 0.3, s.w * 0.8, s.h * 0.52];
-  const fx = f[0], fy = f[1], fw = f[2] - f[0], fh = f[3] - f[1];
+  const f = s.face || [s.w * 0.18, s.h * 0.28, s.w * 0.82, s.h * 0.54];
+  const fx0 = f[0], fy0 = f[1], fw0 = f[2] - f[0], fh0 = f[3] - f[1];
+  /* 크고 둥근 얼굴 원 : 얼굴 상자보다 1.26배 넓게, 머리 한가운데에 */
+  const R = Math.max(8, Math.min(s.w * 0.46, Math.max(fw0, fh0) * 0.63));
+  let cx = fx0 + fw0 / 2, cy = fy0 + fh0 / 2 - fh0 * 0.02;
+  cx = clamp(cx, R + 1, s.w - R - 1);
+  cy = clamp(cy, R * 0.72 + 1, s.h - R - 1);
+  const side = Math.round(R * 2);
+  const fx = Math.round(cx - R), fy = Math.round(cy - R), fw = side, fh = side;
   /* 사진에서 얼굴만 정사각으로 (얼굴은 보통 가운데, 눈은 위쪽 1/3) */
-  const base = Math.min(photo.width, photo.height) * 0.62;
-  const side = Math.max(12, Math.min(photo.width, photo.height, Math.round(base / zoom)));
-  const freeX = Math.max(0, photo.width - side);
-  const freeY = Math.max(0, photo.height - side);
+  const base = Math.min(photo.width, photo.height) * 0.66;
+  const pside = Math.max(12, Math.min(photo.width, photo.height, Math.round(base / zoom)));
+  const freeX = Math.max(0, photo.width - pside);
+  const freeY = Math.max(0, photo.height - pside);
   const sx0 = clamp(freeX / 2 + ox * freeX * 0.45, 0, freeX);
-  const sy0 = clamp(photo.height * 0.16 + oy * photo.height * 0.34, 0, freeY);
+  const sy0 = clamp(photo.height * 0.15 + oy * photo.height * 0.34, 0, freeY);
   const tmp = mk(fw, fh);
   const tc = tmp.getContext('2d');
   tc.imageSmoothingEnabled = true;
   tc.imageSmoothingQuality = 'high';
-  tc.drawImage(photo, sx0, sy0, side, side, 0, 0, fw, fh);
+  tc.drawImage(photo, sx0, sy0, pside, pside, 0, 0, fw, fh);
   /* 살색 보정 + 팔레트 정리 (도트 느낌) */
   const idata = tc.getImageData(0, 0, fw, fh);
   const d = idata.data;
-  /* 스프라이트 얼굴 살색(목표) 과 사진 얼굴 평균(현재) 을 맞춘다 */
   const sc = s.cv.getContext('2d');
-  const sdraw = sc.getImageData(fx, fy, fw, fh).data;
+  const sdraw = sc.getImageData(fx0, fy0, fw0, fh0).data;
   let tr = 0, tg = 0, tb = 0, tn = 0;
   for (let i = 0; i < sdraw.length; i += 4) {
     if (sdraw[i + 3] > 60 && isSkin(sdraw[i], sdraw[i + 1], sdraw[i + 2])) {
@@ -386,18 +540,14 @@ function composeFace(kit, photo, adj) {
     d[i + 2] = Math.min(255, Math.round(d[i + 2] * fb / 16) * 16);
   }
   tc.putImageData(idata, 0, 0);
-  /* 테두리 부드럽게 (가장자리로 갈수록 투명) */
+  /* 둥근 원 테두리 : 가장자리만 부드럽게 사라진다 */
   tc.globalCompositeOperation = 'destination-in';
-  tc.save();
-  tc.translate(fw / 2, fh / 2);
-  tc.scale(1, fh / fw);
-  const gr = tc.createRadialGradient(0, 0, fw * 0.30, 0, 0, fw * 0.52);
+  const gr = tc.createRadialGradient(fw / 2, fh / 2, fw * 0.34, fw / 2, fh / 2, fw * 0.50);
   gr.addColorStop(0, 'rgba(0,0,0,1)');
-  gr.addColorStop(0.72, 'rgba(0,0,0,1)');
+  gr.addColorStop(0.80, 'rgba(0,0,0,1)');
   gr.addColorStop(1, 'rgba(0,0,0,0)');
   tc.fillStyle = gr;
-  tc.beginPath(); tc.arc(0, 0, fw * 0.52, 0, 7); tc.fill();
-  tc.restore();
+  tc.beginPath(); tc.arc(fw / 2, fh / 2, fw * 0.50, 0, 7); tc.fill();
   tc.globalCompositeOperation = 'source-over';
   c.drawImage(tmp, fx, fy);
   /* 얼굴 결 그림자 */
@@ -406,9 +556,10 @@ function composeFace(kit, photo, adj) {
   c.strokeStyle = '#5a3a22';
   c.lineWidth = 1;
   c.beginPath();
-  c.ellipse(fx + fw / 2, fy + fh / 2, fw / 2 - 0.5, fh / 2 - 0.5, 0, 0, 7);
+  c.arc(cx, cy, R - 0.5, 0, 7);
   c.stroke();
   c.restore();
+  fillInnerHoles(cv);
   return cv;
 }
 
@@ -716,231 +867,541 @@ function drawWeather(g, x, y, w, h, now) {
   }
 }
 
-/* ══════════ 가구 ══════════ */
+/* ══════════ 가구 (2.5D · 0°/90°/180°/270° 회전 대응) ══════════
+   빛은 왼쪽 위에서 온다고 보고, 모든 가구를
+   [바닥 그림자 → 옆면 → 윗면 → 앞면 → 디테일] 순서로 그린다.
+   회전해도 그림을 돌리지 않고 각 방향의 앞·옆·뒷면을 다시 그리므로
+   뒤집히거나 눕지 않는다. */
+
+function fShadow(g, cx, y, rx, ry, a) {
+  g.fillStyle = 'rgba(26,13,7,' + (a === undefined ? 0.26 : a) + ')';
+  g.beginPath(); g.ellipse(cx, y, rx, ry, 0, 0, 7); g.fill();
+}
+
+/* 몸통 : 윗면(밝음) + 앞면(중간) + 옆면(어두움) + 위 테두리 하이라이트
+   dir 0 : 앞면, 옆면은 오른쪽 / dir 2 : 뒷면, 옆면은 오른쪽
+   dir 1 : 오른쪽 면이 앞, 옆면은 왼쪽 / dir 3 : 왼쪽 면이 앞, 옆면은 오른쪽 */
+function fBody(g, W, H, dir, c) {
+  const dep = c.dep === undefined ? 9 : c.dep;
+  const x0 = c.x0 === undefined ? 3 : c.x0;
+  const x1 = c.x1 === undefined ? W - 3 : c.x1;
+  const y1 = c.y1 === undefined ? H - 3 : c.y1;
+  const y0 = c.y0 === undefined ? 9 : c.y0;
+  const w = x1 - x0, h = y1 - y0;
+  const sideRight = (dir === 0 || dir === 2);
+  /* 옆면 (빛 반대쪽은 더 어둡게) */
+  g.fillStyle = c.side || qshade(c.front, -0.30);
+  if (sideRight) g.fillRect(x0 + w - dep, y0 + 2, dep, h - 2);
+  else g.fillRect(x0, y0 + 2, dep, h - 2);
+  /* 윗면 : 뒤쪽으로 살짝 물러난 사각형 */
+  g.fillStyle = c.top || qshade(c.front, 0.22);
+  g.beginPath();
+  g.moveTo(x0 + 2, y0 - 2);
+  g.lineTo(x1 - 2, y0 - 2);
+  g.lineTo(x1, y0 + 2);
+  g.lineTo(x0, y0 + 2);
+  g.closePath(); g.fill();
+  g.fillStyle = c.topEdge || qshade(c.front, 0.36);
+  g.fillRect(x0 + 2, y0 - 2, w - 4, 1);
+  /* 앞면 */
+  const fx = sideRight ? x0 : x0 + dep;
+  const fw = w - dep;
+  const fg = g.createLinearGradient(0, y0, 0, y1);
+  fg.addColorStop(0, c.front);
+  fg.addColorStop(1, c.frontDark || qshade(c.front, -0.18));
+  g.fillStyle = fg;
+  g.fillRect(fx, y0 + 2, fw, h - 2);
+  /* 앞면 윗 테두리 · 옆면 경계 */
+  g.fillStyle = c.edge || 'rgba(255,236,200,.30)';
+  g.fillRect(fx, y0 + 2, fw, 1);
+  g.fillStyle = 'rgba(20,10,5,.28)';
+ g.fillRect(sideRight ? fx + fw : fx - 1, y0 + 2, 1, h - 2);
+  return { x: fx, y: y0 + 2, w: fw, h: h - 2 };
+}
+
+/* '#rrggbb' 밝기 조절 */
+function qshade(hex, k) {
+  const h = hex.replace('#', '');
+  const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+  const f = (v) => Math.max(0, Math.min(255, Math.round(k >= 0 ? v + (255 - v) * k : v * (1 + k))));
+  return 'rgb(' + f(r) + ',' + f(g) + ',' + f(b) + ')';
+}
+
 const FURN = {
-  cushion: { w: 96, h: 62, solid: [70, 30], label: '방석',
-    draw(g) {
-      const W = 96, H = 62;
-      g.fillStyle = 'rgba(28,14,8,.24)';
-      g.beginPath(); g.ellipse(48, H - 8, 42, 8, 0, 0, 7); g.fill();
-      const grad = g.createLinearGradient(0, 6, 0, H - 8);
-      grad.addColorStop(0, '#8a63a8'); grad.addColorStop(1, '#5a3f74');
-      g.fillStyle = grad;
-      g.beginPath(); g.ellipse(48, 32, 44, 23, 0, 0, 7); g.fill();
-      g.fillStyle = 'rgba(255,255,255,.22)';
-      g.beginPath(); g.ellipse(44, 24, 26, 8, 0, 0, 7); g.fill();
-      g.fillStyle = 'rgba(0,0,0,.18)';
-      g.beginPath(); g.ellipse(48, 44, 40, 10, 0, 0, 7); g.fill();
-      g.strokeStyle = 'rgba(255,255,255,.25)';
+  cushion: { w: 96, h: 64, solid: [70, 30], label: '방석',
+    draw(g, dir) {
+      const W = 96, H = 64, cx = W / 2;
+      const dep = 10;
+      fShadow(g, cx + 3, H - 6, 42, 8, 0.24);
+      /* 옆면(두께) : 앞쪽이 두껍고 뒤쪽이 얇다 */
+      const band = dir === 2 ? 6 : dep;
+      g.fillStyle = '#4f3364';
+      g.beginPath();
+      g.ellipse(cx, H - 16, 44, 13, 0, 0, 7); g.fill();
+      g.fillStyle = '#5f4078';
+      g.beginPath();
+      g.ellipse(cx, H - 18, 44, 12, 0, 0, 7); g.fill();
+      /* 윗면 */
+      const gr = g.createLinearGradient(0, 12, 0, H - 16);
+      gr.addColorStop(0, '#8f6cb0'); gr.addColorStop(0.6, '#7a569c'); gr.addColorStop(1, '#674a88');
+      g.fillStyle = gr;
+      g.beginPath(); g.ellipse(cx, H - 18 - band, 44, 23, 0, 0, 7); g.fill();
+      /* 윗면 하이라이트 · 이음선 */
+      g.fillStyle = 'rgba(255,255,255,.26)';
+      g.beginPath(); g.ellipse(cx - 5, H - 30 - band, 25, 8, 0, 0, 7); g.fill();
+      g.strokeStyle = 'rgba(255,255,255,.28)';
       g.setLineDash([3, 4]);
-      g.beginPath(); g.ellipse(48, 32, 38, 19, 0, 0, 7); g.stroke();
+      g.beginPath(); g.ellipse(cx, H - 18 - band, 37, 18, 0, 0, 7); g.stroke();
       g.setLineDash([]);
+      /* 가운데 단추 · 방향에 따라 위치가 살짝 바뀐다 */
+      const bx = cx + (dir === 1 ? 4 : dir === 3 ? -4 : 0);
+      g.fillStyle = 'rgba(40,22,52,.5)';
+      g.beginPath(); g.arc(bx, H - 18 - band + 1, 3, 0, 7); g.fill();
+      g.fillStyle = 'rgba(255,236,210,.55)';
+      g.fillRect(bx - 1, H - 19 - band, 2, 1);
+      /* 네 귀 (뒤쪽은 보이지 않는다) */
+      g.fillStyle = '#6a4a86';
+      const earY = dir === 2 ? H - 34 : H - 12 - band;
+      g.fillRect(cx - 42, earY, 6, 5);
+      g.fillRect(cx + 36, earY, 6, 5);
     } },
-  table: { w: 168, h: 100, solid: [150, 40], label: '탁자',
-    draw(g) {
-      const W = 168, H = 100;
-      g.fillStyle = 'rgba(28,14,8,.26)';
-      g.beginPath(); g.ellipse(84, H - 12, 76, 11, 0, 0, 7); g.fill();
-      g.fillStyle = '#3d2015'; g.fillRect(14, 52, 14, 34); g.fillRect(W - 28, 52, 14, 34);
-      g.fillStyle = '#5c3220'; g.fillRect(14, 52, 4, 34); g.fillRect(W - 28, 52, 4, 34);
-      g.fillStyle = '#7b462a'; g.fillRect(3, 22, W - 6, 34);
-      g.fillStyle = '#8f5333'; g.fillRect(3, 22, W - 6, 3);
-      g.fillStyle = '#4f2919'; g.fillRect(W - 7, 22, 3, 34);
-      g.fillStyle = '#3e1c11'; g.fillRect(3, 56, W - 6, 18);
-      g.fillStyle = '#6e3d26'; g.fillRect(3, 56, W - 6, 2);
-      g.fillStyle = '#efe2c8';
-      g.fillRect(58, 28, 16, 5); g.fillRect(59, 33, 14, 8);
-      g.fillStyle = '#c9b795'; g.fillRect(59, 40, 14, 2);
-    } },
-  plant: { w: 62, h: 100, solid: [44, 26], label: '화분',
-    draw(g) {
-      const W = 62, H = 100;
-      g.fillStyle = 'rgba(28,14,8,.24)';
-      g.beginPath(); g.ellipse(W / 2, H - 8, 24, 6, 0, 0, 7); g.fill();
-      g.fillStyle = '#5a3c2a'; g.fillRect(W / 2 - 20, 66, 40, 26);
-      g.fillStyle = '#7d5a3e'; g.fillRect(W / 2 - 20, 66, 40, 4);
-      g.fillStyle = '#472d1e'; g.fillRect(W / 2 - 16, 70, 32, 20);
-      for (let i = 0; i < 5; i++) {
-        const bx = W / 2 - 14 + i * 6, hh = 34 + (i % 3) * 12;
-        g.fillStyle = '#4f6b38'; g.fillRect(bx, 66 - hh, 3, hh);
-        g.fillStyle = '#6c8c4c'; g.fillRect(bx, 66 - hh, 1, hh);
-        g.fillStyle = '#5f8040'; g.fillRect(bx + (i % 2 ? 3 : -7), 66 - hh + 8, 8, 3);
+
+  table: { w: 168, h: 104, solid: [150, 40], label: '탁자',
+    draw(g, dir) {
+      const W = 168, H = 104;
+      fShadow(g, W / 2 + 6, H - 8, 78, 12, 0.28);
+      const topY = 26, topH = 26, legH = 40;
+      const inset = dir === 1 || dir === 3 ? 26 : 12;
+      /* 다리 */
+      g.fillStyle = '#3d2015';
+      g.fillRect(inset + 6, topY + topH + 4, 13, legH);
+      g.fillRect(W - inset - 19, topY + topH + 4, 13, legH);
+      g.fillStyle = '#5c3220';
+      g.fillRect(inset + 6, topY + topH + 4, 4, legH);
+      g.fillRect(W - inset - 19, topY + topH + 4, 4, legH);
+      /* 접지 그림자 */
+      g.fillStyle = 'rgba(20,10,4,.26)';
+      g.fillRect(inset + 4, topY + topH + legH + 2, 17, 3);
+      g.fillRect(W - inset - 21, topY + topH + legH + 2, 17, 3);
+      /* 앞 널 (아래 두께) */
+      g.fillStyle = '#3e1c11';
+      g.fillRect(6, topY + topH, W - 12, 16);
+      g.fillStyle = '#6e3d26';
+      g.fillRect(6, topY + topH, W - 12, 2);
+      g.fillStyle = '#341708';
+      g.fillRect(6, topY + topH + 14, W - 12, 2);
+      /* 상판 : 윗면 */
+      g.fillStyle = '#8f5333';
+      g.beginPath();
+      g.moveTo(10, topY); g.lineTo(W - 10, topY);
+      g.lineTo(W - 4, topY + 8); g.lineTo(4, topY + 8);
+      g.closePath(); g.fill();
+      const gr = g.createLinearGradient(0, topY + 8, 0, topY + topH);
+      gr.addColorStop(0, '#8a5030'); gr.addColorStop(1, '#6b3a22');
+      g.fillStyle = gr;
+      g.fillRect(4, topY + 8, W - 8, topH - 8);
+      /* 나뭇결 */
+      for (let x = 12; x < W - 12; x += 6) {
+        if ((x * 7) % 11 < 4) { g.fillStyle = 'rgba(40,18,8,.16)'; g.fillRect(x, topY + 10 + (x % 7), 1, 6 + (x % 9)); }
+      }
+      g.fillStyle = 'rgba(232,186,136,.35)';
+      g.fillRect(4, topY + 8, W - 8, 1);
+      g.fillStyle = 'rgba(0,0,0,.18)';
+      g.fillRect(4, topY + topH - 1, W - 8, 1);
+      /* 찻주전자 · 다기 : 0° 앞, 180° 뒤에서도 보이게 자리만 바꾼다 */
+      const px = dir === 3 ? W / 2 - 34 : dir === 1 ? W / 2 + 34 : W / 2 - 30;
+      const py = topY + 16;
+      g.fillStyle = 'rgba(0,0,0,.22)';
+      g.beginPath(); g.ellipse(px, py + 3, 17, 6, 0, 0, 7); g.fill();
+      g.fillStyle = '#52423a';
+      g.beginPath(); g.ellipse(px, py - 3, 17, 11, 0, 0, 7); g.fill();
+      g.fillStyle = '#6b5348';
+      g.beginPath(); g.ellipse(px, py - 6, 15, 8, 0, 0, 7); g.fill();
+      g.fillStyle = '#8a7060';
+      g.beginPath(); g.ellipse(px - 4, py - 9, 6, 3.4, 0, 0, 7); g.fill();
+      g.fillStyle = '#40332c';
+      g.beginPath(); g.ellipse(px, py - 12, 5, 3, 0, 0, 7); g.fill();
+      g.fillStyle = '#c9a86a'; g.fillRect(px - 2, py - 17, 4, 5);
+      g.fillStyle = '#52423a'; g.fillRect(px + 14, py - 6, 11, 3);
+      /* 다기 두 잔 */
+      for (let i = 0; i < 2; i++) {
+        const cxp = px + 34 + i * 18, cyp = py + 2 - i * 3;
+        g.fillStyle = 'rgba(0,0,0,.22)';
+        g.beginPath(); g.ellipse(cxp, cyp + 3, 6, 2, 0, 0, 7); g.fill();
+        g.fillStyle = '#efe2c8'; g.fillRect(cxp - 4, cyp - 3, 9, 4);
+        g.fillStyle = '#f7f0e0'; g.fillRect(cxp - 4, cyp - 3, 9, 1);
+        g.fillStyle = '#7d9a68';
+        g.beginPath(); g.ellipse(cxp, cyp - 3, 3.6, 1.4, 0, 0, 7); g.fill();
       }
     } },
+
+  plant: { w: 64, h: 104, solid: [44, 26], label: '화분',
+    draw(g, dir) {
+      const W = 64, H = 104, cx = W / 2;
+      fShadow(g, cx + 3, H - 6, 24, 6, 0.24);
+      /* 잎 : 방향이 바뀌면 잎 다발도 조금씩 옮겨 간다 */
+      const lean = dir === 1 ? 4 : dir === 3 ? -4 : 0;
+      for (let i = 0; i < 6; i++) {
+        const bx = cx - 15 + i * 6 + lean * (i % 2 ? 1 : -0.4);
+        const hh = 40 + ((i * 37) % 36);
+        g.fillStyle = '#4f6b38';
+        g.fillRect(bx, H - 34 - hh, 3, hh);
+        g.fillStyle = '#6c8c4c';
+        g.fillRect(bx, H - 34 - hh, 1, hh);
+        g.fillStyle = '#5f8040';
+        const lx = bx + (i % 2 ? 3 : -7);
+        g.fillRect(lx, H - 34 - hh + 8, 9, 3);
+        g.fillRect(lx + (i % 3 ? 1 : -1), H - 34 - hh + 20, 7, 2);
+        g.fillStyle = 'rgba(255,255,255,.14)';
+        g.fillRect(lx, H - 34 - hh + 8, 9, 1);
+      }
+      /* 화분 : 2.5D 몸통 */
+      const b = fBody(g, W, H, dir, { dep: 8, x0: 8, x1: W - 8, y0: H - 34, y1: H - 5, front: '#5a3c2a', top: '#7d5a3e', side: '#442c1e' });
+      g.fillStyle = '#472d1e';
+      g.fillRect(b.x + 2, b.y + 4, b.w - 4, b.h - 6);
+      g.fillStyle = 'rgba(255,255,255,.08)';
+      g.fillRect(b.x, b.y, b.w, 1);
+      /* 흙 */
+      g.fillStyle = '#2e1c11';
+      g.fillRect(b.x + 3, b.y + 1, b.w - 6, 3);
+    } },
+
   shelf: { w: 120, h: 128, solid: [108, 32], label: '책장',
-    draw(g) {
+    draw(g, dir) {
       const W = 120, H = 128;
-      g.fillStyle = 'rgba(28,14,8,.26)';
-      g.beginPath(); g.ellipse(W / 2, H - 8, 56, 9, 0, 0, 7); g.fill();
-      g.fillStyle = '#4a2c1b'; g.fillRect(6, 12, W - 12, H - 20);
-      g.fillStyle = '#6b4227'; g.fillRect(6, 12, W - 12, 4);
-      g.fillStyle = '#301b10'; g.fillRect(W - 10, 12, 4, H - 20);
-      const rows = 3;
-      for (let r = 0; r < rows; r++) {
-        const y = 26 + r * 34;
-        g.fillStyle = '#2b1a10'; g.fillRect(10, y + 26, W - 20, 4);
+      fShadow(g, W / 2 + 6, H - 6, 56, 9, 0.28);
+      const b = fBody(g, W, H, dir, { dep: 10, x0: 6, x1: W - 6, y0: 12, y1: H - 6, front: '#4a2c1b', top: '#6b4227', side: '#301b10' });
+      if (dir === 2) {
+        /* 뒷면 : 널판 · 가로대 */
+        g.fillStyle = 'rgba(0,0,0,.18)';
+        for (let y = b.y + 8; y < b.y + b.h - 6; y += 16) g.fillRect(b.x + 4, y, b.w - 8, 1);
+        g.fillStyle = '#5a3823';
+        g.fillRect(b.x, b.y + 26, b.w, 4);
+        g.fillRect(b.x, b.y + 62, b.w, 4);
+        g.fillStyle = 'rgba(255,226,180,.16)';
+        g.fillRect(b.x, b.y + 26, b.w, 1);
+        g.fillRect(b.x, b.y + 62, b.w, 1);
+      } else if (dir === 1 || dir === 3) {
+        /* 옆면 : 책등만 보인다 */
         const cols = ['#8a4a3a', '#3f6a8a', '#6a8a4a', '#8a7a3a', '#7a4a7a'];
-        for (let b = 0; b < 6; b++) {
-          const bw = 8 + (b % 3) * 2, bh = 18 + (b % 2) * 4;
-          g.fillStyle = cols[(r + b) % cols.length];
-          g.fillRect(14 + b * 15, y + 26 - bh, bw, bh);
-          g.fillStyle = 'rgba(255,255,255,.18)';
-          g.fillRect(14 + b * 15, y + 26 - bh, 1, bh);
+        for (let r = 0; r < 3; r++) {
+          const y = b.y + 8 + r * 36;
+          g.fillStyle = '#2b1a10';
+          g.fillRect(b.x, y + 26, b.w, 3);
+          for (let k = 0; k < Math.floor(b.w / 7); k++) {
+            g.fillStyle = cols[(r + k) % cols.length];
+            g.fillRect(b.x + 3 + k * 7, y + 4, 4, 22);
+            g.fillStyle = 'rgba(255,255,255,.16)';
+            g.fillRect(b.x + 3 + k * 7, y + 4, 1, 22);
+          }
+        }
+      } else {
+        /* 앞면 : 3단 책 */
+        const cols = ['#8a4a3a', '#3f6a8a', '#6a8a4a', '#8a7a3a', '#7a4a7a'];
+        for (let r = 0; r < 3; r++) {
+          const y = b.y + 8 + r * 36;
+          g.fillStyle = '#2b1a10';
+          g.fillRect(b.x + 2, y + 26, b.w - 4, 4);
+          g.fillStyle = 'rgba(255,226,180,.14)';
+          g.fillRect(b.x + 2, y + 26, b.w - 4, 1);
+          for (let k = 0; k < 6; k++) {
+            const bw = 8 + (k % 3) * 2, bh = 18 + (k % 2) * 5;
+            g.fillStyle = cols[(r + k) % cols.length];
+            g.fillRect(b.x + 6 + k * 15, y + 26 - bh, bw, bh);
+            g.fillStyle = 'rgba(255,255,255,.20)';
+            g.fillRect(b.x + 6 + k * 15, y + 26 - bh, 1, bh);
+            g.fillStyle = 'rgba(0,0,0,.22)';
+            g.fillRect(b.x + 6 + k * 15 + bw - 1, y + 26 - bh, 1, bh);
+          }
         }
       }
+      /* 위 판 */
+      g.fillStyle = '#6b4227';
+      g.fillRect(b.x - 2, b.y - 1, b.w + 4, 3);
     } },
-  lamp: { w: 60, h: 116, solid: [26, 22], label: '조명',
-    draw(g) {
-      const W = 60, H = 116;
-      g.fillStyle = 'rgba(255,190,110,.14)';
-      g.beginPath(); g.arc(W / 2, 40, 40, 0, 7); g.fill();
-      g.fillStyle = '#3a2a1c'; g.fillRect(W / 2 - 3, 50, 6, 56);
-      g.fillStyle = '#5a4030'; g.fillRect(W / 2 - 12, H - 14, 24, 6);
-      g.fillStyle = '#e9d9b4';
-      g.beginPath(); g.moveTo(W / 2 - 20, 50); g.lineTo(W / 2 + 20, 50); g.lineTo(W / 2 + 13, 18); g.lineTo(W / 2 - 13, 18); g.closePath(); g.fill();
-      g.fillStyle = 'rgba(255,230,180,.9)';
-      g.beginPath(); g.moveTo(W / 2 - 16, 48); g.lineTo(W / 2 + 16, 48); g.lineTo(W / 2 + 10, 22); g.lineTo(W / 2 - 10, 22); g.closePath(); g.fill();
-      g.fillStyle = '#8a6a3a'; g.fillRect(W / 2 - 21, 50, 42, 3);
-    } },
-  bear: { w: 62, h: 72, solid: [34, 20], label: '곰인형',
-    draw(g) {
-      const W = 62, H = 72;
-      g.fillStyle = 'rgba(28,14,8,.24)';
-      g.beginPath(); g.ellipse(W / 2, H - 6, 22, 6, 0, 0, 7); g.fill();
-      g.fillStyle = '#b98a5e';
-      g.beginPath(); g.arc(W / 2 - 14, 16, 9, 0, 7); g.fill();
-      g.beginPath(); g.arc(W / 2 + 14, 16, 9, 0, 7); g.fill();
-      g.beginPath(); g.ellipse(W / 2, 28, 18, 16, 0, 0, 7); g.fill();
-      g.beginPath(); g.ellipse(W / 2, 56, 20, 18, 0, 0, 7); g.fill();
-      g.fillStyle = '#e2c19a';
-      g.beginPath(); g.ellipse(W / 2, 32, 8, 7, 0, 0, 7); g.fill();
-      g.fillStyle = '#3a2418';
-      g.fillRect(W / 2 - 9, 24, 3, 3); g.fillRect(W / 2 + 6, 24, 3, 3);
-      g.fillRect(W / 2 - 2, 30, 4, 3);
-      g.fillStyle = '#8a5a3a';
-      g.fillRect(W / 2 - 12, 50, 6, 8); g.fillRect(W / 2 + 6, 50, 6, 8);
-    } },
-  /* 가마할아범 약재 서랍장 */
+
   drawers: { w: 104, h: 118, solid: [96, 30], label: '약재 서랍장',
-    draw(g) {
+    draw(g, dir) {
       const W = 104, H = 118;
-      g.fillStyle = 'rgba(28,14,8,.26)';
-      g.beginPath(); g.ellipse(W / 2, H - 7, 50, 8, 0, 0, 7); g.fill();
-      g.fillStyle = '#4a2c1b'; g.fillRect(4, 10, W - 8, H - 18);
-      g.fillStyle = '#6b4227'; g.fillRect(4, 10, W - 8, 4);
-      g.fillStyle = '#301b10'; g.fillRect(W - 8, 10, 4, H - 18);
-      g.fillStyle = '#2b1a10'; g.fillRect(8, 16, W - 16, 4);
-      /* 3×4 작은 약재 서랍 */
-      for (let r = 0; r < 4; r++) {
-        for (let k = 0; k < 3; k++) {
-          const dx = 10 + k * 28, dy = 22 + r * 22;
-          g.fillStyle = '#7a4c2c'; g.fillRect(dx, dy, 26, 19);
-          g.fillStyle = '#946033'; g.fillRect(dx, dy, 26, 2);
-          g.fillStyle = '#3a2314'; g.fillRect(dx, dy + 17, 26, 2);
-          g.fillStyle = '#c9a86a'; g.fillRect(dx + 10, dy + 9, 7, 2);
-          g.fillStyle = '#f2e6c8'; g.fillRect(dx + 4, dy + 6, 18, 6);
-          g.fillStyle = '#5a3a22';
-          g.fillRect(dx + 8, dy + 8, 1, 1); g.fillRect(dx + 11, dy + 8, 1, 1);
-          g.fillRect(dx + 14, dy + 8, 1, 1); g.fillRect(dx + 17, dy + 8, 1, 1);
-          g.fillRect(dx + 8, dy + 10, 1, 1); g.fillRect(dx + 12, dy + 10, 1, 1); g.fillRect(dx + 16, dy + 10, 1, 1);
+      fShadow(g, W / 2 + 5, H - 6, 50, 8, 0.28);
+      const b = fBody(g, W, H, dir, { dep: 10, x0: 4, x1: W - 4, y0: 10, y1: H - 7, front: '#4a2c1b', top: '#6b4227', side: '#2f1b10' });
+      if (dir === 0) {
+        for (let r = 0; r < 4; r++) {
+          for (let k = 0; k < 3; k++) {
+            const dx = b.x + 3 + k * 28, dy = b.y + 6 + r * 22;
+            g.fillStyle = '#7a4c2c'; g.fillRect(dx, dy, 26, 19);
+            g.fillStyle = '#946033'; g.fillRect(dx, dy, 26, 2);
+            g.fillStyle = '#3a2314'; g.fillRect(dx, dy + 17, 26, 2);
+            g.fillStyle = '#f2e6c8'; g.fillRect(dx + 4, dy + 6, 18, 7);
+            g.fillStyle = '#5a3a22';
+            for (let i = 0; i < 4; i++) {
+              g.fillRect(dx + 8 + i * 3, dy + 8, 1, 1);
+              g.fillRect(dx + 8 + i * 3, dy + 10, 1, 1);
+            }
+            g.fillStyle = '#c9a86a'; g.fillRect(dx + 10, dy + 14, 6, 2);
+          }
+        }
+      } else if (dir === 2) {
+        /* 뒷면 : 세로 널 · 나무못 */
+        g.fillStyle = 'rgba(0,0,0,.16)';
+        for (let x = b.x + 6; x < b.x + b.w - 4; x += 12) g.fillRect(x, b.y + 4, 1, b.h - 10);
+        g.fillStyle = '#5a3823';
+        g.fillRect(b.x + 2, b.y + 18, b.w - 4, 4);
+        g.fillRect(b.x + 2, b.y + b.h - 26, b.w - 4, 4);
+      } else {
+        /* 옆면 : 서랍 단면이 겹겹이 */
+        for (let r = 0; r < 4; r++) {
+          const dy = b.y + 6 + r * 22;
+          g.fillStyle = '#3a2314'; g.fillRect(b.x + 2, dy + 18, b.w - 4, 2);
+          g.fillStyle = '#5c3823'; g.fillRect(b.x + 2, dy, b.w - 4, 1);
         }
       }
-      /* 위에 놓인 약초 다발 */
-      g.fillStyle = '#4f6b38'; g.fillRect(16, 2, 2, 10);
-      g.fillRect(24, 0, 2, 12); g.fillRect(32, 3, 2, 9);
-      g.fillStyle = '#6c8c4c'; g.fillRect(18, 4, 6, 2); g.fillRect(26, 6, 6, 2);
-      g.fillStyle = '#c9a86a'; g.fillRect(20, 10, 18, 2);
+      /* 위쪽 약초 다발 (0°·180° 모두 보이게) */
+      const hx = W / 2 + (dir === 1 ? 8 : dir === 3 ? -8 : 0);
+      g.fillStyle = '#4f6b38';
+      g.fillRect(hx - 14, 1, 2, 10); g.fillRect(hx - 6, 0, 2, 11); g.fillRect(hx + 2, 2, 2, 9);
+      g.fillStyle = '#6c8c4c';
+      g.fillRect(hx - 12, 4, 6, 2); g.fillRect(hx - 4, 6, 6, 2);
+      g.fillStyle = '#c9a86a'; g.fillRect(hx - 10, 9, 16, 2);
     } },
-  /* ── 비밀 가구 : 별을 모으면 열린다 ── */
-  snack: { w: 112, h: 78, solid: [98, 34], label: '가오나시 간식상',
-    draw(g) {
-      const W = 112, H = 78;
-      g.fillStyle = 'rgba(28,14,8,.26)';
-      g.beginPath(); g.ellipse(W / 2, H - 8, 52, 8, 0, 0, 7); g.fill();
-      g.fillStyle = '#3d2015'; g.fillRect(16, 46, 12, 26); g.fillRect(W - 28, 46, 12, 26);
-      g.fillStyle = '#7b462a'; g.fillRect(6, 34, W - 12, 16);
-      g.fillStyle = '#8f5333'; g.fillRect(6, 34, W - 12, 3);
-      g.fillStyle = '#3e1c11'; g.fillRect(6, 46, W - 12, 6);
-      /* 접시 · 당고 · 과자 */
-      g.fillStyle = '#e8dcc2';
-      g.beginPath(); g.ellipse(34, 32, 18, 5, 0, 0, 7); g.fill();
-      g.fillStyle = '#f0c0cc'; g.beginPath(); g.arc(28, 27, 4, 0, 7); g.fill();
-      g.fillStyle = '#f6f0dc'; g.beginPath(); g.arc(34, 27, 4, 0, 7); g.fill();
-      g.fillStyle = '#bcd9a8'; g.beginPath(); g.arc(40, 27, 4, 0, 7); g.fill();
-      g.fillStyle = '#e8dcc2';
-      g.beginPath(); g.ellipse(78, 32, 20, 5, 0, 0, 7); g.fill();
-      g.fillStyle = '#d8a86a'; g.fillRect(68, 26, 9, 8); g.fillRect(79, 25, 10, 9);
-      g.fillStyle = '#f2e2b8'; g.fillRect(69, 27, 7, 2); g.fillRect(80, 26, 8, 2);
-      /* 찻잔 */
-      g.fillStyle = '#efe2c8'; g.fillRect(96, 26, 9, 7);
-      g.fillStyle = '#c9b795'; g.fillRect(96, 32, 9, 2);
+
+  lamp: { w: 62, h: 118, solid: [26, 22], label: '조명',
+    draw(g, dir) {
+      const W = 62, H = 118, cx = W / 2;
+      /* 불빛 : 방향과 상관없이 둥글게 퍼진다 */
+      const halo = g.createRadialGradient(cx, 44, 2, cx, 44, 42);
+      halo.addColorStop(0, 'rgba(255,206,130,.34)');
+      halo.addColorStop(0.55, 'rgba(255,186,96,.14)');
+      halo.addColorStop(1, 'rgba(255,170,80,0)');
+      g.fillStyle = halo;
+      g.beginPath(); g.arc(cx, 44, 42, 0, 7); g.fill();
+      fShadow(g, cx + 2, H - 6, 15, 5, 0.24);
+      /* 받침 (2.5D) */
+      g.fillStyle = '#5a4030';
+      g.beginPath(); g.ellipse(cx, H - 12, 13, 5, 0, 0, 7); g.fill();
+      g.fillStyle = '#75543c';
+      g.beginPath(); g.ellipse(cx, H - 14, 13, 5, 0, 0, 7); g.fill();
+      /* 기둥 */
+      g.fillStyle = '#3a2a1c'; g.fillRect(cx - 3, 50, 6, H - 62);
+      g.fillStyle = '#5a4030'; g.fillRect(cx - 3, 50, 2, H - 62);
+      /* 갓 : 앞면(천) + 윗면(밝은 테두리) */
+      g.fillStyle = '#f6ecd4';
+      g.beginPath();
+      g.moveTo(cx - 21, 52); g.lineTo(cx + 21, 52);
+      g.lineTo(cx + 13, 18); g.lineTo(cx - 13, 18);
+      g.closePath(); g.fill();
+      const gr = g.createLinearGradient(cx - 20, 0, cx + 20, 0);
+      gr.addColorStop(0, 'rgba(255,255,255,.55)');
+      gr.addColorStop(0.45, 'rgba(255,222,160,.20)');
+      gr.addColorStop(1, 'rgba(160,110,50,.22)');
+      g.fillStyle = gr;
+      g.beginPath();
+      g.moveTo(cx - 19, 50); g.lineTo(cx + 19, 50);
+      g.lineTo(cx + 12, 21); g.lineTo(cx - 12, 21);
+      g.closePath(); g.fill();
+      /* 갓 테두리 · 윗면 */
+      g.fillStyle = '#d9c7a2';
+      g.fillRect(cx - 22, 52, 44, 3);
+      g.fillStyle = '#b79b6c';
+      g.fillRect(cx - 22, 55, 44, 1);
+      g.fillStyle = '#8a6a3a';
+      g.beginPath(); g.ellipse(cx, 18, 12, 3, 0, 0, 7); g.fill();
+      g.fillStyle = '#d9c7a2';
+      g.beginPath(); g.ellipse(cx, 17, 11, 2.6, 0, 0, 7); g.fill();
     } },
-  dragon: { w: 80, h: 98, solid: [52, 26], label: '하쿠의 용 인형',
-    draw(g) {
-      const W = 80, H = 98;
-      g.fillStyle = 'rgba(28,14,8,.24)';
-      g.beginPath(); g.ellipse(W / 2, H - 6, 30, 6, 0, 0, 7); g.fill();
-      /* 꼬리 */
-      g.fillStyle = '#3f7a6a';
-      g.beginPath(); g.moveTo(58, 84); g.quadraticCurveTo(76, 78, 70, 60);
-      g.lineTo(64, 64); g.quadraticCurveTo(66, 76, 54, 80); g.closePath(); g.fill();
+
+  bear: { w: 64, h: 76, solid: [34, 20], label: '곰인형',
+    draw(g, dir) {
+      const W = 64, H = 76, cx = W / 2;
+      fShadow(g, cx + 2, H - 6, 22, 6, 0.24);
+      const back = dir === 2;
+      const sideL = dir === 3, sideR = dir === 1;
+      const ox = sideR ? 3 : sideL ? -3 : 0;
       /* 몸통 */
-      g.fillStyle = '#4f8f7c';
-      g.beginPath(); g.ellipse(W / 2, 62, 25, 28, 0, 0, 7); g.fill();
-      g.fillStyle = '#d9efd8';
-      g.beginPath(); g.ellipse(W / 2, 66, 15, 20, 0, 0, 7); g.fill();
+      const gr = g.createLinearGradient(0, 40, 0, H - 4);
+      gr.addColorStop(0, '#c4956b'); gr.addColorStop(1, '#a87b52');
+      g.fillStyle = gr;
+      g.beginPath(); g.ellipse(cx + ox * 0.6, H - 22, 20, 18, 0, 0, 7); g.fill();
+      /* 발 */
+      g.fillStyle = '#8a5a3a';
+      g.fillRect(cx - 13 + ox, H - 12, 7, 8);
+      g.fillRect(cx + 6 + ox, H - 12, 7, 8);
+      g.fillStyle = '#b98a5e';
+      g.fillRect(cx - 13 + ox, H - 12, 7, 2);
+      g.fillRect(cx + 6 + ox, H - 12, 7, 2);
+      /* 귀 */
+      g.fillStyle = '#b98a5e';
+      g.beginPath(); g.arc(cx - 14 + ox, 16, 9, 0, 7); g.fill();
+      g.beginPath(); g.arc(cx + 14 + ox, 16, 9, 0, 7); g.fill();
+      g.fillStyle = '#a87b52';
+      g.beginPath(); g.arc(cx - 14 + ox, 16, 5, 0, 7); g.fill();
+      g.beginPath(); g.arc(cx + 14 + ox, 16, 5, 0, 7); g.fill();
+      /* 머리 : 윗면 하이라이트 + 앞면 */
+      g.fillStyle = '#c4956b';
+      g.beginPath(); g.ellipse(cx + ox, 30, 18, 16, 0, 0, 7); g.fill();
+      g.fillStyle = 'rgba(255,255,255,.16)';
+      g.beginPath(); g.ellipse(cx + ox - 3, 23, 11, 5, 0, 0, 7); g.fill();
+      if (!back) {
+        /* 얼굴 : 옆을 보면 한쪽 눈만 · 코는 그쪽으로 */
+        g.fillStyle = '#e2c19a';
+        g.beginPath(); g.ellipse(cx + ox + (sideR ? 4 : sideL ? -4 : 0), 33, 8, 7, 0, 0, 7); g.fill();
+        g.fillStyle = '#3a2418';
+        if (sideR) { g.fillRect(cx + 2, 25, 3, 3); }
+        else if (sideL) { g.fillRect(cx - 5, 25, 3, 3); }
+        else { g.fillRect(cx - 9 + ox, 25, 3, 3); g.fillRect(cx + 6 + ox, 25, 3, 3); }
+        g.fillRect(cx - 2 + ox + (sideR ? 4 : sideL ? -4 : 0), 30, 4, 3);
+        g.fillStyle = '#8a5a3a';
+        g.fillRect(cx - 1 + ox, 35, 3, 1);
+      } else {
+        /* 뒷모습 : 꼬리 · 머리 결 */
+        g.fillStyle = '#e2c19a';
+        g.beginPath(); g.arc(cx, 52, 5, 0, 7); g.fill();
+        g.fillStyle = 'rgba(90,56,34,.25)';
+        g.fillRect(cx - 8, 24, 1, 8); g.fillRect(cx + 7, 24, 1, 8);
+      }
+      /* 팔 */
+      g.fillStyle = '#b98a5e';
+      g.beginPath(); g.ellipse(cx - 19 + ox, 50, 7, 10, 0.3, 0, 7); g.fill();
+      g.beginPath(); g.ellipse(cx + 19 + ox, 50, 7, 10, -0.3, 0, 7); g.fill();
+      g.fillStyle = '#8a5a3a';
+      g.fillRect(cx - 22 + ox, 48, 6, 9);
+      g.fillRect(cx + 16 + ox, 48, 6, 9);
+    } },
+
+  /* ── 비밀 가구 ── */
+  snack: { w: 112, h: 82, solid: [98, 34], label: '가오나시 간식상',
+    draw(g, dir) {
+      const W = 112, H = 82;
+      fShadow(g, W / 2 + 5, H - 7, 52, 9, 0.28);
+      /* 다리 */
+      g.fillStyle = '#3d2015';
+      g.fillRect(18, 52, 11, 24); g.fillRect(W - 29, 52, 11, 24);
+      g.fillStyle = '#5c3220';
+      g.fillRect(18, 52, 4, 24); g.fillRect(W - 29, 52, 4, 24);
+      /* 상판 */
+      const b = fBody(g, W, H, dir, { dep: 8, x0: 6, x1: W - 6, y0: 34, y1: 52, front: '#7b462a', top: '#9a5c34', side: '#4f2919' });
+      g.fillStyle = 'rgba(255,226,180,.22)';
+      g.fillRect(b.x, b.y, b.w, 1);
+      /* 접시 · 당고 · 과자 */
+      const o = dir === 1 ? 6 : dir === 3 ? -6 : 0;
+      g.fillStyle = '#e8dcc2';
+      g.beginPath(); g.ellipse(34 + o, 44, 18, 5, 0, 0, 7); g.fill();
+      g.fillStyle = '#f0c0cc'; g.beginPath(); g.arc(28 + o, 39, 4, 0, 7); g.fill();
+      g.fillStyle = '#f6f0dc'; g.beginPath(); g.arc(34 + o, 39, 4, 0, 7); g.fill();
+      g.fillStyle = '#bcd9a8'; g.beginPath(); g.arc(40 + o, 39, 4, 0, 7); g.fill();
+      g.fillStyle = '#e8dcc2';
+      g.beginPath(); g.ellipse(78 + o, 44, 20, 5, 0, 0, 7); g.fill();
+      g.fillStyle = '#d8a86a'; g.fillRect(68 + o, 38, 9, 8); g.fillRect(79 + o, 37, 10, 9);
+      g.fillStyle = '#f2e2b8'; g.fillRect(69 + o, 39, 7, 2); g.fillRect(80 + o, 38, 8, 2);
+      g.fillStyle = '#efe2c8'; g.fillRect(96 + o, 38, 9, 7);
+      g.fillStyle = '#c9b795'; g.fillRect(96 + o, 44, 9, 2);
+    } },
+
+  dragon: { w: 82, h: 100, solid: [52, 26], label: '하쿠의 용 인형',
+    draw(g, dir) {
+      const W = 82, H = 100, cx = W / 2;
+      fShadow(g, cx + 2, H - 6, 30, 7, 0.24);
+      const back = dir === 2, sideR = dir === 1, sideL = dir === 3;
+      const ox = sideR ? 3 : sideL ? -3 : 0;
+      /* 꼬리 : 뒤쪽으로 말린다 */
+      g.fillStyle = '#3f7a6a';
+      g.beginPath();
+      g.moveTo(cx + 16 + ox, H - 18);
+      g.quadraticCurveTo(cx + 34 + ox, H - 24, cx + 28 + ox, H - 42);
+      g.lineTo(cx + 22 + ox, H - 38);
+      g.quadraticCurveTo(cx + 24 + ox, H - 26, cx + 12 + ox, H - 22);
+      g.closePath(); g.fill();
+      /* 몸통 */
+      const gr = g.createLinearGradient(0, 40, 0, H - 6);
+      gr.addColorStop(0, '#5c9d89'); gr.addColorStop(1, '#3f7a6a');
+      g.fillStyle = gr;
+      g.beginPath(); g.ellipse(cx + ox, H - 32, 25, 27, 0, 0, 7); g.fill();
+      g.fillStyle = back ? 'rgba(70,120,104,.9)' : '#d9efd8';
+      g.beginPath(); g.ellipse(cx + ox, H - 28, back ? 18 : 14, 19, 0, 0, 7); g.fill();
+      if (back) {
+        g.fillStyle = 'rgba(255,255,255,.18)';
+        for (let y = H - 46; y < H - 14; y += 7) g.fillRect(cx - 10 + ox, y, 20, 1);
+      }
       /* 머리 */
       g.fillStyle = '#4f8f7c';
-      g.beginPath(); g.ellipse(W / 2, 30, 22, 19, 0, 0, 7); g.fill();
-      /* 뿔 · 수염 */
-      g.fillStyle = '#d8c48a'; g.fillRect(28, 10, 5, 10); g.fillRect(48, 10, 5, 10);
-      g.fillStyle = '#e8e0c0';
-      g.beginPath(); g.moveTo(W / 2, 34); g.quadraticCurveTo(W / 2 - 22, 40, W / 2 - 26, 30);
-      g.quadraticCurveTo(W / 2 - 14, 42, W / 2, 38); g.closePath(); g.fill();
-      g.beginPath(); g.moveTo(W / 2, 34); g.quadraticCurveTo(W / 2 + 22, 40, W / 2 + 26, 30);
-      g.quadraticCurveTo(W / 2 + 14, 42, W / 2, 38); g.closePath(); g.fill();
-      /* 눈 */
-      g.fillStyle = '#1e2a26'; g.beginPath(); g.arc(32, 27, 3.4, 0, 7); g.fill();
-      g.beginPath(); g.arc(48, 27, 3.4, 0, 7); g.fill();
-      g.fillStyle = '#fff'; g.fillRect(31, 25, 2, 2); g.fillRect(47, 25, 2, 2);
-      g.fillStyle = '#c46a7a'; g.fillRect(36, 36, 8, 2);
+      g.beginPath(); g.ellipse(cx + ox, 30, 22, 19, 0, 0, 7); g.fill();
+      g.fillStyle = 'rgba(255,255,255,.18)';
+      g.beginPath(); g.ellipse(cx + ox - 4, 22, 12, 6, 0, 0, 7); g.fill();
+      /* 뿔 */
+      g.fillStyle = '#d8c48a'; g.fillRect(cx - 13 + ox, 10, 5, 10); g.fillRect(cx + 7 + ox, 10, 5, 10);
+      if (!back) {
+        /* 수염 · 눈 */
+        g.fillStyle = '#e8e0c0';
+        const tipX = sideR ? cx + 30 : sideL ? cx - 30 : cx;
+        if (sideR || sideL) {
+          g.beginPath(); g.moveTo(cx + ox, 34);
+          g.quadraticCurveTo(tipX, 40, tipX, 30);
+          g.quadraticCurveTo(cx + ox + (sideR ? 14 : -14), 42, cx + ox, 38);
+          g.closePath(); g.fill();
+        } else {
+          g.beginPath(); g.moveTo(cx, 34); g.quadraticCurveTo(cx - 22, 40, cx - 26, 30);
+          g.quadraticCurveTo(cx - 14, 42, cx, 38); g.closePath(); g.fill();
+          g.beginPath(); g.moveTo(cx, 34); g.quadraticCurveTo(cx + 22, 40, cx + 26, 30);
+          g.quadraticCurveTo(cx + 14, 42, cx, 38); g.closePath(); g.fill();
+        }
+        g.fillStyle = '#1e2a26';
+        if (sideR) g.beginPath(), g.arc(cx + 8, 27, 3.4, 0, 7), g.fill();
+        else if (sideL) g.beginPath(), g.arc(cx - 8, 27, 3.4, 0, 7), g.fill();
+        else { g.beginPath(); g.arc(cx - 9, 27, 3.4, 0, 7); g.fill(); g.beginPath(); g.arc(cx + 7, 27, 3.4, 0, 7); g.fill(); }
+        g.fillStyle = '#fff';
+        if (sideR) g.fillRect(cx + 7, 25, 2, 2);
+        else if (sideL) g.fillRect(cx - 9, 25, 2, 2);
+        else { g.fillRect(cx - 10, 25, 2, 2); g.fillRect(cx + 6, 25, 2, 2); }
+        g.fillStyle = '#c46a7a';
+        g.fillRect(cx - 4 + ox + (sideR ? 6 : sideL ? -6 : 0), 36, 8, 2);
+      } else {
+        g.fillStyle = 'rgba(60,110,96,.85)';
+        g.fillRect(cx - 12 + ox, 24, 24, 12);
+        g.fillStyle = '#d8c48a';
+        for (let i = 0; i < 3; i++) g.fillRect(cx - 8 + ox + i * 7, 28, 4, 2);
+      }
     } },
-  footbath: { w: 112, h: 74, solid: [98, 30], label: '온천 족욕통',
-    draw(g) {
-      const W = 112, H = 74;
-      g.fillStyle = 'rgba(28,14,8,.26)';
-      g.beginPath(); g.ellipse(W / 2, H - 7, 52, 8, 0, 0, 7); g.fill();
-      /* 나무 통 */
-      g.fillStyle = '#6b4527'; g.fillRect(8, 34, W - 16, 34);
-      g.fillStyle = '#8a5c34'; g.fillRect(8, 34, W - 16, 4);
-      g.fillStyle = '#4a2c18'; g.fillRect(8, 64, W - 16, 4);
-      for (let x = 18; x < W - 10; x += 14) g.fillStyle = 'rgba(58,32,18,.5)', g.fillRect(x, 38, 1, 26);
-      g.fillStyle = '#c9a86a'; g.fillRect(8, 42, W - 16, 3); g.fillRect(8, 56, W - 16, 3);
-      /* 물 */
-      g.fillStyle = '#7ec6c0';
-      g.beginPath(); g.ellipse(W / 2, 35, 46, 8, 0, 0, 7); g.fill();
-      g.fillStyle = '#a8e0d6';
-      g.beginPath(); g.ellipse(W / 2 - 8, 33, 30, 4, 0, 0, 7); g.fill();
-      /* 김이 피어오른다 */
-      g.strokeStyle = 'rgba(232,246,240,.55)';
+
+  footbath: { w: 112, h: 78, solid: [98, 30], label: '온천 족욕통',
+    draw(g, dir) {
+      const W = 112, H = 78, cx = W / 2;
+      fShadow(g, cx + 4, H - 7, 52, 8, 0.28);
+      /* 통 : 2.5D */
+      const b = fBody(g, W, H, dir, { dep: 9, x0: 8, x1: W - 8, y0: 36, y1: H - 5, front: '#6b4527', top: '#8a5c34', side: '#452a17' });
+      g.fillStyle = 'rgba(40,20,10,.35)';
+      for (let x = b.x + 8; x < b.x + b.w - 4; x += 14) g.fillRect(x, b.y + 4, 1, b.h - 6);
+      g.fillStyle = '#c9a86a';
+      g.fillRect(b.x, b.y + 6, b.w, 3);
+      g.fillRect(b.x, b.y + b.h - 10, b.w, 3);
+      /* 물 (윗면) */
+      const gr = g.createLinearGradient(0, 18, 0, 40);
+      gr.addColorStop(0, '#9fe0d6'); gr.addColorStop(1, '#6fbcb6');
+      g.fillStyle = gr;
+      g.beginPath(); g.ellipse(cx, 36, 44, 11, 0, 0, 7); g.fill();
+      g.fillStyle = 'rgba(255,255,255,.42)';
+      g.beginPath(); g.ellipse(cx - 8, 33, 26, 5, 0, 0, 7); g.fill();
+      g.strokeStyle = 'rgba(255,255,255,.35)';
+      g.lineWidth = 1;
+      g.beginPath(); g.ellipse(cx, 36, 34, 7, 0, 0, 7); g.stroke();
+      /* 김 */
+      g.strokeStyle = 'rgba(236,250,246,.55)';
       g.lineWidth = 2;
       for (let i = 0; i < 3; i++) {
         g.beginPath();
-        g.moveTo(32 + i * 22, 28);
-        g.bezierCurveTo(26 + i * 22, 20, 40 + i * 22, 16, 32 + i * 22, 6);
+        g.moveTo(34 + i * 22, 30);
+        g.bezierCurveTo(28 + i * 22, 22, 42 + i * 22, 18, 34 + i * 22, 6);
         g.stroke();
       }
     } }
 };
 
-function drawFurn(g, f, sel) {
+function drawFurn(g, f, sel, dir) {
   const d = FURN[f.type];
   if (!d) return;
   g.save();
   g.translate(f.x, f.y);
-  if (f.rot) g.rotate(f.rot * Math.PI / 2);
   g.translate(-d.w / 2, -d.h);
-  d.draw(g);
+  d.draw(g, ((dir === undefined ? f.rot : dir) | 0) % 4);
   if (sel) {
     g.strokeStyle = 'rgba(255,224,130,.95)';
     g.lineWidth = 1.5;

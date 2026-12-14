@@ -19,8 +19,8 @@
        box-shadow:inset 0 -1px 0 #4a2c1a;z-index:7}
   #title{font-size:12.5px;font-weight:800;letter-spacing:-.4px;color:#ffe0b0;text-shadow:1px 1px 0 #3a1c10;white-space:nowrap}
   #starBadge{display:flex;align-items:center;gap:3px;background:#3a2414;border:1px solid #7a5320;
-         border-radius:10px;padding:2px 7px;font-size:10.5px;font-weight:800;color:#ffe3a3;white-space:nowrap}
-  #starBadge b{font-size:11.5px;color:#ffefbe}
+         border-radius:10px;padding:2px 7px;font-size:9.5px;font-weight:800;color:#ffe3a3;white-space:nowrap}
+  #starBadge b{font-size:12px;color:#ffefbe}
   #topRight{margin-left:auto;display:flex;align-items:center;gap:5px}
   #volBtn{background:#3a2318;border:1px solid #6b4227;border-radius:10px;color:#ffdcaa;
           font-size:10px;font-weight:800;padding:5px 8px;font-family:inherit;white-space:nowrap}
@@ -49,7 +49,7 @@
         background:#3a2318;border:1px solid #6b4227;border-radius:7px;color:#ffdcaa;font-family:inherit;
         padding:4px 2px;min-height:46px}
   .rbtn i{font-style:normal;font-size:17px;line-height:1.04}
-  .rbtn b{font-size:9px;font-weight:800;letter-spacing:-.5px;line-height:1.12;margin-top:0}
+  .rbtn b{font-size:11px;font-weight:800;letter-spacing:-.4px;line-height:1.12;margin-top:1px}
   .rbtn:active{background:#55311f}
   .rbtn.on{background:#c8813c;color:#2a1408;border-color:#8a4f1e}
   #chatHead #chatOpen{margin-left:auto;background:#3a2318;border:1px solid #6b4227;border-radius:8px;color:#ffdcaa;
@@ -418,9 +418,8 @@
 <div id="app">
   <div id="top">
     <div id="title">🏮 어느 신비한 다실</div>
-    <div id="starBadge">⭐ <b id="myStars">0</b></div>
+    <div id="starBadge">⭐ 내가 모은 별 <b id="myStars">0</b></div>
     <div id="topRight">
-      <button id="volBtn">🔊 볼륨조절</button>
       <button id="logout">로그아웃</button>
     </div>
   </div>
@@ -437,7 +436,7 @@
     <div id="bubbles"></div>
     <div id="toast"></div>
     <div id="boardTag">📜 메모장</div>
-    <div id="outBar" class="hidden"><span>⭐ <b id="outStars">0</b></span><span>💥 <b id="outHits">0</b>/3</span><button id="outBack">🏮 다실로</button></div>
+    <div id="outBar" class="hidden"><span>⭐ <b id="outStars">0</b></span><span>💥 <b id="outHits">0</b>/3</span><span id="outHint">🏮 입구 문으로 들어가요</span></div>
     <div id="trainMsg" class="hidden">🚂 기차가 지나가요!<span>창밖 기차를 터치하면 별을 받을 수 있어요 ⭐</span></div>
     <div id="joy"><div id="joyKnob"></div></div>
     <div id="decoBar" class="hidden">
@@ -455,10 +454,9 @@
     <div id="tools">
       <button id="btnChar" class="rbtn"><i>🎭</i><b>캐릭터</b></button>
       <button id="btnRank" class="rbtn"><i>⭐</i><b>순위</b></button>
-      <button id="btnNotes" class="rbtn"><i>📜</i><b>메모장</b></button>
       <button id="btnSkill" class="rbtn"><i>✨</i><b>스킬</b></button>
-      <button id="btnOut" class="rbtn"><i>🌉</i><b>외출</b></button>
       <button id="btnPhoto" class="rbtn"><i>📷</i><b>사진</b></button>
+      <button id="btnSettings" class="rbtn"><i>⚙️</i><b>설정</b></button>
       <button id="btnInvite" class="rbtn hidden"><i>✨</i><b>친구초대</b></button>
       <button id="btnDeco" class="rbtn hidden"><i>🛋️</i><b>꾸미기</b></button>
       <button id="btnTicket" class="rbtn hidden"><i>🎟️</i><b>초대장</b></button>
@@ -617,7 +615,6 @@
     <p class="who" id="crWho"></p>
     <div class="tabs">
       <button data-tab="rand" class="sel">🎲 랜덤 뽑기</button>
-      <button data-tab="face">[얼굴사진]</button>
       <button data-tab="cut">[캐릭터이미지]</button>
     </div>
 
@@ -627,24 +624,25 @@
       <button class="btn" id="reroll">🎲 랜덤 뽑기</button>
       <div class="swrow" id="hairRow"><span>머리색</span></div>
       <div class="swrow" id="outfitRow"><span>옷 색</span></div>
-    </div>
 
-    <div id="tab-face" class="hidden">
+      <!-- 나의 얼굴 사진 : 뽑은 캐릭터 얼굴 위에 크고 둥근 원으로 합성 -->
       <input type="file" id="camIn" accept="image/*" capture="user" hidden>
       <input type="file" id="faceIn" accept="image/*" hidden>
-      <div class="prevBox"><canvas id="facePrev" width="130" height="196"></canvas></div>
-      <div class="faceBtns">
-        <button class="btn" id="camBtn">[얼굴촬영하기]</button>
-        <button class="btn ghost" id="faceBtn">[얼굴사진 선택]</button>
-      </div>
-      <div class="faceCtl">
+      <div class="faceCtl" style="margin-top:9px">
+        <div style="font-size:10.5px;font-weight:900;color:#7a2418;margin-bottom:5px">🙂 나의 얼굴 사진 넣기</div>
+        <div class="faceBtns">
+          <button class="btn" id="camBtn">[얼굴촬영하기]</button>
+          <button class="btn ghost" id="faceBtn">[얼굴사진 선택]</button>
+        </div>
         <div class="r"><span>좌우</span><input id="fdx" type="range" min="-100" max="100" value="0"><i class="v" id="fdxv">0</i></div>
         <div class="r"><span>상하</span><input id="fdy" type="range" min="-100" max="100" value="0"><i class="v" id="fdyv">0</i></div>
         <div class="r"><span>크기</span><input id="fdz" type="range" min="60" max="170" value="100"><i class="v" id="fdzv">100</i></div>
+        <div class="row2" style="margin-top:6px">
+          <button class="btn ghost" id="faceAgain">얼굴 빼기</button>
+          <button class="btn ghost" id="faceOk" disabled>얼굴 넣기</button>
+        </div>
+        <div class="tiny" id="faceMsg">얼굴 사진을 넣으면 뽑은 캐릭터 얼굴 위에 둥글게 들어가요</div>
       </div>
-      <button class="btn big" id="faceOk" disabled>확인</button>
-      <div class="row2"><button class="btn ghost" id="faceAgain">다시 찍기</button></div>
-      <div class="tiny" id="faceMsg">[얼굴사진]을 넣고 위치를 맞춰 주세요</div>
     </div>
 
     <div id="tab-cut" class="hidden">
@@ -784,21 +782,70 @@
   </div>
 </div>
 
-<!-- 볼륨 조절 -->
-<div id="volPop" class="hidden">
-  <div id="volCard">
-    <h3>🔊 볼륨조절</h3>
-    <p>배경 음악 소리를 맞춰 보세요</p>
-    <div id="volStep">
-      <button id="volDown">◀</button>
-      <div id="volVal">5<span>/10</span></div>
-      <button id="volUp">▶</button>
+<!-- 설정 (모든 이용자 공통 · 볼륨 조절 포함) -->
+<div id="settings" class="modal hidden">
+  <div class="paper">
+    <p class="modalTitle">⚙️ 설정</p>
+    <p class="modalSub">소리와 화면을 내 마음대로 맞춰 보세요.</p>
+    <div id="volCard">
+      <h3>🔊 볼륨 조절</h3>
+      <p>배경 음악 소리를 맞춰 보세요</p>
+      <div id="volStep">
+        <button id="volDown">◀</button>
+        <div id="volVal">5<span>/10</span></div>
+        <button id="volUp">▶</button>
+      </div>
+      <div id="volBar"></div>
+      <div id="volQuick">
+        <button id="volMute">🔇 음소거</button>
+      </div>
     </div>
-    <div id="volBar"></div>
-    <div id="volQuick">
-      <button id="volMute">🔇 음소거</button>
+    <button class="btn ghost" id="settingsClose" style="margin-top:8px">닫기</button>
+  </div>
+</div>
+
+<!-- 바깥 → 다실 입구 -->
+<div id="inGuide" class="modal hidden">
+  <div class="paper">
+    <p class="modalTitle">🏮 다실로 들어갈까요?</p>
+    <p class="modalSub" id="inGuideSay">입구 문을 열면 다실로 돌아가요. 밖에서 모은 별은 그대로예요.</p>
+    <div class="row2" style="margin-top:0">
+      <button class="btn" id="inGo">들어갈게</button>
+      <button class="btn ghost" id="inStay">더 있을게</button>
     </div>
-    <button id="volClose">닫기</button>
+    <div class="tiny" id="inGuideTip"></div>
+  </div>
+</div>
+
+<!-- ⭐ 별 선물하기 -->
+<div id="gift" class="modal hidden">
+  <div class="paper">
+    <p class="modalTitle">⭐ 별 선물하기</p>
+    <p class="modalSub" id="giftSub">지금 함께 있는 친구와 잠자는 친구에게 별을 나눠 줄 수 있어요.<br>하쿠·AI·나 자신에게는 보낼 수 없어요.</p>
+    <div class="list" id="giftList" style="max-height:34vh"></div>
+    <div class="adminRow" style="justify-content:center">
+      <label style="flex:0 0 auto">보낼 별</label>
+      <button class="btn ghost" data-gn="1" style="flex:0 0 auto;height:34px;font-size:12px;padding:0 10px">1</button>
+      <button class="btn ghost" data-gn="3" style="flex:0 0 auto;height:34px;font-size:12px;padding:0 10px">3</button>
+      <button class="btn ghost" data-gn="5" style="flex:0 0 auto;height:34px;font-size:12px;padding:0 10px">5</button>
+      <input id="giftN" type="number" min="1" max="99" value="1">
+    </div>
+    <div class="tiny" id="giftMsg">선물할 친구를 먼저 골라 주세요</div>
+    <div class="row2"><button class="btn ghost" id="giftClose">닫기</button></div>
+  </div>
+</div>
+
+<!-- 복사 안내 (모바일 웹뷰 호환) -->
+<div id="copyPop" class="modal hidden">
+  <div class="paper">
+    <p class="modalTitle">📋 복사하기</p>
+    <p class="modalSub">아래 내용을 길게 눌러 복사하거나 [복사]를 눌러 주세요.</p>
+    <textarea id="copyText" readonly style="width:100%;height:88px;background:#fffaf0;border:1.5px solid #b89468;border-radius:3px;color:#2c1a10;font-size:12px;font-family:inherit;padding:8px;line-height:1.5"></textarea>
+    <div class="row2" style="margin-top:8px">
+      <button class="btn" id="copyDo">복사</button>
+      <button class="btn ghost" id="copyClose">닫기</button>
+    </div>
+    <div class="tiny" id="copyMsg"></div>
   </div>
 </div>
 
