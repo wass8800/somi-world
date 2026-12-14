@@ -130,7 +130,7 @@ const OUT_SOLIDS = (() => {
 const OUT_RULES = { gate: 3, dailyCap: 20, normal: 18, gold: 2, max: 20, respawnMs: 15000 };
 const FIELD_DEFAULT = {
   monSpeed: 42, monDetect: 520, monShow: 1, monCount: 6, monStar: 1,
-  bossSpeed: 30, bossStar: 2, bossShow: 1,
+  bossSpeed: 30, bossDetect: 560, bossCount: 2, bossStar: 2, bossShow: 1,
   trainMin: 5, trainStar: 1,
   charSpeed: 78,
   starMax: 20, starCap: 20, starRespawn: 15,
@@ -139,6 +139,13 @@ const FIELD_DEFAULT = {
     return: { price: 1, count: 1 },
     invis: { price: 2, count: 1 }
   }
+};
+/* 각 설정값의 허용 범위 [최소, 최대] */
+const FIELD_BOUNDS = {
+  monSpeed: [5, 120], monDetect: [80, 1600], monShow: [0, 1], monCount: [1, 24], monStar: [1, 10],
+  bossSpeed: [5, 120], bossDetect: [80, 1600], bossCount: [0, 6], bossStar: [1, 10], bossShow: [0, 1],
+  trainMin: [1, 60], trainStar: [1, 20], charSpeed: [40, 200],
+  starMax: [1, 80], starCap: [1, 200], starRespawn: [3, 600]
 };
 const FSKILL_NAME = { teleport: '순간이동', return: '귀환', invis: '투명' };
 /* 외출 횟수 제한은 v13 에서 없어졌다 (별 3개 이상이면 언제든 재입장, 하루 무제한) */
@@ -190,6 +197,19 @@ export class AgitRoom {
     /* 무료 플랜은 "하루 10만 행 쓰기"가 계정 전체 한도라, 꼭 필요한 순간에만 쓴다 */
     this.botLive = new Map();   /* id -> {x,y,dir,tx,ty,next} (메모리로만 움직임) */
     this.posLive = new Map();   /* nick -> {x,y,dir,walking,ts} */
+    /* v17 : 0.8초 알람 루프에서 DB 를 전혀 읽지 않도록 메모리 사본을 둔다.
+       (무료 플랜 '하루 10만 행' 한도 차단 — 규칙·가구·봇·필드 인원·별 통계) */
+    this._frCache = null;       /* fieldRules 메모리 사본 (저장할 때만 갱신) */
+    this._srCache = null;       /* starRules 메모리 사본 */
+    this._furnCache = null;     /* 가구 목록 사본 (가구가 바뀔 때만 무효화) */
+    this._botRows = null;       /* 봇 목록 사본 (봇이 바뀔 때만 무효화) */
+    this._botRowsAt = 0;
+    this._outSet = null;        /* 바깥(필드)에 나가 있는 닉네임 (Set) */
+    this._sleepSet = new Set(); /* 자고 있는 닉네임 (봇이 쫓아가지 않게) */
+    this._star = { live: null, last: 0, born: [], src: {} };  /* 별 개수·생성 시각 메모리 카운터 */
+    this._aiLive = new Map();   /* AI 방문 만료 시각 (메모리) */
+    this._spotted = new Set();  /* 지금 몬스터가 나를 보고 있는 닉네임 */
+    this._seatLive = null;      /* 방석에 앉아 있는 닉네임 (없으면 DB 에서 한 번만 읽는다) */
     try { this.initSchema(); } catch (e) { this.initErr = (e && (e.stack || e.message)) || String(e); console.error("initSchema(생성) 실패: " + this.initErr); }
   }
 
@@ -402,14 +422,14 @@ export class AgitRoom {
 
   /* ── 22번 : 다실(zone '')과 바깥(zone 'out')을 서로 보이지 않는 두 세계로 나눈다 ── */
   zoneMap() {
+    /* v17 : 0.8초마다 player 표를 읽지 않도록 메모리 사본으로 만든다 */
     const m = new Map();
-    for (const r of this.sql().exec("SELECT nick, COALESCE(zone,'') AS zone FROM players").toArray()) m.set(r.nick, r.zone || "");
+    for (const nick of this.outNicks()) m.set(nick, "out");
     return m;
   }
   zoneOfNick(nick) {
     if (!nick) return "";
-    const r = this.sql().exec("SELECT COALESCE(zone,'') AS z FROM players WHERE nick = ?", nick).toArray()[0];
-    return r ? r.z : "";
+    return this.outNicks().has(nick) ? "out" : "";
   }
   /* 같은 장면에 있는 화면에만 보낸다 (다실 이벤트는 다실 사람에게만 · 바깥 이벤트는 바깥 사람에게만) */
   broadcastZone(zone, obj, except) {
@@ -434,7 +454,8 @@ export class AgitRoom {
 
   /* 하쿠만 보는 테스트 캐릭터의 움직임·대사는 하쿠 세션에만 보낸다 */
   sendBot(id, obj) {
-    const b = this.sql().exec("SELECT owner, mode FROM bots WHERE id = ?", id).toArray()[0];
+    /* v17 : 봇 표를 매번 읽지 않는다 (메모리 사본) */
+    const b = this.botRows().find((r) => r.id === id);
     if (b && b.mode === "test") {
       for (const ws of this.ctx.getWebSockets()) {
         const a = this.me(ws);
@@ -491,6 +512,7 @@ export class AgitRoom {
   }
 
   syncBots() {
+    this.botsChanged();
     const adminList = this.allBots().filter((b) => b.id !== "haku");
     const zm = this.zoneMap();
     for (const ws of this.ctx.getWebSockets()) {
@@ -516,7 +538,13 @@ export class AgitRoom {
   }
 
   furnList() {
-    return this.sql().exec("SELECT id, type, x, y, rot FROM furniture ORDER BY id ASC").toArray();
+    /* v17 : 가구는 거의 바뀌지 않는다 — 메모리 사본을 쓴다 (가구가 바뀔 때만 무효화) */
+    if (this._furnCache) return this._furnCache;
+    this._furnCache = this.sql().exec("SELECT id, type, x, y, rot FROM furniture ORDER BY id ASC").toArray();
+    return this._furnCache;
+  }
+  furnChanged() {
+    this._furnCache = null;
   }
 
   starList() {
@@ -533,6 +561,28 @@ export class AgitRoom {
       .toArray()
       .map((s) => ({ id: s.id, x: s.x, y: s.y, gold: s.src === "gold" }));
   }
+  /* ── v17 : 바깥에 나가 있는 사람 — 메모리 사본 ──
+     (player 표를 0.8초마다 읽지 않도록, 장면 이동·종료 때만 갱신한다) */
+  outNicks() {
+    if (this._outSet) return this._outSet;
+    const set = new Set();
+    const rows = this.sql().exec("SELECT nick, x, y, dir FROM players WHERE COALESCE(zone,'') = 'out' AND COALESCE(away,0) = 0").toArray();
+    for (const r of rows) {
+      set.add(r.nick);
+      if (!this.posLive.has(r.nick)) this.posLive.set(r.nick, { x: r.x, y: r.y, dir: r.dir || "down", walking: 0, ts: 0 });
+    }
+    this._outSet = set;
+    return set;
+  }
+  outAdd(nick) {
+    if (!nick) return;
+    this.outNicks().add(nick);
+  }
+  outDel(nick) {
+    if (!nick) return;
+    if (this._outSet) this._outSet.delete(nick);
+    else this.outNicks().delete(nick);
+  }
   outSpawn(gold) {
     let x = 0, y = 0, ok = false;
     for (let i = 0; i < 60 && !ok; i++) {
@@ -547,6 +597,7 @@ export class AgitRoom {
     }
     if (!ok) { x = OUT_ENTRY.x + (Math.random() * 300 - 150); y = OUT_ENTRY.y - 260; }
     this.sql().exec("INSERT INTO stars (x, y, born, taken, by, taken_ts, src) VALUES (?,?,?,0,'',0,?)", x, y, Date.now(), gold ? "gold" : "out");
+    this.starBorn(Date.now(), gold ? "gold" : "out");
   }
   ensureOutStars() {
     const R = this.fieldRules();
@@ -574,6 +625,7 @@ export class AgitRoom {
       }
       if (!ok) continue;
       this.sql().exec("INSERT INTO stars (x, y, born, taken, by, taken_ts, src) VALUES (?,?,?,0,'',0,'out')", x, y, Date.now());
+      this.starBorn(Date.now(), "out");
     }
   }
   /* 한 사람의 장면 이동(다실 ↔ 바깥)을 다른 화면들에 알린다 (하쿠는 조용히 · 채팅 알림 없이) */
@@ -604,6 +656,7 @@ export class AgitRoom {
     const stars = Math.max(0, (cur.stars || 0) - n);
     if (stars <= 0) {
       this.sql().exec("UPDATE players SET stars = ?, zone = '', out_ban = 0 WHERE nick = ?", stars, nick);
+      this.outDel(nick);
       this.zoneAnnounce(nick, "", null);
       this.sendTo(nick, { t: "out_rescue", total: stars, ban: 0 });
       this.sendTo(nick, { t: "out_state", zone: "in", list: this.outList(), stars, ban: 0, players: this.roster(), chat: this.recentChat("") });
@@ -618,18 +671,17 @@ export class AgitRoom {
     this.broadcastZone("", obj);
   }
   outBroadcast(obj) {
-    const nicks = this.sql().exec("SELECT nick FROM players WHERE COALESCE(zone,'') = 'out'").toArray();
-    for (const r of nicks) this.sendTo(r.nick, obj);
+    for (const nick of this.outNicks()) this.sendTo(nick, obj);
   }
   outTick() {
     const now = Date.now();
     const R = this.fieldRules();
     if (now - (this.outNext || 0) < R.starRespawn * 1000) return;
-    const live = this.sql().exec("SELECT COUNT(*) AS c FROM stars WHERE taken = 0 AND taken_ts = 0 AND COALESCE(src,'') IN ('out','gold')").toArray()[0].c;
+    const live = this.starLiveOut();
     if (live >= R.starMax) return;
     this.outNext = now;
     const goldWant = Math.max(1, Math.min(6, Math.round(R.starMax * 0.1)));
-    const goldN = this.sql().exec("SELECT COUNT(*) AS c FROM stars WHERE taken = 0 AND taken_ts = 0 AND src = 'gold'").toArray()[0].c;
+    const goldN = this.starLiveGold();
     this.outSpawn(goldN < goldWant && Math.random() < 0.3);
     this.outBroadcast({ t: "out_stars", list: this.outList() });
   }
@@ -877,6 +929,29 @@ export class AgitRoom {
     return [...seen.keys()];
   }
 
+  /* v17 : 지금 깨어 있는 접속자와 그 자리 (봇의 먹이감·목줄·친구 따라가기용) — DB 없이 메모리로 */
+  liveHumans() {
+    const out = [];
+    for (const nick of this.humans()) {
+      if (this._sleepSet.has(nick)) continue;
+      const p = this.posLive.get(nick);
+      if (p) out.push({ nick, x: p.x, y: p.y });
+    }
+    return out;
+  }
+  /* v17 : 봇 표의 메모리 사본 (봇이 바뀔 때만 무효화) */
+  botRows() {
+    const now = Date.now();
+    if (this._botRows && now - this._botRowsAt < 300000) return this._botRows;
+    this._botRows = this.sql().exec("SELECT id, art, char, x, y, dir, walking, controlled, mode, owner, tx, ty, next_ts, COALESCE(sleeping,0) AS sleeping FROM bots").toArray();
+    this._botRowsAt = now;
+    return this._botRows;
+  }
+  botsChanged() {
+    this._botRows = null;
+    this._botRowsAt = 0;
+  }
+
   async ensureAlarm() {
     /* v16 : 누가 들어오면 45초 뒤로 잡혀 있던 알람도 곧바로 당긴다
        (들어오자마자 봇·몬스터가 움직이게) */
@@ -1051,11 +1126,8 @@ export class AgitRoom {
 
 
   moveBots(furn) {
-    const humans = this.sql()
-      .exec("SELECT nick, x, y FROM players WHERE COALESCE(away,0) = 0 AND sleeping = 0 AND nick IN (" +
-        (this.humans().length ? this.humans().map(() => "?").join(",") : "''") + ")", ...(this.humans().length ? this.humans() : []))
-      .toArray();
-    const list = this.sql().exec("SELECT id, art, char, x, y, dir, walking, controlled, mode, owner, tx, ty, next_ts, COALESCE(sleeping,0) AS sleeping FROM bots").toArray();
+    const humans = this.liveHumans();
+    const list = this.botRows();
     const now = Date.now();
     /* 지난 틱과의 시간 차 — 서버도 클라이언트와 같은 속도로 걸어가기 위해 */
     const botDt = Math.min(4, Math.max(0.4, (now - (this._botTick || now - 3000)) / 1000));
@@ -1199,6 +1271,8 @@ export class AgitRoom {
   /* ── v16 : 필드 설정 (하쿠 [관리] → [🌉 필드]) ──
      world_meta('field_rules') 에 저장 — 재배포·재시작 후에도 유지된다. */
   fieldRules() {
+    /* v17 : 0.8초 틱에서 world_meta 를 읽지 않도록 메모리 사본을 둔다 */
+    if (this._frCache) return this._frCache;
     let saved = null;
     try {
       const row = this.sql().exec("SELECT v FROM world_meta WHERE k = 'field_rules'").toArray()[0];
@@ -1216,59 +1290,50 @@ export class AgitRoom {
       const o = sk[id] && typeof sk[id] === 'object' ? sk[id] : {};
       return { price: num(o.price, d.price, 0, 99), count: num(o.count, d.count, 1, 99) };
     };
-    return {
-      monSpeed: num(base.monSpeed, D.monSpeed, 5, 120),
-      monDetect: num(base.monDetect, D.monDetect, 80, 1600),
-      monShow: num(base.monShow, D.monShow, 0, 1),
-      monCount: num(base.monCount, D.monCount, 1, 24),
-      monStar: num(base.monStar, D.monStar, 1, 10),
-      bossSpeed: num(base.bossSpeed, D.bossSpeed, 5, 120),
-      bossStar: num(base.bossStar, D.bossStar, 1, 10),
-      bossShow: num(base.bossShow, D.bossShow, 0, 1),
-      trainMin: num(base.trainMin, D.trainMin, 1, 60),
-      trainStar: num(base.trainStar, D.trainStar, 1, 20),
-      charSpeed: num(base.charSpeed, D.charSpeed, 40, 200),
-      starMax: num(base.starMax, D.starMax, 1, 80),
-      starCap: num(base.starCap, D.starCap, 1, 200),
-      starRespawn: num(base.starRespawn, D.starRespawn, 3, 600),
-      skills: {
-        teleport: one('teleport', D.skills.teleport),
-        return: one('return', D.skills.return),
-        invis: one('invis', D.skills.invis)
-      }
-    };
+    const out = { skills: {
+      teleport: one('teleport', D.skills.teleport),
+      return: one('return', D.skills.return),
+      invis: one('invis', D.skills.invis)
+    } };
+    for (const k of Object.keys(FIELD_BOUNDS)) {
+      const [lo, hi] = FIELD_BOUNDS[k];
+      out[k] = num(base[k], D[k], lo, hi);
+    }
+    this._frCache = out;
+    return out;
   }
   fieldRulesSet(r) {
     const R = this.fieldRules();
+    const src = r && typeof r === 'object' ? r : {};
     const num = (v, d, lo, hi) => {
       const n = Math.floor(Number(v));
       if (!Number.isFinite(n)) return d;
       return Math.max(lo, Math.min(hi, n));
     };
-    const src = r && typeof r === 'object' ? r : {};
+    const next = {};
+    for (const k of Object.keys(FIELD_BOUNDS)) {
+      const [lo, hi] = FIELD_BOUNDS[k];
+      next[k] = num(src[k], R[k], lo, hi);
+    }
     const sk = src.skills && typeof src.skills === 'object' ? src.skills : {};
     const one = (id) => {
       const o = sk[id] && typeof sk[id] === 'object' ? sk[id] : {};
       return { price: num(o.price, R.skills[id].price, 0, 99), count: num(o.count, R.skills[id].count, 1, 99) };
     };
-    const next = {};
-    for (const k of Object.keys(R)) {
-      if (k === 'skills') continue;
-      next[k] = num(src[k], R[k], k === 'monSpeed' || k === 'bossSpeed' || k === 'charSpeed' ? 5 : 0, k === 'monDetect' ? 1600 : 200);
-    }
     next.skills = { teleport: one('teleport'), return: one('return'), invis: one('invis') };
     this.sql().exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('field_rules', ?)", JSON.stringify(next));
-    /* 몬스터 수가 바뀌면 다음 틱에 새로 배치한다 */
-    this.yokai = null; this.boss = null;
+    /* 메모리 사본을 버리고, 몬스터 수·탐지 범위가 바뀌었을 수 있으니 다시 배치한다 */
+    this._frCache = null;
+    this.yokai = null; this.elites = null;
     return this.fieldRules();
   }
   fieldPayload() {
     return { t: 'field_rules', rules: this.fieldRules(), stats: this.fieldStats() };
   }
   fieldStats() {
-    const live = this.sql().exec("SELECT COUNT(*) AS c FROM stars WHERE taken = 0 AND taken_ts = 0 AND COALESCE(src,'') IN ('out','gold')").toArray()[0].c;
+    const live = this.starLiveOut();
     const list = Array.isArray(this.yokai) ? this.yokai : [];
-    return { mon: list.filter((y) => y.kind !== 'boss').length, live, boss: this.boss ? 1 : 0 };
+    return { mon: list.filter((y) => y.kind !== 'elite' && y.kind !== 'boss').length, live, elite: (this.elites || []).length, boss: (this.elites || []).length };
   }
 
   /* ── v16 : 필드 몬스터 — 서버가 좌표를 계산해 모두에게 같은 위치를 보낸다 ──
@@ -1287,11 +1352,11 @@ export class AgitRoom {
     return d < S.r + (pad || 0);
   }
   outHumans() {
+    /* v17 : 필드 인원·좌표를 메모리에서 바로 (DB 읽기 없음) */
     const out = [];
-    const rows = this.sql().exec("SELECT nick, x, y FROM players WHERE COALESCE(zone,'') = 'out' AND COALESCE(away,0) = 0").toArray();
-    for (const r of rows) {
-      const live = this.posLive.get(r.nick);
-      out.push({ nick: r.nick, x: live ? live.x : r.x, y: live ? live.y : r.y });
+    for (const nick of this.outNicks()) {
+      const live = this.posLive.get(nick);
+      if (live) out.push({ nick, x: live.x, y: live.y });
     }
     return out;
   }
@@ -1318,7 +1383,7 @@ export class AgitRoom {
     const R = this.fieldRules();
     if (!Array.isArray(this.yokai)) this.yokai = [];
     const want = R.monCount;
-    this.yokai = this.yokai.filter((y) => y.kind !== 'boss');
+    this.yokai = this.yokai.filter((y) => y.kind !== 'boss' && y.kind !== 'elite');
     let id = 0;
     for (const y of this.yokai) y.id = 'y' + (id++);
     while (this.yokai.length > want) this.yokai.pop();
@@ -1340,16 +1405,32 @@ export class AgitRoom {
       if (!p) p = [OUT_ENTRY.x, OUT_ENTRY.y - 200];
       this.yokai.push({ id: 'y' + i, kind: 'mon', zone: zi, x: p[0], y: p[1], tx: p[0], ty: p[1], dir: 'down', walking: false, chase: false, alert: 0, next: 0, stuck: 0, side: i % 2 ? 1 : -1, step: Math.random() * 6 });
     }
-    if (!this.boss) {
-      this.boss = { id: 'boss', kind: 'boss', x: OUT_BOSS.x, y: OUT_BOSS.y, tx: OUT_BOSS.x, ty: OUT_BOSS.y, dir: 'down', walking: false, chase: false, alert: 0, next: 0, home: { ...OUT_BOSS }, step: 0, clubAt: 0 };
+    /* v17 : 정예 ⚡ 벼락 도깨비 — 마릿수 설정만큼 필드에 배치한다 */
+    if (!Array.isArray(this.elites)) this.elites = [];
+    this.elites = this.elites.filter((e) => e.kind === 'elite');
+    const wantE = Math.max(0, R.bossCount);
+    while (this.elites.length > wantE) this.elites.pop();
+    let eid = 0;
+    for (const e of this.elites) e.id = 'e' + (eid++);
+    const ring = [[0, 0], [-430, 230], [440, -190], [-270, -340], [530, 320], [190, -430]];
+    for (let i = this.elites.length; i < wantE; i++) {
+      const off = ring[i % ring.length];
+      let hx = OUT_BOSS.x + off[0], hy = OUT_BOSS.y + off[1];
+      if (!this.fieldFree(hx, hy, 26) || this.inFieldSafe(hx, hy, 60)) { hx = OUT_BOSS.x; hy = OUT_BOSS.y; }
+      this.elites.push({
+        id: 'e' + i, kind: 'elite', x: hx, y: hy, tx: hx, ty: hy, dir: 'down', walking: false,
+        chase: false, alert: 0, next: 0, home: { x: hx, y: hy }, step: Math.random() * 6,
+        charge: 0, target: '', strikeAt: 0
+      });
     }
     return this.yokai;
   }
   yokaiPickTarget(y) {
-    if (y.kind === 'boss') {
-      /* 보스는 자기 자리 근처만 지킨다 */
+    if (y.kind === 'boss' || y.kind === 'elite') {
+      /* 정예는 자기 자리 근처만 지킨다 */
+      const home = y.home || OUT_BOSS;
       const a = Math.random() * Math.PI * 2, d = 30 + Math.random() * 90;
-      const c = { x: y.home.x + Math.cos(a) * d, y: y.home.y + Math.sin(a) * d * 0.7 };
+      const c = { x: home.x + Math.cos(a) * d, y: home.y + Math.sin(a) * d * 0.7 };
       if (this.fieldFree(c.x, c.y, 18) && !this.inFieldSafe(c.x, c.y, 40)) { y.tx = c.x; y.ty = c.y; }
       y.next = Date.now() + 3200 + Math.random() * 4200;
       return;
@@ -1373,41 +1454,46 @@ export class AgitRoom {
     const humans = this.outHumans();
     this.ensureYokai();
     const now = Date.now();
-    const all = this.yokai.concat(this.boss ? [this.boss] : []);
+    const all = this.yokai.concat(this.elites || []);
     /* 투명 상태인 사람은 몬스터가 보지 못한다 */
     const visible = humans.filter((h) => !(this.invis && this.invis[h.nick] > now));
+    /* v17 : 지금 '나를 보고 있는' 사람 목록 (투명 버튼 활성 조건에 쓴다) */
+    const spotted = new Set();
     for (const y of all) {
-      const detect = y.kind === 'boss' ? Math.round(R.monDetect * 0.8) : R.monDetect;
+      const elite = y.kind === 'boss' || y.kind === 'elite';
+      const detect = elite ? R.bossDetect : R.monDetect;
       let target = null, td = 1e9;
       for (const h of visible) {
         if (this.inFieldSafe(h.x, h.y, 0)) continue;
         const d = Math.hypot(h.x - y.x, h.y - y.y);
         if (d < Math.min(detect, td)) { td = d; target = h; }
       }
+      if (target) spotted.add(target.nick);
       if (target && !y.chase) { y.chase = true; y.alert = now + 1600; }
       else if (!target && y.chase) { y.chase = false; this.yokaiPickTarget(y); }
       if (y.chase && target) { y.tx = target.x; y.ty = target.y; }
-      else if (y.kind === 'boss') {
+      else if (elite) {
         if (now > y.next || Math.hypot(y.tx - y.x, y.ty - y.y) < 10) this.yokaiPickTarget(y);
       } else if (now > y.next || Math.hypot(y.tx - y.x, y.ty - y.y) < 10) {
         this.yokaiPickTarget(y);
       }
-      const sp = y.kind === 'boss' ? R.bossSpeed : R.monSpeed;
+      const sp = elite ? R.bossSpeed : R.monSpeed;
+      const rad = elite ? 22 : 14;
       const dx = y.tx - y.x, dy = y.ty - y.y, dd = Math.hypot(dx, dy);
       if (dd > 1) {
         const step = Math.min(dd, sp * dt);
         const ux = dx / dd, uy = dy / dd;
         let nx = y.x + ux * step, ny = y.y + uy * step;
-        if (!this.fieldFree(nx, ny, y.kind === 'boss' ? 22 : 14) || this.inFieldSafe(nx, ny, 10)) {
+        if (!this.fieldFree(nx, ny, rad) || this.inFieldSafe(nx, ny, 10)) {
           const px = -uy, py = ux;
-          const opts = [[nx, y.y], [y.x, ny], [y.x + px * step * y.side, y.y + py * step * y.side], [y.x - px * step * y.side, y.y - py * step * y.side]];
+          const opts = [[nx, y.y], [y.x, ny], [y.x + px * step * (y.side || 1), y.y + py * step * (y.side || 1)], [y.x - px * step * (y.side || 1), y.y - py * step * (y.side || 1)]];
           let moved = false;
           for (const [ox, oy] of opts) {
             if (this.fieldFree(ox, oy, 14) && !this.inFieldSafe(ox, oy, 10)) { nx = ox; ny = oy; moved = true; break; }
           }
           if (!moved) {
-            y.stuck++;
-            y.side = -y.side;
+            y.stuck = (y.stuck || 0) + 1;
+            y.side = -(y.side || 1);
             if (y.stuck > 4) { y.stuck = 0; this.yokaiPickTarget(y); }
           }
         }
@@ -1416,16 +1502,24 @@ export class AgitRoom {
         y.walking = true;
         y.step += dt * 6;
       } else y.walking = false;
-      /* 중간 보스 : 방망이 근·중거리 공격 (기본 별 2개 차감) */
-      if (y.kind === 'boss' && target) {
-        const bd = Math.hypot(target.x - y.x, target.y - y.y);
-        if (bd < 190 && now > (y.clubAt || 0)) {
-          y.clubAt = now + 2600;
-          this.outBroadcast({ t: 'boss_swing', id: y.id, x: y.x, y: y.y, tx: target.x, ty: target.y });
-          this.fieldDamage(target.nick, Math.max(1, this.fieldRules().bossStar), true);
+      /* 정예 ⚡ 벼락 도깨비 : 발밑 붉은 경고 원이 차오르고, 꽉 차면 붉은 낙뢰 */
+      if (elite) {
+        if (target) {
+          y.target = target.nick;
+          y.charge = Math.min(1, (y.charge || 0) + dt / 1.6);
+          if (y.charge >= 1) {
+            y.charge = 0;
+            y.strikeAt = now;
+            this.outBroadcast({ t: 'elite_strike', id: y.id, x: Math.round(target.x * 10) / 10, y: Math.round(target.y * 10) / 10, nick: target.nick });
+            this.fieldDamage(target.nick, Math.max(1, R.bossStar), true);
+          }
+        } else {
+          y.target = '';
+          y.charge = 0;
         }
       }
     }
+    this._spotted = spotted;
     /* 몬스터끼리 90px 간격 유지 (한 점에 뭉치지 않게) */
     const list = this.yokai;
     for (let i = 0; i < list.length; i++) {
@@ -1446,15 +1540,19 @@ export class AgitRoom {
   yokaiPayload() {
     const R = this.fieldRules();
     const pack = (y) => ({
-      id: y.id, kind: y.kind, x: Math.round(y.x * 10) / 10, y: Math.round(y.y * 10) / 10,
+      id: y.id, kind: y.kind === 'mon' ? 'mon' : 'elite', x: Math.round(y.x * 10) / 10, y: Math.round(y.y * 10) / 10,
       tx: Math.round(y.tx * 10) / 10, ty: Math.round(y.ty * 10) / 10,
-      d: y.dir, w: y.walking ? 1 : 0, chase: y.chase ? 1 : 0, at: Math.max(0, y.alert || 0), step: y.step
+      d: y.dir, w: y.walking ? 1 : 0, chase: y.chase ? 1 : 0, at: Math.max(0, y.alert || 0), step: y.step,
+      ch: Math.round((y.charge || 0) * 100) / 100, tg: y.target || ''
     });
+    const elites = (this.elites || []).map(pack);
     return {
       t: 'yokai',
       list: (this.yokai || []).map(pack),
-      boss: this.boss ? pack(this.boss) : null,
-      rules: { monSpeed: R.monSpeed, bossSpeed: R.bossSpeed, monDetect: R.monDetect, monShow: R.monShow, bossShow: R.bossShow, bossStar: R.bossStar, monStar: R.monStar, boss: OUT_BOSS, serverNow: Date.now() }
+      elite: elites,
+      boss: elites[0] || null,
+      seen: [...(this._spotted || [])],
+      rules: { monSpeed: R.monSpeed, bossSpeed: R.bossSpeed, monDetect: R.monDetect, bossDetect: R.bossDetect, monShow: R.monShow, bossShow: R.bossShow, bossStar: R.bossStar, monStar: R.monStar, boss: OUT_BOSS, serverNow: Date.now() }
     };
   }
   pushYokai() {
@@ -1496,24 +1594,84 @@ export class AgitRoom {
     );
   }
 
-  /* ── 별사탕 리스폰 ── */
+  /* ── 별사탕 리스폰 ──
+     v17 : 매 틱 SELECT COUNT(*) 대신 메모리 카운터를 쓴다 (무료 플랜 행 한도 차단) */
+  recountStars() {
+    const now = Date.now();
+    const st = { live: 0, last: 0, born: [], src: {} };
+    const rows = this.sql()
+      .exec("SELECT born, taken, taken_ts, COALESCE(src,'') AS src FROM stars WHERE born > ? OR (taken = 0 AND taken_ts = 0)", now - 24 * 3600000)
+      .toArray();
+    for (const r of rows) {
+      if (r.born > now - 24 * 3600000) st.born.push(r.born);
+      if (r.born > st.last) st.last = r.born;
+      if (!r.taken && !r.taken_ts) {
+        st.live++;
+        const k = r.src === "out" || r.src === "gold" ? "out" : "room";
+        st.src[k] = (st.src[k] || 0) + 1;
+        if (r.src === "gold") st.src.gold = (st.src.gold || 0) + 1;
+      }
+    }
+    st.born.sort((a, b) => a - b);
+    this._star = st;
+    return st;
+  }
+  starBorn(ts, src) {
+    const st = this._star;
+    if (!st || st.live === null) return;   /* 아직 세지 않았으면 다음 계산 때 함께 세진다 */
+    const t = ts || Date.now();
+    st.born.push(t);
+    if (st.born.length > 400) st.born.shift();
+    if (t > st.last) st.last = t;
+    st.live++;
+    const k = src === "out" || src === "gold" ? "out" : "room";
+    st.src[k] = (st.src[k] || 0) + 1;
+    if (src === "gold") st.src.gold = (st.src.gold || 0) + 1;
+  }
+  starTaken(src) {
+    const st = this._star;
+    if (!st || st.live === null) return;
+    if (st.live > 0) st.live--;
+    const k = src === "out" || src === "gold" ? "out" : "room";
+    if (st.src[k] > 0) st.src[k]--;
+    if (src === "gold" && st.src.gold > 0) st.src.gold--;
+  }
+  starLiveRoom() {
+    const st = this._star.live === null ? this.recountStars() : this._star;
+    return st.src.room || 0;
+  }
+  starLiveOut() {
+    const st = this._star.live === null ? this.recountStars() : this._star;
+    return (st.src.out || 0) + (st.src.gold || 0);
+  }
+  starLiveGold() {
+    const st = this._star.live === null ? this.recountStars() : this._star;
+    return st.src.gold || 0;
+  }
   starStats() {
     const now = Date.now();
-    const q = (ms) => this.sql().exec("SELECT COUNT(*) AS c FROM stars WHERE born > ?", now - ms).toArray()[0].c;
-    const live = this.sql().exec("SELECT COUNT(*) AS c FROM stars WHERE taken = 0 AND taken_ts = 0").toArray()[0].c;
-    const last = this.sql().exec("SELECT MAX(born) AS b FROM stars").toArray()[0].b || 0;
-    return { now, live, h1: q(3600000), h12: q(12 * 3600000), h24: q(24 * 3600000), last };
+    const st = this._star.live === null ? this.recountStars() : this._star;
+    const born = st.born;
+    while (born.length && born[0] < now - 24 * 3600000) born.shift();
+    const q = (ms) => {
+      const lim = now - ms;
+      let c = 0;
+      for (let i = born.length - 1; i >= 0; i--) { if (born[i] > lim) c++; else break; }
+      return c;
+    };
+    return { now, live: st.live || 0, h1: q(3600000), h12: q(12 * 3600000), h24: born.length, last: st.last || 0 };
   }
 
   /* 다실 바닥에 별을 n개까지 미리 깔아 준다 (처음 들어온 이용자용 · 생성 주기와 무관) */
   seedRoomStars(n) {
-    const live = this.sql().exec("SELECT COUNT(*) AS c FROM stars WHERE taken = 0 AND taken_ts = 0 AND COALESCE(src,'') NOT IN ('out','gold')").toArray()[0].c;
+    const live = this.starLiveRoom();
     const want = Math.max(0, Math.min(5, Number(n) || 0) - live);
     if (!want) return;
     const furn = this.furnList();
     for (let i = 0; i < want; i++) {
       const spot = this.randomSpot(furn, 0, 0, 0, 0);
       this.sql().exec("INSERT INTO stars (x, y, born, taken, by, taken_ts, src) VALUES (?,?,?,0,'',0,'seed')", spot.x, spot.y, Date.now());
+      this.starBorn(Date.now(), "seed");
     }
     this.broadcastZone("", { t: "stars", list: this.starList() });
   }
@@ -1537,6 +1695,8 @@ export class AgitRoom {
 
   /* 별 생성 규칙 : world_meta('star_rules') 에 저장 · 없으면 기본값 */
   starRules() {
+    /* v17 : 메모리 사본 — 별 생성 틱마다 world_meta 를 읽지 않는다 */
+    if (this._srCache) return this._srCache;
     let saved = null;
     try {
       const row = this.sql().exec("SELECT v FROM world_meta WHERE k = 'star_rules'").toArray()[0];
@@ -1548,7 +1708,7 @@ export class AgitRoom {
       return Math.max(lo, Math.min(hi, n));
     };
     const base = saved && typeof saved === "object" ? saved : {};
-    return {
+    this._srCache = {
       maxLive: num(base.maxLive, STAR.maxLive, 1, 60),
       perHour: num(base.perHour, STAR.perHour, 1, 60),
       per12h: num(base.per12h, STAR.per12h, 1, 200),
@@ -1558,6 +1718,7 @@ export class AgitRoom {
       aiInviteCost: num(base.aiInviteCost, 0, 0, 99),
       inviteHours: STAR.inviteHours
     };
+    return this._srCache;
   }
   starRulesSet(r) {
     const R = this.starRules();
@@ -1575,6 +1736,7 @@ export class AgitRoom {
       aiInviteCost: num(r && r.aiInviteCost, R.aiInviteCost, 0, 99)
     };
     this.sql().exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('star_rules', ?)", JSON.stringify(next));
+    this._srCache = null;
     return this.starRules();
   }
   /* 관리 화면용 : 규칙 + 실시간 통계 */
@@ -1597,6 +1759,7 @@ export class AgitRoom {
     }
     const spot = this.randomSpot(this.furnList(), 0, 0, 0, 0);
     this.sql().exec("INSERT INTO stars (x, y, born, taken, by, taken_ts, src) VALUES (?,?,?,0,'',0,?)", spot.x, spot.y, st.now, src || "timer");
+    this.starBorn(st.now, src || "timer");
     const list = this.starList();
     this.broadcastZone("", { t: "stars", list });
     return list[list.length - 1];
@@ -1615,6 +1778,8 @@ export class AgitRoom {
     }
     if (gone.length) this.pushCounts();
     try { this.sql().exec("DELETE FROM train_take WHERE ts < ?", now - 3600000); } catch (e) {}
+    /* v17 : 오래 전에 주워진 별 행은 지운다 (별 표가 커져 조회 행 수가 늘지 않게) */
+    try { this.sql().exec("DELETE FROM stars WHERE taken = 1 AND taken_ts < ?", now - 3600000); } catch (e) {}
     const exp = this.sql()
       .exec("SELECT code, by FROM invites WHERE used = 0 AND revoked = 0 AND expires < ?", now)
       .toArray();
@@ -1630,31 +1795,35 @@ export class AgitRoom {
     }
   }
 
+  /* ── v17 : 알람은 '메모리 틱'과 '느린 손질'로 나뉜다 ──
+     0.8초 틱에서는 DB(SQLite)를 절대 읽거나 쓰지 않는다 :
+     봇·몬스터는 메모리에서만 움직이고 WebSocket 으로만 알린다.
+     별 생성·정리·통계는 5분에 한 번만 DB 를 만진다. */
   async alarm() {
-    this.retryInit();
-    this.ensureSchema();
-    let next = 45000 + Math.random() * 25000;
     const now = Date.now();
     const dt = Math.min(4, Math.max(0.3, (now - (this._tickAt || now - 2000)) / 1000));
     this._tickAt = now;
-    try {
-      if (!this._testSeeded) { this._testSeeded = 1; try { await this.ensureTestAccount(); } catch (e) {} }
-      /* 10분을 마친 AI 방문 캐릭터는 사라지지 않고 다실에 누워 잠든다 (Zzz) */
-      const nowAi = Date.now();
-      const dead = this.sql().exec("SELECT id FROM bots WHERE mode = 'ai' AND ai_until > 0 AND ai_until < ?", nowAi).toArray();
-      if (dead.length) {
-        this.sql().exec("UPDATE bots SET sleeping = 1, walking = 0, ai_until = 0, tx = 0, ty = 0 WHERE mode = 'ai' AND ai_until > 0 AND ai_until < ?", nowAi);
-        this.syncBots();
-        this.pushCounts();
+    /* ── 느린 손질(DB) : 5분에 한 번 ── */
+    if (!this._slowAt || now - this._slowAt >= 5 * 60 * 1000) {
+      this._slowAt = now;
+      try {
+        this.ensureTestOnce();
+        this.upkeep();
+        this.spawnStar(false, "timer");
+        this.outTick();
+        this.aiExpireAll();
+      } catch (e) {
+        console.error("slowTick 실패: " + ((e && e.message) || e));
       }
-      this.upkeep();
-      this.spawnStar(false, "timer");
+    }
+    /* 접속자가 없으면 알람을 5분 넘게 느리게 돌린다 */
+    let next = 300000 + Math.random() * 60000;
+    try {
+      this.aiExpireLive();
       const humans = this.humans();
       if (humans.length) {
         this.moveBots(this.furnList());
-        this.maybeTrain();
-        this.outTick();
-        /* 필드에 나간 사람이 있으면 몬스터를 서버가 계산해 모두의 화면에 같은 위치를 보낸다 */
+        if (now - (this._trainAt || 0) >= 12000) { this._trainAt = now; this.maybeTrain(); }
         const outs = this.outHumans();
         if (outs.length) {
           this.tickYokai(dt);
@@ -1668,6 +1837,36 @@ export class AgitRoom {
       next = 5000;
     }
     await this.ctx.storage.setAlarm(Date.now() + next);
+  }
+
+  ensureTestOnce() {
+    if (this._testSeeded) return;
+    this._testSeeded = 1;
+    this.ensureTestAccount().catch(() => { this._testSeeded = 0; });
+  }
+  /* 10분 방문이 끝난 AI 캐릭터는 그 자리에 누워 잠든다 */
+  aiExpireAll() {
+    const nowAi = Date.now();
+    const dead = this.sql().exec("SELECT id FROM bots WHERE mode = 'ai' AND ai_until > 0 AND ai_until < ?", nowAi).toArray();
+    if (!dead.length) return;
+    this.sql().exec("UPDATE bots SET sleeping = 1, walking = 0, ai_until = 0, tx = 0, ty = 0 WHERE mode = 'ai' AND ai_until > 0 AND ai_until < ?", nowAi);
+    for (const d of dead) this._aiLive.delete(d.id);
+    this.syncBots();
+    this.pushCounts();
+  }
+  /* 메모리에 적어 둔 AI 방문 만료 시각만 확인한다 (DB 없음, 만료될 때 한 번만 쓴다) */
+  aiExpireLive() {
+    if (!this._aiLive || !this._aiLive.size) return;
+    const now = Date.now();
+    const dead = [];
+    for (const [id, until] of this._aiLive) if (until && until < now) dead.push(id);
+    if (!dead.length) return;
+    for (const id of dead) {
+      this._aiLive.delete(id);
+      this.sql().exec("UPDATE bots SET sleeping = 1, walking = 0, ai_until = 0, tx = 0, ty = 0 WHERE id = ?", id);
+    }
+    this.syncBots();
+    this.pushCounts();
   }
 
   async webSocketMessage(ws, raw) {
@@ -1724,6 +1923,7 @@ export class AgitRoom {
         );
       }
       this.attach(ws, lk.name, sid, "ai");
+      this._aiLive.set(botId, until);
       const prof = { kind: "spr", spr: lk.ai, facing: "right", role: "ai" };
       const payload = this.welcomePayload(lk.name, prof, spot.x, spot.y, "ai", false, ws);
       payload.ai = { name: lk.name, ai: lk.ai, until, token: lk.token, at: lk.at };
@@ -1829,6 +2029,8 @@ export class AgitRoom {
       const sid = crypto.randomUUID();
       /* 다시 들어오면 언제나 다실에서 시작한다 (바깥에서 앱을 닫았어도 zone 을 되돌린다) */
       sql.exec("UPDATE players SET sleeping = 0, away = 0, sleep_ts = 0, zone = '', sid = ?, ts = ? WHERE nick = ?", sid, Date.now(), nickIn);
+      this.outDel(nickIn);
+      this._sleepSet.delete(nickIn);
       for (const other of this.ctx.getWebSockets()) {
         const a = this.me(other);
         if (other !== ws && a && a.nick === nickIn) {
@@ -1910,6 +2112,8 @@ export class AgitRoom {
       }
       sql.exec("UPDATE players SET zone = 'out', out_gain = ?, out_day = ?, out_ban = 0, seated = '' WHERE nick = ?", gain, today, nick);
       this.posLive.set(nick, { x: OUT_ENTRY.x, y: OUT_ENTRY.y, dir: "down", walking: 0, ts: Date.now() });
+      this.outAdd(nick);
+      this._sleepSet.delete(nick);
       const list = this.ensureOutStars();
       /* 나를 뺀 모두에게 '바깥으로 나왔다'를 알린다 — 같은 장면(zone)에 있는 사람끼리만 서로 보인다 */
       this.zoneAnnounce(nick, "out", { x: OUT_ENTRY.x, y: OUT_ENTRY.y, dir: "down" }, ws);
@@ -1923,6 +2127,7 @@ export class AgitRoom {
     }
     if (m.t === "out_leave") {
       sql.exec("UPDATE players SET zone = '' WHERE nick = ?", nick);
+      this.outDel(nick);
       if (this.invis) delete this.invis[nick];
       this.zoneAnnounce(nick, "", null, ws);
       this.send(ws, { t: "out_state", zone: "in", list: this.outList(), stars: row.stars || 0, players: this.roster(), chat: this.recentChat("") });
@@ -1938,12 +2143,13 @@ export class AgitRoom {
       if (nowH - (this.hitAt.get(nick) || 0) < 900) return;
       this.hitAt.set(nick, nowH);
       const R = this.fieldRules();
-      const boss = m.kind === "boss";
+      const boss = m.kind === "boss" || m.kind === "elite";
       const dmg = Math.max(1, Math.min(9, boss ? R.bossStar : R.monStar));
       const stars = Math.max(0, (cur.stars || 0) - dmg);
       /* v16 : '3번 닿으면 강제 귀환' 삭제 — 별이 0개가 될 때만 하쿠가 구해 준다 */
       if (stars <= 0) {
         sql.exec("UPDATE players SET stars = ?, zone = '', out_ban = 0 WHERE nick = ?", stars, nick);
+        this.outDel(nick);
         this.zoneAnnounce(nick, "", null, ws);
         this.send(ws, { t: "out_rescue", total: stars, ban: 0 });
         this.send(ws, { t: "out_state", zone: "in", list: this.outList(), stars, ban: 0, players: this.roster(), chat: this.recentChat("") });
@@ -1957,6 +2163,8 @@ export class AgitRoom {
     }
     if (m.t === "out_star_take") {
       if (role === "haku") return;   /* 하쿠는 별에 닿아도 줍지 않는다 */
+      /* v17 : 투명(5초) 중에는 별을 줍지 않는다 */
+      if (this.invis && this.invis[nick] > Date.now()) return;
       const id = Number(m.id) || 0;
       const st = sql.exec("SELECT id, src FROM stars WHERE id = ? AND taken = 0 AND taken_ts = 0 AND COALESCE(src,'') IN ('out','gold')", id).toArray()[0];
       if (!st) return;
@@ -1984,6 +2192,7 @@ export class AgitRoom {
       const stars = (cur.stars || 0) + got;
       gain += got;
       sql.exec("UPDATE stars SET taken = 1, by = ?, taken_ts = ? WHERE id = ?", nick, Date.now(), id);
+      this.starTaken(st.src);
       sql.exec("UPDATE players SET stars = ?, out_gain = ?, out_day = ? WHERE nick = ?", stars, gain, today, nick);
       this.outBroadcast({ t: "out_stars", list: this.outList() });
       this.send(ws, { t: "star_gain", n: got, total: stars, why: "out" });
@@ -2040,6 +2249,8 @@ export class AgitRoom {
         return;
       }
       if (id === "invis") {
+        /* v17 : 몬스터에게 들킨 상태에서는 쓸 수 없다 */
+        if (this._spotted && this._spotted.has(nick)) return this.send(ws, { t: "field_use_no", id, reason: "seen", list: have });
         have[id]--; this.fieldSkillsSet(nick, have);
         if (!this.invis) this.invis = {};
         this.invis[nick] = Date.now() + 5000;
@@ -2050,6 +2261,7 @@ export class AgitRoom {
         have[id]--; this.fieldSkillsSet(nick, have);
         if (this.invis) delete this.invis[nick];
         sql.exec("UPDATE players SET zone = '' WHERE nick = ?", nick);
+        this.outDel(nick);
         this.zoneAnnounce(nick, "", null, ws);
         this.send(ws, { t: "field_use_ok", id, list: have });
         this.send(ws, { t: "out_state", zone: "in", list: this.outList(), stars: row.stars || 0, ban: 0, players: this.roster(), chat: this.recentChat("") });
@@ -2065,6 +2277,8 @@ export class AgitRoom {
         if (!f || f.type !== "cushion") return this.send(ws, { t: "err", code: "no_floor" });
       }
       sql.exec("UPDATE players SET seated = ? WHERE nick = ?", fid, nick);
+      if (!this._seatLive) this._seatLive = new Set();
+      if (fid) this._seatLive.add(nick); else this._seatLive.delete(nick);
       this.broadcastZone(row.zone || "", { t: "seat", nick, furn: fid, zone: row.zone || "" });
       return;
     }
@@ -2106,6 +2320,7 @@ export class AgitRoom {
         this.noFaceAt.set(id, now);
         const spot = this.randomSpot(this.furnList(), 0, 0, 0, 0);
         sql.exec("INSERT INTO stars (x, y, born, taken, by, taken_ts, src) VALUES (?,?,?,0,'',0,'rain')", spot.x, spot.y, now);
+        this.starBorn(now, "rain");
         this.broadcastZone("", { t: "stars", list: this.starList() });
         this.sendBot(id, { t: "bot_say", id, txt: "…… (쨍그랑, 별을 하나 뿌렸어.)" });
         this.broadcastZone("", { t: "bot_act_ok", id, act: "star", name: "가오나시" });
@@ -2123,6 +2338,7 @@ export class AgitRoom {
       for (let i = 0; i < n; i++) {
         const spot = this.randomSpot(furn, base.x, base.y, 30, 210);
         sql.exec("INSERT INTO stars (x, y, born, taken, by, taken_ts, src) VALUES (?,?,?,0,'',0,'ai')", spot.x, spot.y, Date.now());
+        this.starBorn(Date.now(), "ai");
       }
       this.broadcastZone("", { t: "stars", list: this.starList() });
       this.broadcastZone("", { t: "ai_star_gift", name: a.nick, n });
@@ -2183,9 +2399,18 @@ export class AgitRoom {
     }
 
     if (m.t === "move") {
-      /* 앉아 있다가 움직이면 방석에서 일어난다 */
+      /* 앉아 있다가 움직이면 방석에서 일어난다
+         (v17 : 앉은 사람이 없으면 UPDATE 를 보내지 않는다 — 걷는 동안의 헛쓰기 제거) */
       if (m.w) {
-        try { sql.exec("UPDATE players SET seated = '' WHERE nick = ? AND COALESCE(seated,'') <> ''", nick); } catch (e) {}
+        if (this._seatLive === null) {
+          try {
+            this._seatLive = new Set(this.sql().exec("SELECT nick FROM players WHERE COALESCE(seated,'') <> ''").toArray().map((r) => r.nick));
+          } catch (e) { this._seatLive = new Set(); }
+        }
+        if (this._seatLive.has(nick)) {
+          this._seatLive.delete(nick);
+          try { sql.exec("UPDATE players SET seated = '' WHERE nick = ?", nick); } catch (e) {}
+        }
       }
       const B = row.zone === "out" ? OUT : WORLD;
       const x = Math.max(B.minX, Math.min(B.maxX, Number(m.x) || 0));
@@ -2195,8 +2420,10 @@ export class AgitRoom {
       const now = Date.now();
       const last = this.posLive.get(nick) || { x: 0, y: 0, dir: "", walking: -1, ts: 0 };
       this.posLive.set(nick, { x, y, dir, walking, ts: now });
-      /* 자리 저장은 2초에 한 번 + 방향·걸음이 바뀔 때만 (무료 플랜 쓰기 절약) */
-      if (now - last.ts > 2000 || dir !== last.dir || walking !== last.walking) {
+      this._sleepSet.delete(nick);
+      if (row.zone === "out") this.outAdd(nick);
+      /* 자리 저장은 10초에 한 번 + 방향·멈출 때만 (무료 플랜 쓰기 절약) */
+      if (now - last.ts > 10000 || dir !== last.dir || (last.walking && !walking)) {
         sql.exec("UPDATE players SET x = ?, y = ?, dir = ?, walking = ?, ts = ? WHERE nick = ?", x, y, dir, walking, now, nick);
       }
       this.broadcastZone(row.zone || "", { t: "move", nick, x, y, d: dir, w: walking, zone: row.zone || "" }, ws);
@@ -2257,6 +2484,7 @@ export class AgitRoom {
         /* 하쿠는 잠들지 않고 지킴이 봇으로 복귀 (row 는 away 로 숨겨 별 기록만 남긴다) */
         const r = sql.exec("SELECT x, y, dir FROM players WHERE nick = ?", nick).toArray()[0];
         sql.exec("UPDATE players SET sleeping = 1, away = 1, walking = 0, sid = '', sleep_ts = ? WHERE nick = ?", Date.now(), nick);
+        this.outDel(nick); this._sleepSet.add(nick);
         sql.exec("DELETE FROM bots WHERE mode = 'test'");
         sql.exec("UPDATE bots SET controlled = 0, x = ?, y = ?, dir = ?, walking = 0, tx = 0, ty = 0 WHERE id = 'haku'", r ? r.x : 860, r ? r.y : 700, r ? r.dir : "down");
         this.broadcastZone("", { t: "haku_ctl", on: false });
@@ -2269,9 +2497,10 @@ export class AgitRoom {
         this.ensureAlarm();
         return;
       }
-      /* v16 : [테스트] 계정은 나가면 자는 몸을 남기지 않는다 (다른 화면에 보이지 않게) */
+      /* v17 : [테스트] 계정은 나가면 자는 몸(Zzz)을 전혀 남기지 않는다 */
       if (role === "test") {
-        sql.exec("UPDATE players SET sleeping = 1, away = 1, walking = 0, sid = '', sleep_ts = ? WHERE nick = ?", Date.now(), nick);
+        sql.exec("UPDATE players SET sleeping = 0, away = 1, walking = 0, sid = '', sleep_ts = 0 WHERE nick = ?", nick);
+        this.outDel(nick); this._sleepSet.delete(nick);
         this.broadcastZone(this.zoneOfNick(nick), { t: "gone", nick });
         this.attach(ws, null, null, "");
         this.pushCounts();
@@ -2279,6 +2508,7 @@ export class AgitRoom {
         return;
       }
       sql.exec("UPDATE players SET sleeping = 1, walking = 0, sid = '', sleep_ts = ? WHERE nick = ? AND sid = ?", Date.now(), nick, a.sid);
+      this.outDel(nick); this._sleepSet.add(nick);
       const pl = this.posLive.get(nick);
       if (pl) sql.exec("UPDATE players SET x = ?, y = ?, dir = ?, walking = 0 WHERE nick = ?", pl.x, pl.y, pl.dir, nick);
       sql.exec("DELETE FROM bots WHERE mode = 'myfriend' AND owner = ?", nick);
@@ -2391,6 +2621,7 @@ export class AgitRoom {
     if (m.t === "star_clear") {
       if (role !== "haku") return;
       sql.exec("DELETE FROM stars WHERE taken = 0");
+      this._star.live = 0; this._star.src = {};
       this.broadcastZone("", { t: "stars", list: this.starList() });
       return;
     }
@@ -2402,6 +2633,7 @@ export class AgitRoom {
       for (let i = 0; i < n; i++) {
         const spot = this.randomSpot(furn, 0, 0, 0, 0);
         sql.exec("INSERT INTO stars (x, y, born, taken, by, taken_ts, src) VALUES (?,?,?,0,'',0,'rain')", spot.x, spot.y, Date.now());
+        this.starBorn(Date.now(), "rain");
       }
       this.broadcastZone("", { t: "stars", list: this.starList() });
       this.send(ws, { t: "stars_spawned", n });
@@ -2413,6 +2645,7 @@ export class AgitRoom {
       for (let i = 0; i < n; i++) {
         const spot = this.randomSpot(this.furnList(), 0, 0, 0, 0);
         sql.exec("INSERT INTO stars (x, y, born, taken, by, taken_ts, src) VALUES (?,?,?,0,'',0,'admin')", spot.x, spot.y, Date.now());
+        this.starBorn(Date.now(), "admin");
       }
       this.broadcastZone("", { t: "stars", list: this.starList() });
       this.send(ws, { t: "stars_spawned", n });
@@ -2547,6 +2780,7 @@ export class AgitRoom {
           try { other.close(4003, "deleted"); } catch (e) {}
         }
       }
+      this.outDel(target); this._sleepSet.delete(target);
       sql.exec("DELETE FROM notes WHERE nick = ?", target);
       sql.exec("DELETE FROM players WHERE nick = ?", target);
       sql.exec("DELETE FROM my_friends WHERE nick = ?", target);
@@ -2644,6 +2878,7 @@ export class AgitRoom {
       const x = Math.max(WORLD.minX, Math.min(WORLD.maxX, Number(m.x) || 0));
       const y = Math.max(WORLD.minY + 10, Math.min(WORLD.maxY, Number(m.y) || 0));
       sql.exec("INSERT INTO furniture (type, x, y, rot) VALUES (?,?,?,0)", type, x, y);
+      this.furnChanged();
       this.broadcast({ t: "furn", list: this.furnList() });
       return;
     }
@@ -2651,16 +2886,19 @@ export class AgitRoom {
       const x = Math.max(WORLD.minX, Math.min(WORLD.maxX, Number(m.x) || 0));
       const y = Math.max(WORLD.minY + 10, Math.min(WORLD.maxY, Number(m.y) || 0));
       sql.exec("UPDATE furniture SET x = ?, y = ? WHERE id = ?", x, y, Number(m.id) || 0);
+      this.furnChanged();
       this.broadcast({ t: "furn", list: this.furnList() });
       return;
     }
     if (m.t === "furn_rot" && isAdmin) {
       sql.exec("UPDATE furniture SET rot = ? WHERE id = ?", ((Number(m.rot) || 0) % 4 + 4) % 4, Number(m.id) || 0);
+      this.furnChanged();
       this.broadcast({ t: "furn", list: this.furnList() });
       return;
     }
     if (m.t === "furn_del" && isAdmin) {
       sql.exec("DELETE FROM furniture WHERE id = ?", Number(m.id) || 0);
+      this.furnChanged();
       this.broadcast({ t: "furn", list: this.furnList() });
       return;
     }
@@ -2683,6 +2921,7 @@ export class AgitRoom {
         return this.send(ws, { t: "star_miss", id });
       }
       sql.exec("UPDATE stars SET taken = 1, by = ?, taken_ts = ? WHERE id = ? AND taken = 0 AND taken_ts = 0", nick, Date.now(), id);
+      this.starTaken("room");
       sql.exec("UPDATE players SET stars = COALESCE(stars,0) + 1 WHERE nick = ?", nick);
       const total = sql.exec("SELECT COALESCE(stars,0) AS s FROM players WHERE nick = ?", nick).toArray()[0].s;
       this.broadcastZone("", { t: "stars", list: this.starList() });
@@ -2928,6 +3167,7 @@ export class AgitRoom {
       if (target === "하쿠" || (trow && trow.role === "haku") || (trow && trow.role === "somi")) return this.send(ws, { t: "err", code: "kick_protect" });
       if (!trow) return this.send(ws, { t: "err", code: "kick_none" });
       sql.exec("UPDATE players SET sleeping = 1, away = 1, walking = 0, sid = '', sleep_ts = ? WHERE nick = ?", Date.now(), target);
+      this.outDel(target); this._sleepSet.add(target);
       sql.exec("DELETE FROM bots WHERE mode = 'myfriend' AND owner = ?", target);
       for (const other of this.ctx.getWebSockets()) {
         const oa = this.me(other);
@@ -2946,7 +3186,9 @@ export class AgitRoom {
     const a = this.me(ws);
     if (!a || !a.nick) return;
     if (a.role === "test") {
-      this.sql().exec("UPDATE players SET sleeping = 1, away = 1, walking = 0, sid = '' WHERE nick = ?", a.nick);
+      /* v17 : 연결이 끊겨도 자는 모습을 남기지 않는다 */
+      this.sql().exec("UPDATE players SET sleeping = 0, away = 1, walking = 0, sid = '', sleep_ts = 0 WHERE nick = ?", a.nick);
+      this.outDel(a.nick); this._sleepSet.delete(a.nick);
       this.broadcastZone(this.zoneOfNick(a.nick), { t: "gone", nick: a.nick });
       this.attach(ws, null, null, "");
       this.pushCounts();
@@ -2967,6 +3209,7 @@ export class AgitRoom {
       if (row.role === "haku") {
         const r = this.sql().exec("SELECT x, y, dir FROM players WHERE nick = ?", a.nick).toArray()[0];
         this.sql().exec("UPDATE players SET sleeping = 1, away = 1, walking = 0, sid = '', sleep_ts = ? WHERE nick = ?", Date.now(), a.nick);
+        this.outDel(a.nick); this._sleepSet.add(a.nick);
         this.sql().exec("DELETE FROM bots WHERE mode = 'test'");
         this.sql().exec("UPDATE bots SET controlled = 0, x = ?, y = ?, dir = ?, walking = 0, tx = 0, ty = 0 WHERE id = 'haku'", r ? r.x : 860, r ? r.y : 700, r ? r.dir : "down");
         this.broadcast({ t: "haku_ctl", on: false });
@@ -2976,6 +3219,7 @@ export class AgitRoom {
         this.ensureAlarm();
       } else {
         this.sql().exec("UPDATE players SET sleeping = 1, walking = 0, sleep_ts = ? WHERE nick = ?", Date.now(), a.nick);
+        this.outDel(a.nick); this._sleepSet.add(a.nick);
         const pl = this.posLive.get(a.nick);
         if (pl) this.sql().exec("UPDATE players SET x = ?, y = ?, dir = ?, walking = 0 WHERE nick = ?", pl.x, pl.y, pl.dir, a.nick);
         this.sql().exec("DELETE FROM bots WHERE mode = 'myfriend' AND owner = ?", a.nick);

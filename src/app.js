@@ -49,7 +49,8 @@ const S = {
   tutTimers: [], joy: { x: 0, y: 0, on: false }, joyId: null, secretSeen: [], photoData: '', sleepDrag: null,
   /* v16 */
   field: null, fieldSkills: { teleport: 0, return: 0, invis: 0 }, seat: {}, absorb: [], invisUntil: 0,
-  bossSwing: [], bossNear: 0, dog: {}, botMenu: null, fieldShopMsg: '', yokaiRules: null
+  bossSwing: [], bossNear: 0, dog: {}, botMenu: null, fieldShopMsg: '', yokaiRules: null,
+  /* v17 */ elite: [], yokaiSeen: false, strikeFx: [], moveBuf: { dir: 'down', t: 0 }, retRise: null, landedAt: 0
 };
 window.__somi = S;
 window.__spriteFor = (e, isBot) => spriteFor(e, !!isBot);
@@ -69,10 +70,9 @@ function resize() {
   canvas.width = Math.floor(VW * dpr);
   canvas.height = Math.floor(VH * dpr);
   g2.setTransform(dpr, 0, 0, dpr, 0, 0);
-  /* v16 : 기기 화면 폭이 달라도 '논리적 가로 시야'를 578px 로 고정한다.
-     (모든 폰에서 같은 가로 면적이 보이고, 지금까지의 화면 크기와도 같다.
-      세로로 긴 폰은 위아래만 조금 더 본다.) */
-  ZOOM = clamp(VW / 578, 0.3, 1.35);
+  /* v17 : 기기 화면 폭이 달라도 '논리적 가로 시야'를 860px 로 고정한다.
+     (예전 넓은 화면 기준 — 모든 폰이 같은 넓이를 같은 비율로 본다) */
+  ZOOM = clamp(VW / 860, 0.3, 1.35);
 }
 window.addEventListener('resize', resize);
 
@@ -731,7 +731,10 @@ function onMsg(m) {
         if (typeof m.x === 'number' && typeof m.y === 'number') {
           S.me.x = S.me.rx = m.x; S.me.y = S.me.ry = m.y;
         }
-      } else if (S.scene === 'out') leaveOutScene(true);
+      } else if (S.scene === 'out') {
+        /* v17 : 귀환 상승 연출(1초)이 끝나기 전에는 화면을 넘기지 않는다 */
+        if (!S.retRise) leaveOutScene(true);
+      }
       paintOutHud();
       paintZone();
       paintFieldSkills();
@@ -816,14 +819,21 @@ function onMsg(m) {
     case 'field_use_ok':
       if (m.list) S.fieldSkills = m.list;
       if (m.id === 'return') {
-        leaveOutScene(true);
-        toast('🏮 위로 슉 — 다실로 돌아왔어요');
+        /* v17 : 다실 전환은 상승 연출(1초)이 끝난 뒤 update() 에서 한다 */
         SFX.chime();
       } else if (m.id === 'invis') {
         S.invisUntil = performance.now() + 5000;
         toast('👻 5초 동안 몸이 투명해져요');
         SFX.pop();
       } else if (m.id === 'teleport' && typeof m.x === 'number') {
+        /* v17 : 서버가 확정한 도착지로 내 캐릭터도 실제로 옮긴다 (출발·도착 잔상) */
+        if (S.me) {
+          S.absorb.push({ kind: 'tp', x: S.me.rx, y: S.me.ry, t0: performance.now() });
+          S.me.x = S.me.rx = m.x;
+          S.me.y = S.me.ry = m.y;
+          S.me.walking = false;
+          S.target = null;
+        }
         S.absorb.push({ kind: 'tp', x: m.x, y: m.y, t0: performance.now() });
         toast('⚡ 순간이동!');
         SFX.take();
@@ -834,7 +844,8 @@ function onMsg(m) {
     case 'field_use_no':
       if (m.list) S.fieldSkills = m.list;
       paintFieldSkills();
-      toast('그 스킬의 남은 횟수가 없어요 — 상점에서 사 주세요');
+      if (m.reason === 'seen') toast('몬스터가 나를 보고 있어요 — 탐지를 피한 뒤에 쓸 수 있어요');
+      else toast('그 스킬의 남은 횟수가 없어요 — 상점에서 사 주세요');
       break;
     case 'yokai':
       applyYokai(m);
@@ -843,6 +854,20 @@ function onMsg(m) {
       S.bossSwing.push({ x: m.x, y: m.y, tx: m.tx, ty: m.ty, t0: performance.now() });
       SFX.pop();
       break;
+    /* v17 : 정예 ⚡ 벼락 도깨비의 낙뢰 */
+    case 'elite_strike': {
+      S.strikeFx = S.strikeFx || [];
+      S.strikeFx.push({ x: m.x, y: m.y, t0: performance.now(), seed: Math.random() * 6.28 });
+      while (S.strikeFx.length > 6) S.strikeFx.shift();
+      if (S.me && m.nick === S.me.nick) {
+        S.shakeT0 = performance.now(); S.shakeDur = 420; S.shakeAmp = 12;
+        toast('⚡ 벼락에 맞았어! 별을 잃었어요');
+      } else if (S.scene === 'out') {
+        S.shakeT0 = performance.now(); S.shakeDur = 240; S.shakeAmp = 5;
+      }
+      SFX.pop();
+      break;
+    }
     case 'train_soon': {
       if (S.scene !== 'in') break;
       showTrainSoon();
@@ -875,20 +900,33 @@ function onMsg(m) {
 /* v16 : 서버가 보낸 몬스터 위치를 그대로 쓴다 (모든 화면이 같은 자리) */
 function applyYokai(m) {
   if (S.scene !== 'out') return;
+  const now = performance.now();
+  const seen = new Set(m.seen || []);
+  S.yokaiSeen = !!(S.me && seen.has(S.me.nick));
   const prev = new Map((S.yokai || []).map((y) => [y.id, y]));
-  S.yokai = (m.list || []).map((y) => {
+  const sync = (y) => {
     const old = prev.get(y.id);
+    if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0 });
+    const span = Math.max(60, now - (old.st0 || now));
     return Object.assign({}, y, {
-      rx: old ? old.rx : y.x, ry: old ? old.ry : y.y,
-      seed: old ? old.seed : 1 + Math.random() * 5,
-      step: old ? old.step : Math.random() * 6,
-      alerted: old ? old.alerted : false
+      rx: old.rx, ry: old.ry,
+      px: old.x, py: old.y,          /* 지난 좌표 (속도 추정용) */
+      st0: now, dt0: span
     });
-  });
-  S.boss = m.boss ? Object.assign({}, m.boss, {
-    rx: S.boss ? S.boss.rx : m.boss.x, ry: S.boss ? S.boss.ry : m.boss.y,
-    seed: S.boss ? S.boss.seed : 1, step: S.boss ? S.boss.step : 0
-  }) : null;
+  };
+  S.yokai = (m.list || []).map(sync);
+  const prevElite = new Map(((S.elite || []).length ? S.elite : (S.boss ? [S.boss] : [])).map((y) => [y.id, y]));
+  const syncE = (y) => {
+    const old = prevElite.get(y.id);
+    if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0, seed: 1 + Math.random() * 5 });
+    const span = Math.max(60, now - (old.st0 || now));
+    return Object.assign({}, y, {
+      rx: old.rx, ry: old.ry, px: old.x, py: old.y, st0: now, dt0: span,
+      seed: old.seed, step: old.step, alerted: old.alerted
+    });
+  };
+  S.elite = (m.elite || (m.boss ? [m.boss] : [])).map(syncE);
+  S.boss = S.elite[0] || null;
   S.yokaiRules = m.rules || S.yokaiRules;
 }
 
@@ -1156,6 +1194,22 @@ function update(dt, now) {
   }
 
   if (!me || me.sleeping) { updateBots(dt, now); scheduleTrain(now); return; }
+  /* v17 : 🏮 귀환 — 필드에서 1초 동안 하늘로 솟은 뒤에 다실로 넘어간다 */
+  if (S.retRise) {
+    me.walking = false;
+    me.rx = me.x; me.ry = me.y;
+    if (now - S.retRise.t0 >= S.retRise.dur) {
+      S.retRise = null;
+      leaveOutScene(true);
+      S.landedAt = performance.now();
+      toast('🏮 다실로 돌아왔어요');
+      SFX.chime();
+      return;
+    }
+    updateYokai(dt, now);
+    paintZone();
+    return;
+  }
   let vx = 0, vy = 0;
   let analog = 1;
   const knockLock = !!(S.outLock && now < S.outLock);
@@ -1180,6 +1234,8 @@ function update(dt, now) {
     moveBy(me, (vx / len) * speed * analog * dt, (vy / len) * speed * analog * dt);
     me.dir = Math.abs(vx) > Math.abs(vy) ? (vx < 0 ? 'left' : 'right') : (vy < 0 ? 'up' : 'down');
     me.walking = true;
+    /* v17 : 마지막 이동 방향·시각을 기억한다 (순간이동 조이스틱 버퍼) */
+    S.moveBuf = { dir: me.dir, t: now };
   } else if (S.target && !knockLock) {
     const dx = S.target.x - me.x, dy = S.target.y - me.y;
     const d = Math.hypot(dx, dy);
@@ -1238,8 +1294,9 @@ function update(dt, now) {
       }
     }
   } else {
-    /* 바깥 별 : 하쿠는 받지 않는다(닿아도 그냥 지나간다) */
-    if (S.role !== 'haku') for (const st of S.outStars) {
+    /* 바깥 별 : 하쿠는 받지 않는다(닿아도 그냥 지나간다) · 투명(5초) 중에도 줍지 않는다 */
+    const invisibleNow = !!(S.invisUntil && performance.now() < S.invisUntil);
+    if (S.role !== 'haku' && !invisibleNow) for (const st of S.outStars) {
       if (S.pickSent.has('o' + st.id) && now - (S.pickAt.get('o' + st.id) || 0) < 3000) continue;
       const d1 = dist(me.x, me.y, st.x, st.y);
       const d2 = dist(me.x, me.y - 46, st.x, st.y);
@@ -1267,7 +1324,12 @@ function update(dt, now) {
   scheduleTrain(now);
   if (S.scene === 'out') {
     paintZone();
-    if (S._wasWalk !== me.walking) { S._wasWalk = me.walking; paintFieldSkills(); }
+    /* 순간이동 버튼 활성(움직임 0.45초 버퍼)과 투명 버튼(탐지 여부)이 바뀔 때만 다시 칠한다 */
+    const tpOn = !!(me.walking || (now - ((S.moveBuf && S.moveBuf.t) || 0) < 450));
+    if (S._tpOn !== tpOn || S._seenDraw !== !!S.yokaiSeen) {
+      S._tpOn = tpOn; S._seenDraw = !!S.yokaiSeen;
+      paintFieldSkills();
+    }
   }
   paintDogTimer();
 }
@@ -1521,9 +1583,11 @@ function draw(now) {
   if (S.scene === 'out') {
     for (const st of S.outStars) drawOutStar(st, now);
     for (const y of S.yokai) drawYokai(y, now);
-    if (S.boss) drawYokai(S.boss, now);
+    for (const e of (S.elite || [])) drawYokai(e, now);
     drawBossSwing(now);
+    drawStrikeFx(now);
     drawOutFx(now);
+    drawInvisCounter(now);
   }
   drawAbsorb(now);
   /* 기차가 떨어뜨린 별 */
@@ -1827,6 +1891,45 @@ function drawChar(e, isBot, now) {
   if (e.emo && e.emo.until > now) {
     const passed = 2600 - (e.emo.until - now);
     jump = -Math.abs(Math.sin(passed / 105)) * 10 * ZOOM;
+  }
+  /* v17 : 귀환 상승(필드) / 다실 착지 */
+  if (!isBot && S.me && e === S.me) {
+    const pn = performance.now();
+    if (S.retRise) {
+      const p = clamp((pn - S.retRise.t0) / S.retRise.dur, 0, 1);
+      jump -= Math.pow(p, 1.7) * 760 * ZOOM;
+    } else if (S.landedAt && pn - S.landedAt < 700) {
+      const p = clamp((pn - S.landedAt) / 700, 0, 1);
+      jump -= Math.pow(1 - p, 2) * 230 * ZOOM;
+    }
+  }
+  /* v17 : 귀환 빛기둥 (하늘로 솟는 동안) */
+  if (!isBot && S.me && e === S.me && S.retRise) {
+    const pn = performance.now();
+    const p = clamp((pn - S.retRise.t0) / S.retRise.dur, 0, 1);
+    const top = py0 - VH * 1.1;
+    const grad = g2.createLinearGradient(0, py0, 0, top);
+    grad.addColorStop(0, 'rgba(255,240,190,' + (0.62 * (1 - p)).toFixed(3) + ')');
+    grad.addColorStop(0.45, 'rgba(255,216,124,' + (0.30 * (1 - p)).toFixed(3) + ')');
+    grad.addColorStop(1, 'rgba(255,200,90,0)');
+    g2.save();
+    g2.fillStyle = grad;
+    const w0 = 30 * ZOOM, w1 = 9 * ZOOM;
+    g2.beginPath();
+    g2.moveTo(px - w0, py0);
+    g2.lineTo(px - w1, top);
+    g2.lineTo(px + w1, top);
+    g2.lineTo(px + w0, py0);
+    g2.closePath();
+    g2.fill();
+    g2.fillStyle = 'rgba(255,250,222,' + (0.75 * (1 - p)).toFixed(3) + ')';
+    for (let i = 0; i < 12; i++) {
+      const ph = ((pn / 360) + i * 0.37) % 1;
+      const yy = py0 - ph * VH * 0.9;
+      const xx = px + Math.sin(i * 2.1 + pn / 300) * (16 * ZOOM);
+      g2.beginPath(); g2.arc(xx, yy, Math.max(1, 2.2 * ZOOM), 0, 7); g2.fill();
+    }
+    g2.restore();
   }
   /* 그림자 */
   g2.fillStyle = 'rgba(24,10,6,.28)';
@@ -4900,12 +5003,19 @@ function paintFieldSkills() {
   setN('Invis', fs.invis);
   const tp = document.querySelector('.fskill[data-fs="teleport"]');
   if (tp) {
-    /* 순간이동은 '움직이는 중'에만 쓸 수 있다 */
-    const moving = !!(S.me && S.me.walking && !S.me.sleeping && S.scene === 'out');
-    tp.classList.toggle('off', !moving || !(fs.teleport > 0));
+    /* 순간이동 : 움직이는 중이거나, 조이스틱에서 손을 뗀 직후 0.45초까지 쓸 수 있다 */
+    const lock = !(S.me && !S.me.sleeping && S.scene === 'out');
+    const sinceMove = performance.now() - ((S.moveBuf && S.moveBuf.t) || 0);
+    const moving = !!(S.me && S.me.walking) || sinceMove < 450;
+    tp.classList.toggle('off', lock || !moving || !(fs.teleport > 0));
   }
   const iv = document.querySelector('.fskill[data-fs="invis"]');
-  if (iv) iv.classList.toggle('on', !!(S.invisUntil && performance.now() < S.invisUntil));
+  if (iv) {
+    const active = !!(S.invisUntil && performance.now() < S.invisUntil);
+    iv.classList.toggle('on', active);
+    /* 몬스터에게 들킨 상태에서는 쓸 수 없다 */
+    iv.classList.toggle('off', !(fs.invis > 0) || !!S.yokaiSeen || active);
+  }
 }
 function paintOutHud() {
   const a = $('#outStars');
@@ -4968,8 +5078,11 @@ function enterOutScene() {
   S.me.y = S.me.ry = OUT_SPAWN.y;
   S.invisUntil = 0;
   S.yokai = [];
+  S.elite = [];
   S.boss = null;
+  S.yokaiSeen = false;
   S.bossSwing = [];
+  S.strikeFx = [];
   zoneKind = '';
   S.cam.x = clamp(S.me.rx - VW / ZOOM / 2, 0, OUTWORLD.W - VW / ZOOM);
   S.cam.y = clamp(S.me.ry - VH / ZOOM * 0.6, 0, OUTWORLD.H - VH / ZOOM);
@@ -4982,7 +5095,7 @@ function leaveOutScene(silent) {
   S.outKnock = null; S.outLock = 0;
   S.scene = 'in';
   S.yokai = [];
-  S.boss = null; S.bossSwing = []; S.invisUntil = 0; S.bossNear = 0;
+  S.elite = []; S.boss = null; S.bossSwing = []; S.strikeFx = []; S.invisUntil = 0; S.bossNear = 0; S.yokaiSeen = false;
   const bw = $('#bossWarn'); if (bw) bw.classList.add('hidden');
   S.outHits = 0;
   const p = S.posIn || { x: 520, y: 760 };
@@ -5206,11 +5319,22 @@ function yokaiPickTarget(y, now) {
    닿았는지만 이 화면에서 확인해 서버에 알린다 (모든 화면이 같은 자리를 본다). ── */
 function updateYokai(dt, now) {
   if (!S.me) return;
-  const all = (S.yokai || []).concat(S.boss ? [S.boss] : []);
+  const all = (S.yokai || []).concat(S.elite || []);
+  const tnow = performance.now();
   for (const y of all) {
-    const k = Math.min(1, dt * 7);
-    y.rx += (y.x - y.rx) * k;
-    y.ry += (y.y - y.ry) * k;
+    /* v17 : 지난 두 좌표로 속도를 구해, 다음 좌표가 올 때까지 이어서 흘려보낸다 (60fps 스무스 이동) */
+    const age = Math.min(1.1, (tnow - (y.st0 || tnow)) / 1000);
+    let vx = 0, vy = 0;
+    if (y.dt0 > 0) {
+      vx = (y.x - (y.px === undefined ? y.x : y.px)) / (y.dt0 / 1000);
+      vy = (y.y - (y.py === undefined ? y.y : y.py)) / (y.dt0 / 1000);
+      const sp = Math.hypot(vx, vy), cap = 130;
+      if (sp > cap) { vx = vx / sp * cap; vy = vy / sp * cap; }
+    }
+    const ex = y.x + vx * age, ey = y.y + vy * age;
+    const k = Math.min(1, dt * 16);
+    y.rx += (ex - y.rx) * k;
+    y.ry += (ey - y.ry) * k;
     if (y.w) y.step += dt * 5.5;
     /* 나를 발견했을 때 [!] + 소리 (서버가 알린 감지 시각) */
     if (y.chase && y.at && Date.now() < y.at) {
@@ -5221,9 +5345,11 @@ function updateYokai(dt, now) {
     const invisible = S.invisUntil && performance.now() < S.invisUntil;
     if (S.role !== 'haku' && !invisible && now > S.outInv && !safe && Math.hypot(S.me.x - y.x, S.me.y - y.y) < 30) outHit(y);
   }
-  /* 중간 보스 근처 : 화면 위쪽 경고 */
-  const boss = S.boss;
-  const near = boss ? Math.hypot(S.me.x - boss.x, S.me.y - boss.y) < 460 : false;
+  /* 정예 근처 : 화면 위쪽 경고 */
+  let near = false;
+  for (const e of (S.elite || [])) {
+    if (Math.hypot(S.me.x - e.x, S.me.y - e.y) < 460) { near = true; break; }
+  }
   if (!!near !== !!S.bossNear) {
     S.bossNear = near ? 1 : 0;
     const el = $('#bossWarn');
@@ -5233,32 +5359,28 @@ function updateYokai(dt, now) {
 
 function drawYokai(y, now) {
   const px = sx(y.rx), py = sy(y.ry);
-  const boss = y.kind === 'boss';
-  if (px < -220 || px > VW + 220 || py < -320 || py > VH + 220) return;
+  /* v17 : 일반 = 그림자 요괴(회색) · 정예 = ⚡ 벼락 도깨비(파란 이름표) */
+  const elite = y.kind === 'elite' || y.kind === 'boss';
+  if (px < -260 || px > VW + 260 || py < -360 || py > VH + 260) return;
   const K = Math.max(0.85, ZOOM);
-  const H = (boss ? 196 : 118) * K;        /* 중간 보스는 덩치가 크다 */
-  /* v16 : 탐지 범위(원) · 방망이 사거리 표시 — 하쿠가 켜고 끈다 */
+  const H = (elite ? 208 : 118) * K;        /* 정예는 덩치가 크다 */
+  /* 탐지 범위(점선 원) — 일반은 회색, 정예는 파란색 (차오르면 붉게) */
   const R = S.yokaiRules || {};
-  const showDetect = boss ? R.bossShow : R.monShow;
-  const nearMe = S.me ? Math.hypot(S.me.x - y.x, S.me.y - y.y) < 900 : false;
-  if (showDetect && S.scene === 'out' && (boss || nearMe)) {
-    const rr = (boss ? Math.round((R.monDetect || 520) * 0.8) : (R.monDetect || 520)) * ZOOM;
+  const showDetect = elite ? R.bossShow : R.monShow;
+  const nearMe = S.me ? Math.hypot(S.me.x - y.x, S.me.y - y.y) < 1100 : false;
+  if (showDetect && S.scene === 'out' && (elite || nearMe)) {
+    const rr = (elite ? (R.bossDetect || 560) : (R.monDetect || 520)) * ZOOM;
     g2.save();
     g2.setLineDash([7, 9]);
     g2.lineDashOffset = -(now / 90) % 16;
-    g2.strokeStyle = y.chase ? 'rgba(255,96,64,.42)' : 'rgba(255,206,120,.16)';
-    g2.lineWidth = boss ? 2 : 1.2;
+    if (elite) g2.strokeStyle = y.chase ? 'rgba(255,86,54,.50)' : 'rgba(96,160,255,.40)';
+    else g2.strokeStyle = y.chase ? 'rgba(255,120,96,.40)' : 'rgba(198,204,218,.30)';
+    g2.lineWidth = elite ? 2 : 1.2;
     g2.beginPath(); g2.ellipse(px, py - H * 0.45, rr, rr * 0.62, 0, 0, 7); g2.stroke();
     g2.restore();
   }
-  if (boss && showDetect && S.scene === 'out') {
-    g2.save();
-    g2.setLineDash([4, 7]);
-    g2.strokeStyle = 'rgba(255,150,90,.34)';
-    g2.lineWidth = 1.4;
-    g2.beginPath(); g2.ellipse(px, py - H * 0.45, 190 * ZOOM, 190 * 0.62 * ZOOM, 0, 0, 7); g2.stroke();
-    g2.restore();
-  }
+  /* 정예 : 내 발밑에 붉은 경고 원이 스르륵 차오른다 */
+  if (elite && (y.ch || 0) > 0.005) drawEliteCharge(y, now);
   const bob = y.walking ? Math.abs(Math.sin(y.step * 0.9)) * 2.2 : Math.sin(now / 1100) * 1.4;
   const ph = y.walking ? y.step * 1.4 : now / 620;
   g2.save();
@@ -5379,48 +5501,32 @@ function drawYokai(y, now) {
     g2.beginPath(); g2.arc(ex - H * 0.004, eyeY - H * 0.006, H * 0.006, 0, 7); g2.fill();
   }
 
-  /* ── 중간 보스 : 금빛 뿔 + 방망이(도깨비 방망이) ── */
-  if (boss) {
-    g2.save();
-    /* 뿔 */
-    for (const sgn of [-1, 1]) {
-      g2.fillStyle = '#d9b25a';
-      g2.beginPath();
-      g2.moveTo(sgn * topW * 0.55, -H * 0.93);
-      g2.quadraticCurveTo(sgn * topW * 1.5, -H * 1.06, sgn * topW * 1.32, -H * 1.16);
-      g2.quadraticCurveTo(sgn * topW * 1.02, -H * 1.05, sgn * topW * 0.30, -H * 0.92);
-      g2.closePath(); g2.fill();
-      g2.fillStyle = 'rgba(255,246,200,.55)';
-      g2.fillRect(sgn * topW * 0.72, -H * 1.02, Math.max(1, 2 * K), Math.max(2, 7 * K));
-    }
-    /* 방망이 : 오른쪽에 비스듬히 */
-    const swing = Math.sin(now / 620) * 0.16;
-    g2.translate(H * 0.30, -H * 0.42);
-    g2.rotate(-0.55 + swing);
-    g2.fillStyle = '#6b4527';
-    g2.fillRect(-H * 0.02, -H * 0.02, H * 0.045, H * 0.60);       /* 자루 */
-    g2.fillStyle = '#8a5c34';
-    g2.fillRect(-H * 0.02, -H * 0.02, H * 0.018, H * 0.60);
-    /* 몽둥이 머리 */
-    g2.fillStyle = '#5a3a1c';
-    g2.beginPath(); g2.ellipse(H * 0.004, -H * 0.10, H * 0.118, H * 0.088, 0, 0, 7); g2.fill();
-    g2.fillStyle = '#7a5230';
-    g2.beginPath(); g2.ellipse(-H * 0.012, -H * 0.118, H * 0.086, H * 0.060, 0, 0, 7); g2.fill();
-    /* 박힌 못 */
-    g2.fillStyle = '#d8d2c0';
-    for (let i = 0; i < 7; i++) {
-      const a = i / 7 * Math.PI * 2;
-      g2.beginPath(); g2.arc(Math.cos(a) * H * 0.075, -H * 0.105 + Math.sin(a) * H * 0.052, Math.max(1, 1.6 * K), 0, 7); g2.fill();
-    }
-    g2.restore();
-    /* 보스의 붉은 기운 */
-    const ag = g2.createRadialGradient(0, -H * 0.45, H * 0.2, 0, -H * 0.45, H * 0.95);
-    ag.addColorStop(0, 'rgba(255,80,40,.16)');
-    ag.addColorStop(1, 'rgba(255,60,20,0)');
+  /* ── 정예 ⚡ 벼락 도깨비 : 방망이 없이 붉은 기운이 일렁이는 거대 실루엣 ── */
+  if (elite) {
+    const charge = y.ch || 0;
     g2.save();
     g2.globalCompositeOperation = 'lighter';
+    const ag = g2.createRadialGradient(0, -H * 0.45, H * 0.16, 0, -H * 0.45, H * (0.95 + charge * 0.22));
+    ag.addColorStop(0, 'rgba(255,78,36,' + (0.17 + 0.12 * charge).toFixed(3) + ')');
+    ag.addColorStop(0.55, 'rgba(226,52,24,' + (0.07 + 0.06 * charge).toFixed(3) + ')');
+    ag.addColorStop(1, 'rgba(255,60,20,0)');
     g2.fillStyle = ag;
-    g2.beginPath(); g2.arc(0, -H * 0.45, H * 0.95, 0, 7); g2.fill();
+    g2.beginPath(); g2.arc(0, -H * 0.45, H * (0.95 + charge * 0.22), 0, 7); g2.fill();
+    /* 몸 둘레를 감아 도는 번개 실 */
+    for (let i = 0; i < 3; i++) {
+      const a0 = now / (420 + i * 130) + i * 2.1 + y.seed;
+      const r0 = H * (0.30 + 0.04 * i);
+      g2.strokeStyle = 'rgba(150,206,255,' + (0.20 + 0.34 * charge).toFixed(3) + ')';
+      g2.lineWidth = Math.max(1, 1.3 * K);
+      g2.beginPath();
+      for (let k = 0; k <= 6; k++) {
+        const a = a0 + k * 0.34;
+        const rr = r0 * (1 + Math.sin(a * 3.1 + now / 220) * 0.12);
+        const xx = Math.cos(a) * rr, yy = -H * 0.5 + Math.sin(a) * rr * 0.8;
+        if (k === 0) g2.moveTo(xx, yy); else g2.lineTo(xx, yy);
+      }
+      g2.stroke();
+    }
     g2.restore();
   }
 
@@ -5473,6 +5579,135 @@ function drawYokai(y, now) {
     g2.fillText('!', bx, by);
     g2.restore();
   }
+  /* 이름표 : 일반 '그림자 요괴'(회색) · 정예 '⚡ 벼락 도깨비'(파란색) */
+  if (!S.photoMode) {
+    const label = elite ? '⚡ 벼락 도깨비' : '그림자 요괴';
+    tag(px, py - H - 12 * K, label, elite ? '#7db8ff' : '#c6cad6');
+  }
+}
+
+/* ── 👻 투명 지속 카운터 : 화면 중앙 상단에 크게 ── */
+function drawInvisCounter(now) {
+  if (S.scene !== 'out' || !S.invisUntil) return;
+  const left = S.invisUntil - performance.now();
+  if (left <= 0) return;
+  const sec = Math.max(1, Math.ceil(left / 1000));
+  const p = clamp(left / 5000, 0, 1);
+  const K = Math.max(0.9, Math.min(1.3, VW / 430));
+  const cx = VW / 2, cy = 178;
+  g2.save();
+  g2.textAlign = 'center';
+  g2.textBaseline = 'middle';
+  const w = 172 * K, hh = 64 * K;
+  g2.fillStyle = 'rgba(8,20,26,.66)';
+  roundRect(cx - w / 2, cy - hh / 2, w, hh, 16 * K); g2.fill();
+  g2.strokeStyle = 'rgba(140,240,255,.58)';
+  g2.lineWidth = 1.6;
+  roundRect(cx - w / 2, cy - hh / 2, w, hh, 16 * K); g2.stroke();
+  g2.shadowColor = 'rgba(110,235,255,.9)';
+  g2.shadowBlur = 16 * K;
+  g2.fillStyle = '#dcffff';
+  g2.font = '900 ' + (28 * K).toFixed(1) + 'px "Arial Black","Noto Sans KR",sans-serif';
+  g2.fillText('👻 ' + sec + '초', cx, cy - 7 * K);
+  g2.shadowBlur = 0;
+  const bw = w - 26 * K, bx = cx - bw / 2, by = cy + 19 * K;
+  g2.fillStyle = 'rgba(255,255,255,.16)';
+  roundRect(bx, by, bw, 5 * K, 3 * K); g2.fill();
+  g2.fillStyle = 'rgba(120,236,255,.92)';
+  roundRect(bx, by, Math.max(2, bw * p), 5 * K, 3 * K); g2.fill();
+  g2.restore();
+}
+
+/* ── 정예 ⚡ 벼락 도깨비 : 대상 발밑에 붉은 경고 원이 차오른다 ── */
+function drawEliteCharge(y, now) {
+  let tx = null, ty = null;
+  if (S.me && y.tg === S.me.nick) { tx = S.me.rx; ty = S.me.ry; }
+  else {
+    const p = S.players && S.players.get(y.tg);
+    if (p) { tx = p.rx; ty = p.ry; }
+  }
+  if (tx == null) return;
+  const cx = sx(tx), cy = sy(ty);
+  const K = Math.max(0.85, ZOOM);
+  const ch = clamp(y.ch || 0, 0, 1);
+  const R0 = 46 * K;
+  g2.save();
+  /* 바닥 고리 */
+  g2.setLineDash([5, 6]);
+  g2.lineDashOffset = -(now / 70) % 22;
+  g2.strokeStyle = 'rgba(255,90,60,.55)';
+  g2.lineWidth = 1.6 * K;
+  g2.beginPath(); g2.ellipse(cx, cy, R0, R0 * 0.46, 0, 0, 7); g2.stroke();
+  g2.setLineDash([]);
+  /* 차오르는 붉은 원 (안쪽부터) */
+  const gr = g2.createRadialGradient(cx, cy, 0, cx, cy, R0);
+  gr.addColorStop(0, 'rgba(255,74,40,' + (0.46 * ch).toFixed(3) + ')');
+  gr.addColorStop(1, 'rgba(255,40,16,' + (0.16 * ch).toFixed(3) + ')');
+  g2.fillStyle = gr;
+  g2.beginPath(); g2.ellipse(cx, cy, R0 * ch, R0 * 0.46 * ch, 0, 0, 7); g2.fill();
+  /* 꽉 차기 직전 : 테두리가 밝게 이글거린다 */
+  if (ch > 0.85) {
+    g2.strokeStyle = 'rgba(255,200,170,' + ((ch - 0.85) / 0.15 * 0.8).toFixed(3) + ')';
+    g2.lineWidth = 2.2 * K;
+    g2.beginPath(); g2.ellipse(cx, cy, R0, R0 * 0.46, 0, 0, 7); g2.stroke();
+  }
+  g2.restore();
+}
+
+/* ── 정예의 낙뢰 : 하늘에서 붉은 번개 + 지면 충격파 + 감전 스파크 ── */
+function drawStrikeFx(now) {
+  if (!S.strikeFx || !S.strikeFx.length) return;
+  const keep = [];
+  for (const st of S.strikeFx) {
+    const t = (now - st.t0) / 620;
+    if (t >= 1) continue;
+    keep.push(st);
+    const K = Math.max(0.85, ZOOM);
+    const cx = sx(st.x), cy = sy(st.y);
+    g2.save();
+    /* 하늘에서 내려오는 붉은 번개 줄기 */
+    if (t < 0.42) {
+      const a = 1 - t / 0.42;
+      g2.globalCompositeOperation = 'lighter';
+      for (let pass = 0; pass < 2; pass++) {
+        g2.strokeStyle = pass ? 'rgba(255,236,214,' + (0.92 * a).toFixed(3) + ')' : 'rgba(255,70,40,' + (0.75 * a).toFixed(3) + ')';
+        g2.lineWidth = (pass ? 2.6 : 8) * K;
+        g2.lineJoin = 'round';
+        g2.beginPath();
+        let ly = -40;
+        g2.moveTo(cx + Math.sin(st.seed) * 24, ly);
+        for (let i = 1; i <= 7; i++) {
+          ly = (cy - 10) * (i / 7) - 30 * (1 - i / 7);
+          const jitter = (i === 7 ? 0 : Math.sin(st.seed * 3.1 + i * 2.3) * 26 - 13);
+          g2.lineTo(cx + jitter * (1 - i / 9), cy - (cy + 40) * (1 - i / 7));
+        }
+        g2.stroke();
+      }
+    }
+    /* 지면 충격파 고리 */
+    const rr = (16 + 120 * t) * K;
+    g2.strokeStyle = 'rgba(255,88,52,' + (0.85 * (1 - t)).toFixed(3) + ')';
+    g2.lineWidth = Math.max(1, (5 - 3.4 * t) * K);
+    g2.beginPath(); g2.ellipse(cx, cy, rr, rr * 0.42, 0, 0, 7); g2.stroke();
+    g2.strokeStyle = 'rgba(255,214,170,' + (0.55 * (1 - t)).toFixed(3) + ')';
+    g2.lineWidth = Math.max(1, 1.6 * K);
+    g2.beginPath(); g2.ellipse(cx, cy, rr * 0.62, rr * 0.26, 0, 0, 7); g2.stroke();
+    /* 감전 스파크 */
+    g2.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 10; i++) {
+      const a0 = st.seed + i * 0.63;
+      const d = rr * (0.35 + 0.5 * Math.abs(Math.sin(a0 * 2.7)));
+      const x1 = cx + Math.cos(a0) * d, y1 = cy + Math.sin(a0) * d * 0.45;
+      g2.strokeStyle = 'rgba(180,230,255,' + (0.8 * (1 - t)).toFixed(3) + ')';
+      g2.lineWidth = Math.max(1, 1.4 * K);
+      g2.beginPath();
+      g2.moveTo(cx + Math.cos(a0) * rr * 0.2, cy + Math.sin(a0) * rr * 0.1);
+      g2.lineTo(x1, y1);
+      g2.stroke();
+    }
+    g2.restore();
+  }
+  S.strikeFx = keep;
 }
 
 function outHit(y) {
@@ -5522,7 +5757,7 @@ function outHit(y) {
       y.step = 0;
     }
   }
-  toast('💥 ' + ((y && y.kind === 'boss') ? '대왕 요괴의 방망이에 맞았어!' : '요괴에게 닿았어!') + ' 별을 잃었어요');
+  toast('💥 ' + ((y && (y.kind === 'boss' || y.kind === 'elite')) ? '⚡ 벼락 도깨비에게 닿았어!' : '그림자 요괴에게 닿았어!') + ' 별을 잃었어요');
 }
 
 /* ── 넉백 슬라이드 ──
@@ -6073,8 +6308,12 @@ function useFieldSkill(id) {
   const have = (S.fieldSkills || {})[id] || 0;
   if (have <= 0) { openFieldShop(); toast('먼저 상점에서 이 스킬을 사 주세요'); return; }
   if (id === 'teleport') {
-    if (!S.me.walking) { toast('⚡ 순간이동은 움직이는 중에만 쓸 수 있어요'); return; }
-    const dir = S.me.dir || 'down';
+    /* v17 : 조이스틱에서 손을 뗀 직후 0.45초까지는 마지막 이동 방향으로 발동한다 */
+    const buf = S.moveBuf || { dir: 'down', t: 0 };
+    const sinceMove = performance.now() - (buf.t || 0);
+    const buffered = sinceMove < 450;
+    if (!S.me.walking && !buffered) { toast('⚡ 순간이동은 움직이는 중에만 쓸 수 있어요'); return; }
+    const dir = (S.me.walking ? S.me.dir : (buf.dir || S.me.dir)) || 'down';
     const v = dir === 'up' ? [0, -1] : dir === 'down' ? [0, 1] : dir === 'left' ? [-1, 0] : [1, 0];
     const far = 220;
     let best = { x: S.me.x, y: S.me.y };
@@ -6088,14 +6327,21 @@ function useFieldSkill(id) {
     return;
   }
   if (id === 'return') {
+    if (S.retRise) return;
+    /* v17 : 필드에서 빛기둥과 함께 하늘로 1초 동안 솟아오른 뒤 다실로 넘어간다 */
+    S.retRise = { t0: performance.now(), dur: 1000 };
     S.outFx = S.outFx || [];
-    for (let i = 0; i < 14; i++) {
-      S.outFx.push({ x: S.me.rx + (Math.random() * 50 - 25), y: S.me.ry - 20 - Math.random() * 60, vx: (Math.random() * 60 - 30), vy: -160 - Math.random() * 160, t0: performance.now(), life: 700, c: '255,226,150' });
+    for (let i = 0; i < 26; i++) {
+      S.outFx.push({ x: S.me.rx + (Math.random() * 70 - 35), y: S.me.ry - 10 - Math.random() * 90, vx: (Math.random() * 50 - 25), vy: -170 - Math.random() * 210, t0: performance.now() + i * 12, life: 820, c: '255,226,150' });
     }
     send({ t: 'field_use', id: 'return' });
     return;
   }
-  if (id === 'invis') send({ t: 'field_use', id: 'invis' });
+  if (id === 'invis') {
+    if (S.yokaiSeen) { toast('👻 몬스터가 나를 보고 있어요 — 탐지를 피한 뒤에 쓸 수 있어요'); return; }
+    if (S.invisUntil && performance.now() < S.invisUntil) { toast('👻 이미 투명 상태예요'); return; }
+    send({ t: 'field_use', id: 'invis' });
+  }
 }
 function openFieldShop() {
   renderFieldShop();
@@ -6148,11 +6394,11 @@ function renderFieldShop() {
 }
 
 /* ── 하쿠 [관리] → [🌉 필드] 설정 ── */
-const FIELD_INPUTS = ['monSpeed', 'monDetect', 'monCount', 'monStar', 'monShow', 'bossSpeed', 'bossStar', 'bossShow', 'trainMin', 'trainStar', 'charSpeed', 'starMax', 'starCap', 'starRespawn'];
+const FIELD_INPUTS = ['monSpeed', 'monDetect', 'monCount', 'monStar', 'monShow', 'bossSpeed', 'bossDetect', 'bossCount', 'bossStar', 'bossShow', 'trainMin', 'trainStar', 'charSpeed', 'starMax', 'starCap', 'starRespawn'];
 function renderFieldAdmin() {
   const R = S.field;
   if (!R) return;
-  const map = { monSpeed: 'frMonSpeed', monDetect: 'frMonDetect', monCount: 'frMonCount', monStar: 'frMonStar', monShow: 'frMonShow', bossSpeed: 'frBossSpeed', bossStar: 'frBossStar', bossShow: 'frBossShow', trainMin: 'frTrainMin', trainStar: 'frTrainStar', charSpeed: 'frCharSpeed', starMax: 'frStarMax', starCap: 'frStarCap', starRespawn: 'frStarRespawn' };
+  const map = { monSpeed: 'frMonSpeed', monDetect: 'frMonDetect', monCount: 'frMonCount', monStar: 'frMonStar', monShow: 'frMonShow', bossSpeed: 'frBossSpeed', bossDetect: 'frBossDetect', bossCount: 'frBossCount', bossStar: 'frBossStar', bossShow: 'frBossShow', trainMin: 'frTrainMin', trainStar: 'frTrainStar', charSpeed: 'frCharSpeed', starMax: 'frStarMax', starCap: 'frStarCap', starRespawn: 'frStarRespawn' };
   FIELD_INPUTS.forEach((k) => {
     const el = $('#' + map[k]);
     if (el && document.activeElement !== el) el.value = String(R[k]);
@@ -6164,7 +6410,7 @@ function renderFieldAdmin() {
     if (ci && document.activeElement !== ci) ci.value = String((sk[id] || {}).count || 1);
   });
   const msg = $('#frMsg');
-  if (msg && S.fieldStats) msg.textContent = '지금 몬스터 ' + S.fieldStats.mon + '마리 · 필드 별 ' + S.fieldStats.live + '개' + (S.fieldStats.boss ? ' · 보스 1마리' : '');
+  if (msg && S.fieldStats) msg.textContent = '지금 일반 ' + S.fieldStats.mon + '마리 · 정예 ' + (S.fieldStats.elite || 0) + '마리 · 필드 별 ' + S.fieldStats.live + '개';
 }
 function collectFieldRules() {
   const num = (id, d) => {
@@ -6175,7 +6421,8 @@ function collectFieldRules() {
   return {
     monSpeed: num('frMonSpeed', 42), monDetect: num('frMonDetect', 520), monCount: num('frMonCount', 6),
     monStar: num('frMonStar', 1), monShow: num('frMonShow', 1),
-    bossSpeed: num('frBossSpeed', 30), bossStar: num('frBossStar', 2), bossShow: num('frBossShow', 1),
+    bossSpeed: num('frBossSpeed', 30), bossDetect: num('frBossDetect', 560), bossCount: num('frBossCount', 2),
+    bossStar: num('frBossStar', 2), bossShow: num('frBossShow', 1),
     trainMin: num('frTrainMin', 5), trainStar: num('frTrainStar', 1), charSpeed: num('frCharSpeed', 78),
     starMax: num('frStarMax', 20), starCap: num('frStarCap', 20), starRespawn: num('frStarRespawn', 15),
     skills: {

@@ -1,0 +1,14 @@
+name = "somi-world-dev"
+main = "dist/worker.js"
+compatibility_date = "2025-09-01"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AgitRoom"]
+
+[[durable_objects.bindings]]
+name = "AGIT_ROOM"
+class_name = "AgitRoom"
+
+[observability]
+enabled = true

@@ -7,3 +7,10 @@ __pycache__/
 .backup-before-v3/
 dist/worker-devtest.js
 dist/worker-dev5.js
+
+# v17 : 검증용 임시 파일
+t_v17_*.py
+t_v17_*.mjs
+t_payloads.json
+t_v17_page.html
+.wrangler/
