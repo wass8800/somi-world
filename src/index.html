@@ -18,9 +18,6 @@
        background:linear-gradient(#2a1710,#1c0f0a);border-bottom:2px solid #0a0604;
        box-shadow:inset 0 -1px 0 #4a2c1a;z-index:7}
   #title{font-size:12.5px;font-weight:800;letter-spacing:-.4px;color:#ffe0b0;text-shadow:1px 1px 0 #3a1c10;white-space:nowrap}
-  #starBadge{display:flex;align-items:center;gap:3px;background:#3a2414;border:1px solid #7a5320;
-         border-radius:10px;padding:2px 7px;font-size:9.5px;font-weight:800;color:#ffe3a3;white-space:nowrap}
-  #starBadge b{font-size:12px;color:#ffefbe}
   #topRight{margin-left:auto;display:flex;align-items:center;gap:5px}
   #volBtn{background:#3a2318;border:1px solid #6b4227;border-radius:10px;color:#ffdcaa;
           font-size:10px;font-weight:800;padding:5px 8px;font-family:inherit;white-space:nowrap}
@@ -37,14 +34,49 @@
   .cnt b{font-size:10px;color:#ffe0b0}
   .cnt.soft{opacity:.66}
 
-  /* ── 하단 : 도구 6개 가로 바 + 채팅(가로 전체 폭) ── */
+  /* ── 하단 : ① 도구 5개 가로 바 ② 좌(⭐별·조이스틱) / 우(채팅·감정·입력) 분할 ── */
   #chatPanel{flex:0 0 auto;display:flex;flex-direction:column;background:linear-gradient(#20130d,#170d09);
              border-top:2px solid #0a0604;box-shadow:inset 0 1px 0 #46281a;z-index:6}
   #tools{flex:0 0 auto;display:flex;gap:4px;padding:5px 6px 6px;
          background:linear-gradient(#241610,#170d09);border-bottom:1px solid #3a241a}
-  #chatMain{flex:0 0 auto;height:182px;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
-  #chatPanel.folded #chatMain{height:auto}
+  #panelBody{flex:0 0 auto;display:flex;align-items:stretch;gap:6px;padding:6px 6px 0;min-height:0}
+  #panelLeft{position:relative;flex:0 0 104px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:7px;min-width:0;padding-bottom:4px}
+  #chatMain{flex:1 1 auto;height:196px;min-width:0;min-height:108px;display:flex;flex-direction:column;overflow:hidden}
+  #chatPanel.folded #chatMain{height:auto;min-height:0}
   #chatPanel.folded #log,#chatPanel.folded #emoRow,#chatPanel.folded #inputRow,#chatPanel.folded #chatPad{display:none}
+
+  /* ⭐ 내가 모은 별 (조이스틱 위) — 별 메뉴 버튼 + 획득 효과 */
+  #starBtn{position:relative;width:104px;min-height:30px;display:flex;align-items:center;justify-content:center;gap:3px;
+        background:linear-gradient(#4a2c16,#2f1c0e);border:1.5px solid #a8702c;border-radius:9px;color:#ffe3a3;
+        font-family:inherit;font-weight:900;font-size:9.5px;padding:3px 4px;line-height:1.12;white-space:nowrap;
+        box-shadow:0 2px 0 #120a05,inset 0 1px 0 #b98a44;letter-spacing:-.4px}
+  #starBtn .sbi{font-size:15px;line-height:1;display:inline-block}
+  #starBtn .sbl{font-size:8.5px;letter-spacing:-.6px;color:#e8c98f;font-weight:800}
+  #starBtn b{font-size:13px;color:#fff3c8}
+  #starBtn:active{transform:translateY(1px)}
+  @keyframes sbPop{0%{transform:scale(1)}16%{transform:scale(1.5) rotate(-9deg)}36%{transform:scale(.9) rotate(6deg)}58%{transform:scale(1.24)}78%{transform:scale(.98)}100%{transform:scale(1)}}
+  @keyframes sbGlow{0%{box-shadow:0 0 0 0 rgba(255,214,110,.95),0 0 0 rgba(255,190,60,0),inset 0 1px 0 #b98a44}
+    30%{box-shadow:0 0 0 5px rgba(255,214,110,.85),0 0 28px 12px rgba(255,196,64,.85),inset 0 1px 0 #ffeeb8}
+    100%{box-shadow:0 0 0 0 rgba(255,214,110,0),0 0 0 rgba(255,190,60,0),inset 0 1px 0 #b98a44}}
+  #starBtn.fx{animation:sbPop .68s cubic-bezier(.2,.9,.28,1.35),sbGlow .75s ease-out;border-color:#ffe9a0;background:linear-gradient(#7a4a1c,#4a2c12);color:#fff6d8}
+  #starBtn.fx .sbi{filter:drop-shadow(0 0 8px #ffd25a) drop-shadow(0 0 3px #fff3b0)}
+  #starBtn.fx b{color:#fffbe6;text-shadow:0 0 10px #ffd25a}
+  .sbP{position:absolute;left:50%;pointer-events:none;z-index:9;animation:sbFly .74s ease-out forwards}
+  @keyframes sbFly{0%{opacity:1;transform:translate(-50%,-50%) scale(.45) rotate(0)}
+    70%{opacity:.95}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1.3) rotate(140deg)}}
+  .sbPlus{position:absolute;left:50%;top:0;pointer-events:none;z-index:10;font-size:15px;font-weight:900;color:#ffe27a;
+     text-shadow:0 0 10px rgba(255,190,60,.95),0 1px 0 #6a3a00;animation:sbUp .92s ease-out forwards}
+  @keyframes sbUp{0%{opacity:0;transform:translate(-50%,4px) scale(.7)}22%{opacity:1;transform:translate(-50%,-6px) scale(1.1)}
+    100%{opacity:0;transform:translate(-50%,-36px) scale(1.2)}}
+
+  /* 별 메뉴 */
+  @media (max-width:560px){ #chatHint{display:none !important} }
+  #starMenu .starBig{display:flex;align-items:center;justify-content:center;gap:8px;margin:6px 0 8px;
+     background:radial-gradient(circle at 50% 40%,#fff6d8,#f0d9a8);border:2px solid #c9a877;border-radius:8px;padding:10px 0}
+  #starMenu .starBig span{font-size:26px;line-height:1;filter:drop-shadow(0 2px 3px rgba(150,100,20,.35))}
+  #starMenu .starBig b{font-size:32px;font-weight:900;color:#7a2418;letter-spacing:-1px}
+  #starMenu .prog{font-size:10px;color:#6b4a30;font-weight:700;background:#f0e2c6;border-left:3px solid #b8863f;
+     border-radius:3px;padding:7px 8px;margin:0 0 9px;line-height:1.5}
   .rbtn{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
         background:#3a2318;border:1px solid #6b4227;border-radius:7px;color:#ffdcaa;font-family:inherit;
         padding:4px 2px;min-height:46px}
@@ -69,6 +101,18 @@
   #chatFullLog .ln{padding:2px 0;border-bottom:1px solid rgba(90,56,38,.18);word-break:break-all}
   #chatFullLog .ln.sys{color:#8a6f57;font-size:10.5px}
 
+  /* ── 모바일 키보드가 올라왔을 때 : 조이스틱·채팅이 겹치지 않게 높이만 줄인다 ── */
+  #app.kbopen #joy{width:74px;height:74px}
+  #app.kbopen #joyKnob{width:32px;height:32px}
+  #app.kbopen #panelLeft{flex-basis:86px}
+  #app.kbopen #starBtn{width:86px;font-size:8.5px;min-height:26px}
+  #app.kbopen #starBtn .sbi{font-size:13px}
+  #app.kbopen #starBtn b{font-size:11px}
+  #app.kbopen #emoRow{display:none}
+  #app.kbopen #chatMain{height:auto;min-height:96px}
+  #app.kbopen #chatHead{display:none}
+  #app.kbopen #stage{min-height:76px}
+
   /* ── 기차 안내 (화면 중앙) ── */
   #boardTag{position:absolute;left:0;top:0;transform:translate(-50%,-50%);z-index:4;pointer-events:none;
             font-size:11px;font-weight:900;letter-spacing:-.3px;color:#5a2a10;white-space:nowrap;
@@ -80,6 +124,15 @@
             animation:trpop .32s ease-out}
   #trainMsg span{display:block;margin-top:3px;font-size:10.5px;font-weight:700;color:#ffd98a}
   @keyframes trpop{from{transform:translate(-50%,-40%) scale(.86);opacity:0}to{transform:translate(-50%,-50%) scale(1);opacity:1}}
+
+  /* ── 별 생성 알림 (화면 위에서 사뿐히 내려온다 · 다실 안에서만) ── */
+  #starNotice{position:absolute;left:50%;top:8px;transform:translateX(-50%);z-index:8;pointer-events:none;
+       width:max-content;max-width:88%;text-align:center;background:linear-gradient(rgba(58,38,12,.96),rgba(30,20,8,.96));
+       border:1.5px solid #ffd274;border-radius:12px;padding:7px 13px;color:#fff6d8;
+       font-size:11.5px;font-weight:900;letter-spacing:-.3px;
+       box-shadow:0 6px 20px rgba(0,0,0,.55),0 0 18px rgba(255,196,74,.55),inset 0 0 12px rgba(255,214,120,.28);
+       animation:snIn .42s cubic-bezier(.2,.9,.3,1.2)}
+  @keyframes snIn{from{opacity:0;transform:translate(-50%,-16px) scale(.86)}to{opacity:1;transform:translate(-50%,0) scale(1)}}
 
   /* ── 무대 ── */
   #stage{position:relative;flex:1 1 auto;overflow:hidden;background:#100b08;touch-action:none}
@@ -107,8 +160,8 @@
        padding:6px 10px;border-radius:12px;box-shadow:0 3px 10px rgba(0,0,0,.5);animation:tst .3s ease-out}
   @keyframes tst{from{transform:translateY(8px);opacity:0}to{transform:translateY(0);opacity:1}}
 
-  /* ── 가상 조이스틱 (360도 반투명 원형) ── */
-  #joy{position:absolute;left:12px;bottom:12px;width:96px;height:96px;z-index:5;border-radius:50%;
+  /* ── 가상 조이스틱 (하단 왼쪽 패널 안 · 캔버스를 가리지 않는다) ── */
+  #joy{position:relative;flex:0 0 auto;width:96px;height:96px;z-index:5;border-radius:50%;
        background:radial-gradient(circle at 50% 42%,rgba(255,226,170,.12),rgba(24,14,9,.36) 68%);
        border:1.5px solid rgba(255,206,150,.32);box-shadow:inset 0 0 20px rgba(0,0,0,.34),0 4px 14px rgba(0,0,0,.30);
        touch-action:none;backdrop-filter:blur(1px)}
@@ -177,7 +230,7 @@
 
   /* ── 채팅 글 ── */
   #chatHead{flex:0 0 20px;padding:4px 11px 0;font-size:9.5px;font-weight:700;letter-spacing:.4px;color:#a98868;
-            display:flex;align-items:center;gap:6px}
+            display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden}
   #chatHint{font-weight:500;letter-spacing:-.1px;color:#7a5a44;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #chatFold{background:transparent;border:0;color:#a98868;font-size:10px;font-family:inherit}
   #log{flex:1 1 auto;min-height:0;max-height:100%;overflow-y:auto;padding:5px 11px 2px;font-size:12px;line-height:1.6;
@@ -292,8 +345,20 @@
   .adminBox h4{margin:0 0 6px;font-size:11px;color:#7a2418}
   .adminRow{display:flex;gap:5px;align-items:center;margin-bottom:5px}
   .adminRow label{font-size:10px;color:#5b3a24;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .adminRow input{width:52px;height:28px;background:#fffaf0;border:1.5px solid #b89468;border-radius:3px;
-                  text-align:center;font-size:12px;font-family:inherit;color:#2c1a10}
+  .adminRow input{width:52px;max-width:100%;height:28px;background:#fffaf0;border:1.5px solid #b89468;border-radius:3px;
+                  text-align:center;font-size:12px;font-family:inherit;color:#2c1a10;box-sizing:border-box}
+  /* ⭐ 별 선물하기 : 좁은 화면에서도 이름·개수 버튼이 잘리지 않게 (폭 고정 · 줄바꿈 허용) */
+  #gift .paper{padding:14px 12px 13px}
+  #gift #giftList{max-height:32vh}
+  #gift .li{min-width:0}
+  #gift .li .nm{flex:1 1 auto;min-width:0;text-align:left}
+  #gift .li .st,#gift .li .zz{flex:0 0 auto;white-space:nowrap}
+  #giftNRow{display:flex;align-items:center;justify-content:center;gap:5px;flex-wrap:wrap;margin:8px 0 2px}
+  #giftNRow>label{font-size:10.5px;font-weight:800;color:#5b3a24;flex:0 0 auto}
+  #giftNRow .gbtn{flex:0 0 auto;width:40px;height:32px;background:#eadcbe;border:1.5px solid #b89468;border-radius:3px;
+                  color:#5b3a24;font-size:12px;font-weight:900;font-family:inherit;box-shadow:none;padding:0}
+  #giftNRow .gbtn.on{background:#c8813c;color:#2a1408;border-color:#8a4f1e}
+  #giftNRow input{flex:0 0 auto;width:58px;height:32px;text-align:center;font-size:13px;font-weight:800}
   .adminRow button{background:#e3d3b2;border:1px solid #b89468;border-radius:3px;color:#5b3a24;
                    font-size:10px;font-weight:800;padding:6px 8px;font-family:inherit}
 
@@ -418,7 +483,6 @@
 <div id="app">
   <div id="top">
     <div id="title">🏮 어느 신비한 다실</div>
-    <div id="starBadge">⭐ 내가 모은 별 <b id="myStars">0</b></div>
     <div id="topRight">
       <button id="logout">로그아웃</button>
     </div>
@@ -436,9 +500,9 @@
     <div id="bubbles"></div>
     <div id="toast"></div>
     <div id="boardTag">📜 메모장</div>
+    <div id="starNotice" class="hidden">✨ 다실에 반짝이는 별이 나타났어요!</div>
     <div id="outBar" class="hidden"><span>⭐ <b id="outStars">0</b></span><span>💥 <b id="outHits">0</b>/3</span><span id="outHint">🏮 입구 문으로 들어가요</span></div>
     <div id="trainMsg" class="hidden">🚂 기차가 지나가요!<span>창밖 기차를 터치하면 별을 받을 수 있어요 ⭐</span></div>
-    <div id="joy"><div id="joyKnob"></div></div>
     <div id="decoBar" class="hidden">
       <div id="decoHint">바닥을 콕 찍어 가구를 놓고, 끌어서 옮겨 보세요</div>
       <div id="decoRow"></div>
@@ -463,24 +527,30 @@
       <button id="btnKick" class="rbtn hidden"><i>🚪</i><b>강퇴</b></button>
       <button id="btnAdmin" class="rbtn hidden"><i>⚙️</i><b>관리</b></button>
     </div>
-    <div id="chatMain">
-      <div id="chatHead">최근 채팅 <span id="chatHint">· 아래에 적으면 머리 위에 말풍선이 떠요</span>
-        <button id="chatOpen">전체</button>
-        <button id="chatFold">접기</button></div>
-      <div id="log"><div class="ln sys" id="ph">아직 대화가 없어요. 먼저 인사해 볼까요?</div></div>
-      <div id="emoRow">
-        <span>감정 표현</span>
-        <button class="emo" data-e="❤️">❤️</button>
-        <button class="emo" data-e="👋">👋</button>
-        <button class="emo" data-e="🎵">🎵</button>
-        <button class="emo" data-e="😮">😮</button>
+    <div id="panelBody">
+      <div id="panelLeft">
+        <button id="starBtn" title="내 별 · 별 메뉴"><span class="sbi">⭐</span><span class="sbl">내가 모은 별</span><b id="myStars">0</b></button>
+        <div id="joy"><div id="joyKnob"></div></div>
       </div>
-      <div id="inputRow">
-        <input id="msg" maxlength="120" placeholder="메시지를 입력하세요…" autocomplete="off">
-        <button id="send">전송</button>
+      <div id="chatMain">
+        <div id="chatHead">최근 채팅 <span id="chatHint">· 아래에 적으면 머리 위에 말풍선이 떠요</span>
+          <button id="chatOpen">전체</button>
+          <button id="chatFold">접기</button></div>
+        <div id="log"><div class="ln sys" id="ph">아직 대화가 없어요. 먼저 인사해 볼까요?</div></div>
+        <div id="emoRow">
+          <span>감정 표현</span>
+          <button class="emo" data-e="❤️">❤️</button>
+          <button class="emo" data-e="👋">👋</button>
+          <button class="emo" data-e="🎵">🎵</button>
+          <button class="emo" data-e="😮">😮</button>
+        </div>
+        <div id="inputRow">
+          <input id="msg" maxlength="120" placeholder="메시지를 입력하세요…" autocomplete="off">
+          <button id="send">전송</button>
+        </div>
       </div>
-      <div id="chatPad"></div>
     </div>
+    <div id="chatPad"></div>
   </div>
 </div>
 
@@ -512,7 +582,7 @@
   <div class="paper">
     <div class="crown">👑</div>
     <p class="modalTitle">주인공 이솜이 맞나요?</p>
-    <p class="modalSub">아지트의 주인은 한 명뿐이에요.<br>이솜이라면 이름표에 왕관이 붙어요.</p>
+    <p class="modalSub">아지트의 주인은 한 명뿐이에요.<br>이솜이라면 원하는 닉네임으로 시작해 이름표에 왕관이 붙어요.</p>
     <button class="btn" id="claimYes">네, 이솜이에요!</button>
     <div class="row2"><button class="btn ghost" id="claimNo">아니에요, 그냥 할게요</button></div>
   </div>
@@ -822,12 +892,12 @@
   <div class="paper">
     <p class="modalTitle">⭐ 별 선물하기</p>
     <p class="modalSub" id="giftSub">지금 함께 있는 친구와 잠자는 친구에게 별을 나눠 줄 수 있어요.<br>하쿠·AI·나 자신에게는 보낼 수 없어요.</p>
-    <div class="list" id="giftList" style="max-height:34vh"></div>
-    <div class="adminRow" style="justify-content:center">
-      <label style="flex:0 0 auto">보낼 별</label>
-      <button class="btn ghost" data-gn="1" style="flex:0 0 auto;height:34px;font-size:12px;padding:0 10px">1</button>
-      <button class="btn ghost" data-gn="3" style="flex:0 0 auto;height:34px;font-size:12px;padding:0 10px">3</button>
-      <button class="btn ghost" data-gn="5" style="flex:0 0 auto;height:34px;font-size:12px;padding:0 10px">5</button>
+    <div id="giftList" class="list" style="max-height:32vh"></div>
+    <div id="giftNRow">
+      <label>보낼 별</label>
+      <button class="gbtn" data-gn="1">1</button>
+      <button class="gbtn" data-gn="3">3</button>
+      <button class="gbtn" data-gn="5">5</button>
       <input id="giftN" type="number" min="1" max="99" value="1">
     </div>
     <div class="tiny" id="giftMsg">선물할 친구를 먼저 골라 주세요</div>
@@ -872,8 +942,9 @@
     <p class="modalSub" id="meNick"></p>
     <button class="btn" id="meChange">🎭 캐릭터 변경</button>
     <button class="btn ghost" id="meLogout" style="margin-top:6px">로그아웃</button>
-    <button class="btn" id="meDelete" style="margin-top:6px;background:#a8321f;color:#fff6e4;box-shadow:inset 0 -3px 0 #7a2014">🗑️ 계정 삭제(탈퇴)</button>
+    <button class="btn" id="meDelete" style="margin-top:6px;background:#a8321f;color:#fff6e4;box-shadow:inset 0 -3px 0 #7a2014">🗑️ 내 캐릭터 삭제</button>
     <p class="tiny" id="meNote">하쿠는 원래 하쿠 모습으로 고정되어 있어요.</p>
+    <p class="tiny" id="meDelNote" style="color:#8a6a4a">내 캐릭터를 지우면 모은 별과 캐릭터 정보가 모두 사라져요.</p>
     <div class="row2"><button class="btn ghost" id="meClose">닫기</button></div>
   </div>
 </div>
@@ -982,6 +1053,37 @@
       <button class="btn ghost" id="adminRefresh">🔄 새로고침</button>
       <button class="btn ghost" id="adminClose">닫기</button>
     </div>
+  </div>
+</div>
+
+<!-- 다실에 별 생성하기 (하쿠 전용 스킬) -->
+<div id="starRain" class="modal hidden">
+  <div class="paper">
+    <p class="modalTitle">✨ 다실에 별 생성하기</p>
+    <p class="modalSub">생성 주기·일일 상한·최대 개수와 <b>상관없이</b> 바로 뿌려요.<br>다실 안 빈 바닥 무작위 자리에 생기고, 접속한 모두의 화면에 반짝이며 보여요.</p>
+    <div class="row2" style="margin-top:0">
+      <button class="btn" data-rain="1">⭐ 1개</button>
+      <button class="btn" data-rain="3">⭐ 3개</button>
+    </div>
+    <div class="row2">
+      <button class="btn" data-rain="5">⭐ 5개</button>
+      <button class="btn" data-rain="10">⭐ 10개</button>
+    </div>
+    <div class="tiny" id="starRainMsg">누르면 바로 다실 바닥에 별이 생겨요</div>
+    <div class="row2"><button class="btn ghost" id="starRainClose">닫기</button></div>
+  </div>
+</div>
+
+<!-- ⭐ 별 메뉴 (조이스틱 위 배지를 누르면 열린다) -->
+<div id="starMenu" class="modal hidden">
+  <div class="paper">
+    <p class="modalTitle">⭐ 내 별</p>
+    <div class="starBig"><span>⭐</span><b id="starMenuN">0</b></div>
+    <p class="modalSub" id="starMenuSub">모은 별은 다실·바깥에 떨어진 별을 주워서 늘려요.</p>
+    <div class="prog" id="starMenuProg"></div>
+    <button class="btn" id="starMenuGift">⭐ 별 선물하기</button>
+    <button class="btn ghost" id="starMenuRank" style="margin-top:6px">⭐ 별 순위 보기</button>
+    <div class="row2"><button class="btn ghost" id="starMenuClose">닫기</button></div>
   </div>
 </div>
 

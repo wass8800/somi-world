@@ -873,7 +873,8 @@ function buildOutside(W, H, FLOOR_Y) {
 
   /* ── 다실 입구 문 (아래 가운데) : 여기로만 다실에 들어간다 ── */
   const DOOR = { x: 1096, y: 1100, w: 132, h: 134 };
-  const SAFE = { x: 1024, y: 1004, w: 276, h: 230 };   /* 입구 앞 안전 구역(결계) */
+  /* 입구 앞 안전 구역(결계) : 널찍하게 (가로 430 · 세로 274) — 요괴가 들어오지 못하는 피난처 */
+  const SAFE = { x: 950, y: 948, w: 430, h: 274 };
   (function outDoor() {
     const dx = DOOR.x, dy = DOOR.y, dw = DOOR.w, dh = DOOR.h;
     /* 문 뒤 황금빛 */
@@ -1051,5 +1052,76 @@ function buildOutside(W, H, FLOOR_Y) {
   vg4.addColorStop(1, 'rgba(0,0,0,.40)');
   g.fillStyle = vg4;
   g.fillRect(W - 120, 0, 120, H);
+  /* ── 걸을 수 있는 곳과 없는 곳 : 전통 나무 울타리 ──
+     광장(아래 돌길) 좌·우·아래 외곽, 강가 좌우 둑, 다리 양옆, 다리 북쪽 막다른 곳을
+     한눈에 보이는 나무 울타리로 이어 붙인다. 울타리 안쪽이 갈 수 있는 곳이다. */
+  (function fences() {
+    const D = '#3a2415', M = '#6b4527', L = '#9a6c3e', H = '#c9975c', SH = 'rgba(6,4,8,.42)';
+    const POST = 46, POST_W = 7, FH = 30;
+    function post(x, y) {
+      g.fillStyle = M; g.fillRect(Math.round(x), Math.round(y - FH), POST_W, FH);
+      g.fillStyle = L; g.fillRect(Math.round(x), Math.round(y - FH), 3, FH);
+      g.fillStyle = H; g.fillRect(Math.round(x), Math.round(y - FH), 1, FH);
+      g.fillStyle = D; g.fillRect(Math.round(x + POST_W - 2), Math.round(y - FH), 2, FH);
+      g.fillStyle = L; g.fillRect(Math.round(x - 1), Math.round(y - FH - 3), POST_W + 2, 4);
+      g.fillStyle = H; g.fillRect(Math.round(x - 1), Math.round(y - FH - 3), POST_W + 2, 1);
+      g.fillStyle = D; g.fillRect(Math.round(x + 3), Math.round(y - FH), 1, FH);
+    }
+    function railH(x0, x1, y, thick) {
+      g.fillStyle = SH; g.fillRect(Math.round(x0), Math.round(y + 1), Math.round(x1 - x0), 2);
+      g.fillStyle = M; g.fillRect(Math.round(x0), Math.round(y), Math.round(x1 - x0), thick);
+      g.fillStyle = L; g.fillRect(Math.round(x0), Math.round(y), Math.round(x1 - x0), 1);
+    }
+    /* 가로 울타리 : y 는 밑동, x0~x1 */
+    function fenceH(x0, x1, y) {
+      if (x1 - x0 < 12) return;
+      g.fillStyle = SH; g.fillRect(Math.round(x0), Math.round(y - 2), Math.round(x1 - x0), 5);
+      railH(x0, x1, y - 26, 5);
+      railH(x0, x1, y - 15, 4);
+      for (let x = x0 + 6; x < x1 - 8; x += 23) { g.fillStyle = 'rgba(38,20,10,.30)'; g.fillRect(Math.round(x), Math.round(y - 21), 1, 5); }
+      for (let x = x0; x <= x1 - POST_W; x += POST) post(x, y);
+      g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(Math.round(x0), Math.round(y + 1), Math.round(x1 - x0), 2);
+    }
+    /* 세로 울타리 : x 는 밑동 기둥선, y0~y1 */
+    function fenceV(x, y0, y1) {
+      if (y1 - y0 < 12) return;
+      g.fillStyle = SH; g.fillRect(Math.round(x - 2), Math.round(y0), 5, Math.round(y1 - y0));
+      g.fillStyle = M; g.fillRect(Math.round(x - 26), Math.round(y0), 5, Math.round(y1 - y0));
+      g.fillStyle = L; g.fillRect(Math.round(x - 26), Math.round(y0), 1, Math.round(y1 - y0));
+      g.fillStyle = M; g.fillRect(Math.round(x - 15), Math.round(y0), 4, Math.round(y1 - y0));
+      g.fillStyle = L; g.fillRect(Math.round(x - 15), Math.round(y0), 1, Math.round(y1 - y0));
+      for (let y = y0 + 6; y < y1 - 8; y += 23) { g.fillStyle = 'rgba(38,20,10,.30)'; g.fillRect(Math.round(x - 21), Math.round(y), 5, 1); }
+      for (let y = y0; y <= y1 - FH; y += POST) {
+        g.fillStyle = D; g.fillRect(Math.round(x - 3), Math.round(y - 3), 13, POST_W + 6);
+        g.fillStyle = M; g.fillRect(Math.round(x - 1), Math.round(y - 1), POST_W + 2, POST_W + 2);
+        g.fillStyle = L; g.fillRect(Math.round(x - 1), Math.round(y - 1), POST_W + 2, 2);
+      }
+    }
+    /* 아래 외곽 (다실 입구 문 자리는 비워 둔다) */
+    fenceH(30, DOOR.x - 22, H - 30);
+    fenceH(DOOR.x + DOOR.w + 22, W - 30, H - 30);
+    /* 좌·우 외곽 */
+    fenceV(36, RIVER.y1 + 26, H - 34);
+    fenceV(W - 22, RIVER.y1 + 26, H - 34);
+    /* 강가 좌우 둑 (다리 자리는 비운다) */
+    fenceH(30, BRIDGE.x0 - 10, RIVER.y1 - 6);
+    fenceH(BRIDGE.x1 + 10, W - 30, RIVER.y1 - 6);
+    /* 다리 양옆 */
+    fenceV(BRIDGE.x0 - 2, RIVER.y0 - 12, RIVER.y1 + 14);
+    fenceV(BRIDGE.x1 + 2, RIVER.y0 - 12, RIVER.y1 + 14);
+    /* 다리 북쪽 끝 (여관 앞 막다른 곳) */
+    fenceH(BRIDGE.x0 + 6, BRIDGE.x1 - 6, 456);
+    const sgx = (BRIDGE.x0 + BRIDGE.x1) / 2;
+    g.fillStyle = '#2a160c'; g.fillRect(Math.round(sgx - 54), 414, 108, 22);
+    g.fillStyle = '#efd9a8'; g.fillRect(Math.round(sgx - 51), 417, 102, 16);
+    g.fillStyle = '#5a2a10';
+    g.font = '700 10px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('여관 안으로는 들어갈 수 없어요', sgx, 426);
+    g.textAlign = 'left';
+    g.textBaseline = 'alphabetic';
+  })();
+
   return { cv, solids, windows: [], lanterns, board: null, plaque: null, door: DOOR, safe: SAFE, river: RIVER, bridge: BRIDGE };
 }

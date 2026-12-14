@@ -315,7 +315,7 @@ function backOf(spr, hair) {
   if (Array.isArray(spr.face) && spr.face.length === 4) {
     const fx0 = spr.face[0], fy0 = spr.face[1], fx1 = spr.face[2], fy1 = spr.face[3];
     const fw0 = Math.max(6, fx1 - fx0), fh0 = Math.max(6, fy1 - fy0);
-    const R = Math.max(8, Math.min(W * 0.46, Math.max(fw0, fh0) * 0.63));
+    const R = Math.max(8, Math.min(W * 0.46, Math.max(fw0, fh0) * 0.63)) + 1.2;
     cx = clamp(fx0 + fw0 / 2, R + 1, W - R - 1);
     cy = clamp(fy0 + fh0 / 2 - fh0 * 0.02, R * 0.72 + 1, H - R - 1);
     rxc = R; ryc = R; fw = R * 2; fh = R * 2;
@@ -352,11 +352,15 @@ function backOf(spr, hair) {
       if (d[i + 3] < 40) continue;
       if (useCircle) {
         const nx = (x - cx) / rxc, ny = (y - cy) / ryc;
-        if (nx * nx + ny * ny > 1.0) continue;
+        if (nx * nx + ny * ny > 1.02) continue;
+        /* 얼굴 합성 원(사진) 안은 한 점도 비치지 않게 전부 머리색으로 덮는다.
+           흰 깃(옷깃)만 목선 바로 아래 얇은 띠에서 남긴다. */
+        if (whiteish(d[i], d[i + 1], d[i + 2]) && y > headBot - fh * 0.09) continue;
+      } else {
+        /* 흰 깃·소매처럼 밝은 옷은 목선 근처에서 그대로 둔다 */
+        if (whiteish(d[i], d[i + 1], d[i + 2]) && y > headBot - fh * 0.16) continue;
+        if (hairLike(d[i], d[i + 1], d[i + 2])) continue;
       }
-      /* 흰 깃·소매처럼 밝은 옷은 목선 근처에서 그대로 둔다 */
-      if (whiteish(d[i], d[i + 1], d[i + 2]) && y > headBot - fh * 0.16) continue;
-      if (hairLike(d[i], d[i + 1], d[i + 2])) continue;
       const nxx = Math.abs((x - cx) / Math.max(1, rxc));
       const f = shade(y) * (1.05 - 0.16 * nxx * nxx);
       d[i] = Math.min(255, Math.round(col[0] * f));

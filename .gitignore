@@ -6,3 +6,4 @@ dist/worker-reset-final.js
 __pycache__/
 .backup-before-v3/
 dist/worker-devtest.js
+dist/worker-dev5.js

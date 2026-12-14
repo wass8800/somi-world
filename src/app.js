@@ -39,7 +39,7 @@ const S = {
   /* v6 */
   scene: 'in', outStars: [], outBan: 0, outHits: 0, outInv: 0, outGain: 0, outDay: '',
   posIn: null, yokai: [], tut: 1, tutRel: '', tutKind: '', tutStep: 0, tutPreview: false,
-  tutTimers: [], joy: { x: 0, y: 0, on: false }, joyId: null, secretSeen: [], photoData: ''
+  tutTimers: [], joy: { x: 0, y: 0, on: false }, joyId: null, secretSeen: [], photoData: '', sleepDrag: null
 };
 window.__somi = S;
 window.__spriteFor = (e, isBot) => spriteFor(e, !!isBot);
@@ -324,7 +324,7 @@ function onMsg(m) {
     case 'new': {
       S.meta = m.meta || S.meta;
       if (S.pending.fromJoin) { S.pending.nick = S.pending.nick || m.nick; showCreate(); break; }
-      if (!S.meta.somi && m.nick === '이솜') { $('#claim').classList.remove('hidden'); break; }
+      if (!S.meta.somi) { S.pending.nick = S.pending.nick || m.nick; $('#claim').classList.remove('hidden'); break; }
       loginErr('처음이시라면 [캐릭터 생성]으로 초대장 코드를 확인해 주세요.');
       break;
     }
@@ -382,6 +382,8 @@ function onMsg(m) {
       break;
     }
     case 'chat': {
+      /* 22번 : 다른 장면(다실 ↔ 바깥)의 대화는 이 화면에 섞이지 않는다 */
+      if ((m.zone || '') !== (S.scene === 'out' ? 'out' : '')) break;
       S.chat.push({ nick: m.nick, txt: m.txt, ts: m.ts });
       if (S.chat.length > 240) S.chat.shift();
       appendChat(m.nick, m.txt, m.ts);
@@ -392,6 +394,7 @@ function onMsg(m) {
       break;
     }
     case 'emote': {
+      if ((m.zone || '') !== (S.scene === 'out' ? 'out' : '')) break;
       const who = (S.me && S.me.nick === m.nick) ? S.me : S.players.get(m.nick);
       const b = [...S.bots.values()].find((x) => x.name === m.nick || x.id === m.nick);
       const e = who || b;
@@ -481,7 +484,7 @@ function onMsg(m) {
       toast(m.by + '님의 초대장 ' + m.code + '를 회수했어요');
       break;
     case 'stars_you':
-      if (S.role !== 'haku' && typeof m.n === 'number') { S.myStars = m.n; paintStars(); }
+      if (S.role !== 'haku' && typeof m.n === 'number') setStars(m.n);
       if (m.spent) toast('⭐ ' + m.spent + '개를 썼어요');
       break;
     case 'bot_move': {
@@ -512,19 +515,22 @@ function onMsg(m) {
       BGM.loadCustom(m.v);
       break;
     case 'stars': {
-      const keep = S.starMap;
+      const before = S.starMap;
       S.starMap = new Map();
-      (m.list || []).forEach((s) => S.starMap.set(s.id, s));
+      let added = 0;
+      (m.list || []).forEach((s) => { if (!before.has(s.id)) added++; S.starMap.set(s.id, s); });
       for (const id of [...S.pickSent]) if (!S.starMap.has(id)) S.pickSent.delete(id);
+      /* 다실에 새 별이 생기면 다실 안에 있는 사람에게만 알린다 (바깥에서는 절대 보이지 않게) */
+      if (added > 0 && S.scene === 'in') showStarNotice();
       break;
     }
     case 'star_gift_ok':
-      if (typeof m.total === 'number') { S.myStars = m.total; paintStars(); }
+      if (typeof m.total === 'number') setStars(m.total, true);
       toast('⭐ ' + (m.name || '친구') + '님에게 별 ' + m.n + '개를 선물했어요');
       $('#gift').classList.add('hidden');
       break;
     case 'star_gift_in':
-      if (typeof m.total === 'number') { S.myStars = m.total; paintStars(); }
+      if (typeof m.total === 'number') setStars(m.total);
       toast('⭐ ' + (m.from || '친구') + '님이 별 ' + m.n + '개를 선물했어요!');
       SFX.chime();
       break;
@@ -537,8 +543,7 @@ function onMsg(m) {
     case 'star_taken': {
       S.starMap.delete(m.id);
       if (m.nick === (S.me && S.me.nick)) {
-        S.myStars = m.total;
-        paintStars();
+        setStars(m.total);
         SFX.take();
       } else {
         toast('⭐ ' + m.nick + '님이 별사탕을 주웠어요');
@@ -546,19 +551,20 @@ function onMsg(m) {
       break;
     }
     case 'star_gain':
-      if (typeof m.total === 'number') S.myStars = m.total;
-      else if (typeof m.n === 'number' && m.why !== 'pick') S.myStars = Math.max(0, S.myStars + m.n);
-      paintStars();
+      if (typeof m.total === 'number') setStars(m.total);
+      else if (typeof m.n === 'number' && m.why !== 'pick') setStars(Math.max(0, (Number(S.myStars) || 0) + m.n));
+      else paintStars();
       if (m.why === 'invite_revoke' || m.why === 'invite_expired') toast('초대장 별 ' + m.n + '개를 돌려받았어요');
       break;
     case 'train': {
+      /* 기차는 다실 창밖에만 지나간다 : 바깥 필드에서는 안내도 기차 그림도 띄우지 않는다 */
+      if (S.scene !== 'in') { S.train = null; break; }
       S.train = { id: m.id, wi: m.wi, t0: performance.now() - Math.max(0, Date.now() - m.t0), dur: m.dur || 12000, tapped: false };
       showTrainMsg();
       break;
     }
     case 'train_ok': {
-      if (typeof m.total === 'number') S.myStars = m.total;
-      paintStars();
+      if (typeof m.total === 'number') setStars(m.total);
       trainFall(m.win);
       toast('바다기차가 별사탕을 하나 줬어요 ⭐');
       SFX.chime();
@@ -645,9 +651,26 @@ function onMsg(m) {
       netBanner('다른 화면에서 같은 계정으로 접속했어요. 이 화면은 멈춘 상태예요. [새로고침]을 눌러 다시 들어와 주세요.', true, true);
       break;
     /* ── v6 ── */
+    case 'roster':
+      /* 바깥/다실을 옮겨 다닐 때 : 지금 세계에 있는 사람들의 위치·방 안팎을 한 번에 맞춘다 */
+      applyRoster(m.list || []);
+      break;
+    case 'zone': {
+      /* 한 사람이 다실 ↔ 바깥으로 옮겼다 : 같은 장면에 있으면 서로 보인다 */
+      if (!m.nick || (S.me && m.nick === S.me.nick)) break;
+      if (m.zone) addPlayer({ nick: m.nick, prof: m.prof, x: m.x, y: m.y, dir: m.dir, walking: !!m.walking, sleeping: !!m.sleeping, role: m.role, zone: m.zone });
+      else {
+        const p = S.players.get(m.nick);
+        if (p) { p.zone = ''; p.bubble = null; p.emo = null; p._drawn = 0; }
+      }
+      updateCounts();
+      break;
+    }
     case 'out_state':
       S.outStars = m.list || [];
-      if (typeof m.stars === 'number') { S.myStars = m.stars; paintStars(); }
+      if (Array.isArray(m.players)) applyRoster(m.players);
+      if (Array.isArray(m.chat)) { S.chat = m.chat; renderChat(); }
+      if (typeof m.stars === 'number') setStars(m.stars, true);
       if (m.ban) S.outBan = m.ban;
       if (m.zone === 'out') { if (S.scene !== 'out') enterOutScene(); }
       else if (S.scene === 'out') leaveOutScene(true);
@@ -658,11 +681,11 @@ function onMsg(m) {
       paintOutHud();
       break;
     case 'out_hit_ok':
-      if (typeof m.total === 'number') { S.myStars = m.total; paintStars(); }
+      if (typeof m.total === 'number') setStars(m.total, true);
       paintOutHud();
       break;
     case 'out_rescue':
-      if (typeof m.total === 'number') { S.myStars = m.total; paintStars(); }
+      if (typeof m.total === 'number') setStars(m.total, true);
       S.outBan = Number(m.ban) || S.outBan;
       outRescued();
       break;
@@ -687,8 +710,25 @@ function addPlayer(p) {
     x: p.x, y: p.y, rx: p.x, ry: p.y, tx: p.x, ty: p.y,
     dir: p.dir || 'down', walking: !!p.walking, sleeping: !!p.sleeping, bubble: null, emo: null
   };
-  if (old) { old.x = p.x; old.y = p.y; old.tx = p.x; old.ty = p.y; old.sleeping = !!p.sleeping; old.prof = p.prof || old.prof; }
+  if (old) {
+    old.x = p.x; old.y = p.y; old.tx = p.x; old.ty = p.y;
+    old.sleeping = !!p.sleeping; old.prof = p.prof || old.prof;
+    /* 방 안팎(zone)과 역할도 함께 맞춘다 — 바깥으로 나간 사람이 서로 보이게 */
+    old.zone = p.zone === undefined ? (old.zone || '') : (p.zone || '');
+    old.role = p.role || old.role;
+  }
   else S.players.set(p.nick, base);
+}
+/* 서버가 준 사람 목록으로 이 화면의 사람들을 한 번에 맞춘다 (없는 사람은 지운다) */
+function applyRoster(list) {
+  const seen = new Set();
+  (list || []).forEach((p) => {
+    if (!p || !p.nick) return;
+    seen.add(p.nick);
+    if (S.me && p.nick === S.me.nick) return;
+    addPlayer(p);
+  });
+  for (const nick of [...S.players.keys()]) if (!seen.has(nick)) S.players.delete(nick);
 }
 function addBot(b, old) {
   const rec = {
@@ -787,13 +827,21 @@ canvas.addEventListener('pointerdown', (e) => {
       }
       S.sleepSel = hit;
       S.pickSleep = 2;
-      toast(hit.label + ' → 옮길 바닥을 터치하세요');
+      /* 잡은 그대로 끌어서 원하는 자리에 놓을 수 있다 (가구 옮기기와 같은 드래그) */
+      startSleepDrag(hit, e, p);
+      toast(hit.label + ' → 끌어서 놓거나, 옮길 바닥을 터치하세요');
       const h = $('#walkHint');
-      if (h) { h.classList.remove('hidden'); h.textContent = hit.label + '을(를) 어디로 옮길까요? 바닥을 터치하세요'; }
+      if (h) { h.classList.remove('hidden'); h.textContent = hit.label + '을(를) 끌어다 놓거나, 옮길 바닥을 터치하세요'; }
       return;
     }
     const sel = S.sleepSel;
     if (!sel) { S.pickSleep = 0; const h0 = $('#walkHint'); if (h0) h0.classList.add('hidden'); return; }
+    /* 이미 고른 친구를 다시 잡으면 그대로 드래그 */
+    const grab = sleepingAt(p.x, p.y);
+    if (grab && grab.kind === sel.kind && grab.id === sel.id) {
+      startSleepDrag(sel, e, p);
+      return;
+    }
     /* 서버 응답(moved)을 받을 때까지 선택을 유지한다 — 놓을 수 없는 자리면 다시 찍게 안내 */
     send({ t: 'move_sleeper', nick: sel.kind === 'p' ? sel.id : '', bot: sel.kind === 'b' ? sel.id : '', x: Math.round(p.x), y: Math.round(p.y) });
     return;
@@ -806,7 +854,35 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   S.target = spot;
 });
+/* ── 잠자는 친구 드래그 : 가구 옮기기와 같은 방식 (잡아서 끌고, 놓으면 그 자리로) ── */
+function sleepEntity(sel) {
+  if (!sel) return null;
+  return sel.kind === 'p' ? S.players.get(sel.id) : S.bots.get(sel.id);
+}
+function startSleepDrag(sel, e, p) {
+  const ent = sleepEntity(sel);
+  S.sleepDrag = { sel, moved: false, sx: e.clientX, sy: e.clientY, wx: p.x, wy: p.y, dx: ent ? p.x - ent.rx : 0, dy: ent ? p.y - ent.ry : 0 };
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  S.target = null;
+}
+function moveSleepDrag(e) {
+  const d = S.sleepDrag;
+  if (!d) return;
+  const p = screenToWorld(e.clientX, e.clientY);
+  const ent = sleepEntity(d.sel);
+  if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 7) d.moved = true;
+  d.wx = p.x; d.wy = p.y;
+  if (ent) { ent.rx = ent.tx = p.x; ent.ry = ent.ty = p.y; }
+}
+function endSleepDrag() {
+  const d = S.sleepDrag;
+  S.sleepDrag = null;
+  if (!d || !d.moved) return;
+  const sel = d.sel;
+  send({ t: 'move_sleeper', nick: sel.kind === 'p' ? sel.id : '', bot: sel.kind === 'b' ? sel.id : '', x: Math.round(d.wx), y: Math.round(d.wy) });
+}
 canvas.addEventListener('pointermove', (e) => {
+  if (S.sleepDrag) { moveSleepDrag(e); return; }
   if (!S.drag) return;
   const p = screenToWorld(e.clientX, e.clientY);
   const f = S.furn.find((x) => x.id === S.drag.id);
@@ -829,9 +905,9 @@ function endDrag() {
   }
   S.drag = null; S.edge = 0;
 }
-canvas.addEventListener('pointerup', endDrag);
-canvas.addEventListener('pointercancel', endDrag);
-canvas.addEventListener('pointerleave', () => { if (S.drag) endDrag(); });
+canvas.addEventListener('pointerup', () => { endSleepDrag(); endDrag(); });
+canvas.addEventListener('pointercancel', () => { S.sleepDrag = null; endDrag(); });
+canvas.addEventListener('pointerleave', () => { if (S.sleepDrag) endSleepDrag(); if (S.drag) endDrag(); });
 
 document.querySelectorAll('.key[data-dir]').forEach((el) => {
   const dir = el.dataset.dir;
@@ -1019,7 +1095,7 @@ function scheduleTrain(now) {
 let trainMsgTimer = 0;
 function showTrainMsg() {
   const el = $('#trainMsg');
-  if (!el) return;
+  if (!el || S.scene !== 'in') return;
   el.classList.add('hidden');
   void el.offsetWidth;
   el.classList.remove('hidden');
@@ -1147,6 +1223,9 @@ function draw(now) {
   }
 
   /* 가구 + 캐릭터 (y 순) */
+  /* 바깥 입구 안전 구역 : 숨쉬는 황금빛 테두리 (캐릭터 뒤) */
+  if (S.scene === 'out') drawSafeFx(now);
+
   tagBoxes.length = 0;
   const list = [];
   const zoneNow = S.scene === 'out' ? 'out' : '';
@@ -1210,6 +1289,79 @@ function draw(now) {
   positionBubbles(now);
   if (S.scene === 'in') positionBoardTag();
   else { const el = $('#boardTag'); if (el) el.style.display = 'none'; }
+}
+
+/* 안전 구역(결계) 테두리 : 숨쉬듯 밝아졌다 어두워지는 황금빛 글로우 + 선 위를 흐르는 별빛 스파클 */
+function drawSafeFx(now) {
+  const SZ = OMAP.safe;
+  if (!SZ) return;
+  const x = sx(SZ.x), y = sy(SZ.y), w = SZ.w * ZOOM, h = SZ.h * ZOOM;
+  if (x + w < -60 || x > VW + 60 || y + h < -60 || y > VH + 60) return;
+  const pulse = 0.5 - 0.5 * Math.cos(now / 760);           /* 0 → 1 → 0 */
+  const r = Math.max(10, 26 * ZOOM);
+  g2.save();
+  /* 바닥 은은한 빛도 함께 숨쉰다 */
+  const gr = g2.createRadialGradient(x + w / 2, y + h * 0.6, 8, x + w / 2, y + h * 0.6, Math.max(w, h) * 0.62);
+  gr.addColorStop(0, 'rgba(255,224,150,' + (0.05 + 0.10 * pulse).toFixed(3) + ')');
+  gr.addColorStop(1, 'rgba(255,200,110,0)');
+  g2.fillStyle = gr;
+  g2.fillRect(x - w * 0.2, y - h * 0.2, w * 1.4, h * 1.4);
+  /* 넓게 번지는 글로우 */
+  g2.strokeStyle = 'rgba(255,206,110,' + (0.16 + 0.34 * pulse).toFixed(3) + ')';
+  g2.lineWidth = 3 + 3 * pulse;
+  g2.shadowColor = 'rgba(255,204,110,' + (0.45 + 0.5 * pulse).toFixed(3) + ')';
+  g2.shadowBlur = 10 + 20 * pulse;
+  roundRect(x, y, w, h, r); g2.stroke();
+  /* 안쪽 밝은 선 */
+  g2.strokeStyle = 'rgba(255,250,222,' + (0.30 + 0.55 * pulse).toFixed(3) + ')';
+  g2.lineWidth = 1.2;
+  g2.shadowBlur = 6;
+  roundRect(x, y, w, h, r); g2.stroke();
+  g2.restore();
+  /* 테두리를 따라 흐르는 별빛 */
+  const per = 2 * (w + h);
+  if (per <= 0) return;
+  for (let i = 0; i < 12; i++) {
+    const t = (((i / 12) + now / 11000) % 1) * per;
+    let px, py;
+    if (t < w) { px = x + t; py = y; }
+    else if (t < w + h) { px = x + w; py = y + (t - w); }
+    else if (t < 2 * w + h) { px = x + w - (t - w - h); py = y + h; }
+    else { px = x; py = y + h - (t - 2 * w - h); }
+    const tw = 0.25 + 0.75 * Math.abs(Math.sin(now / 430 + i * 1.9));
+    const sz = (1.6 + 2.4 * tw) * Math.max(0.8, ZOOM);
+    if (px < -20 || px > VW + 20 || py < -20 || py > VH + 20) continue;
+    g2.save();
+    g2.fillStyle = 'rgba(255,246,196,' + tw.toFixed(2) + ')';
+    g2.shadowColor = 'rgba(255,214,120,' + tw.toFixed(2) + ')';
+    g2.shadowBlur = 8;
+    g2.beginPath();
+    g2.moveTo(px, py - sz * 2);
+    g2.quadraticCurveTo(px + sz * 0.28, py - sz * 0.28, px + sz * 2, py);
+    g2.quadraticCurveTo(px + sz * 0.28, py + sz * 0.28, px, py + sz * 2);
+    g2.quadraticCurveTo(px - sz * 0.28, py + sz * 0.28, px - sz * 2, py);
+    g2.quadraticCurveTo(px - sz * 0.28, py - sz * 0.28, px, py - sz * 2);
+    g2.fill();
+    g2.restore();
+  }
+  /* 모서리의 큰 별빛 */
+  const corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+  corners.forEach(([cx2, cy2], i) => {
+    const tw = 0.35 + 0.65 * Math.abs(Math.sin(now / 620 + i * 1.4));
+    const sz = (2.2 + 2.6 * tw) * Math.max(0.8, ZOOM);
+    g2.save();
+    g2.fillStyle = 'rgba(255,252,214,' + tw.toFixed(2) + ')';
+    g2.shadowColor = 'rgba(255,220,130,' + tw.toFixed(2) + ')';
+    g2.shadowBlur = 12;
+    g2.beginPath();
+    g2.moveTo(cx2, cy2 - sz * 2.4);
+    g2.quadraticCurveTo(cx2 + sz * 0.3, cy2 - sz * 0.3, cx2 + sz * 2.4, cy2);
+    g2.quadraticCurveTo(cx2 + sz * 0.3, cy2 + sz * 0.3, cx2, cy2 + sz * 2.4);
+    g2.quadraticCurveTo(cx2 - sz * 0.3, cy2 + sz * 0.3, cx2 - sz * 2.4, cy2);
+    g2.quadraticCurveTo(cx2 - sz * 0.3, cy2 - sz * 0.3, cx2, cy2 - sz * 2.4);
+    g2.fill();
+    g2.restore();
+  });
 }
 
 /* 게시판 이름표를 화면 좌표로 얹어 어떤 줌에서도 또렷하게 */
@@ -1398,8 +1550,11 @@ function drawChar(e, isBot, now) {
   if (px < -140 || px > VW + 140 || py < -60 || py > VH + 140) {
     hideBubble(e);
     e._tagY = null;
+    e._drawn = 0;
     return;
   }
+  /* 이번 화면에 실제로 그려진 캐릭터만 말풍선·감정표현을 단다 (다른 장면의 캐릭터 말풍선 차단) */
+  e._drawn = now;
   /* 감정 표현 점프 */
   let jump = 0;
   if (e.emo && e.emo.until > now) {
@@ -1441,7 +1596,7 @@ function drawChar(e, isBot, now) {
   /* 이름표 */
   const tagY = py - h - 7 * ZOOM - 4 + jump;
   let label = name;
-  if (!isBot && (e.role === 'somi' || e.nick === '이솜')) label = '👑 ' + name;
+  if (!isBot && e.role === 'somi') label = '👑 ' + name;
   if (!isBot && (e.role === 'haku' || e.nick === '하쿠')) label = '🐉 ' + name;
   e._tagY = S.photoMode ? null : tag(px, tagY, label, nameColor(name));
 }
@@ -1600,6 +1755,15 @@ function drawZzz(x, y, now) {
 /* ═══════════ 말풍선 · 감정 표현 ═══════════ */
 const bubbleEls = new Map();
 const emoEls = new Map();
+function clearWorldBubbles() {
+  for (const el of bubbleEls.values()) el.remove();
+  bubbleEls.clear();
+  for (const el of emoEls.values()) el.remove();
+  emoEls.clear();
+  for (const p of S.players.values()) { p.bubble = null; p.emo = null; p._drawn = 0; }
+  for (const b of S.bots.values()) { b.bubble = null; b.emo = null; b._drawn = 0; }
+  if (S.me) { S.me.bubble = null; S.me.emo = null; }
+}
 function hideBubble(e) {
   const key = e.nick || e.id;
   const el = bubbleEls.get(key);
@@ -1613,7 +1777,8 @@ function positionBubbles(now) {
   for (const e of all) {
     const key = e.nick || e.id;
     const el = bubbleEls.get(key);
-    if (e.bubble && e.bubble.until > now && e._tagY != null) {
+    const shown = e._tagY != null && e._drawn && now - e._drawn < 260;
+    if (e.bubble && e.bubble.until > now && shown) {
       let d = el;
       if (!d) {
         d = document.createElement('div');
@@ -1630,7 +1795,7 @@ function positionBubbles(now) {
 
     /* 감정 표현 말풍선 */
     const ee = emoEls.get(key);
-    if (e.emo && e.emo.until > now && e._tagY != null) {
+    if (e.emo && e.emo.until > now && shown) {
       let d = ee;
       if (!d) {
         d = document.createElement('div');
@@ -1644,6 +1809,16 @@ function positionBubbles(now) {
     } else if (ee) { ee.remove(); emoEls.delete(key); }
   }
 }
+/* 닉네임 하나로 그 사람의 역할(주인공·하쿠)을 찾는다 — '이솜' 문자열 대신 role 기준 */
+function roleOfNick(nick) {
+  if (S.me && S.me.nick === nick) return S.role || '';
+  const p = S.players.get(nick);
+  if (p && p.role) return p.role;
+  const u = (S.adminUsers || []).find((x) => x.nick === nick);
+  if (u && u.role) return u.role;
+  return '';
+}
+function isSomiNick(nick) { return roleOfNick(nick) === 'somi'; }
 function nameColor(nick) {
   let h = 0;
   for (let i = 0; i < nick.length; i++) h = (h * 31 + nick.charCodeAt(i)) % 997;
@@ -1656,7 +1831,8 @@ function chatLine(nick, txt, ts) {
   d.className = 'ln';
   const t = new Date(ts || Date.now());
   const hh = String(t.getHours()).padStart(2, '0'), mm = String(t.getMinutes()).padStart(2, '0');
-  const crown = nick === '이솜' ? '👑' : nick === '하쿠' ? '🐉' : '';
+  const role = roleOfNick(nick);
+  const crown = role === 'somi' ? '👑' : (role === 'haku' || nick === '하쿠') ? '🐉' : '';
   d.innerHTML = crown + '<b style="color:' + nameColor(nick) + '">' + esc(nick) + '</b> ' + esc(txt) +
     ' <span style="color:#7a5a44;font-size:9px">' + hh + ':' + mm + '</span>';
   return d;
@@ -1818,6 +1994,107 @@ function paintStars() {
   if (os) os.textContent = String(S.myStars || 0);
   checkSecrets();
 }
+/* 별이 늘었을 때 : 조이스틱 위 ⭐ 배지에 크게 튀는 바운스 + 황금빛 번쩍임 + 반짝이 파티클 */
+let starFxTimer = 0;
+function starGainFx(n) {
+  const b = $('#starBtn');
+  if (!b) return;
+  b.classList.remove('fx');
+  void b.offsetWidth;
+  b.classList.add('fx');
+  clearTimeout(starFxTimer);
+  starFxTimer = setTimeout(() => b.classList.remove('fx'), 760);
+  const host = $('#panelLeft');
+  if (!host) return;
+  const plus = document.createElement('div');
+  plus.className = 'sbPlus';
+  plus.textContent = '+' + n;
+  host.appendChild(plus);
+  setTimeout(() => plus.remove(), 980);
+  const glyphs = ['⭐', '✨', '🌟', '✦', '✧'];
+  for (let i = 0; i < 11; i++) {
+    const s = document.createElement('div');
+    s.className = 'sbP';
+    const a = (i / 11) * Math.PI * 2 + Math.random() * 0.5;
+    const r = 26 + Math.random() * 32;
+    s.style.setProperty('--dx', Math.round(Math.cos(a) * r) + 'px');
+    s.style.setProperty('--dy', Math.round(Math.sin(a) * r * 0.9 - 6) + 'px');
+    s.style.top = Math.round(b.offsetHeight * 0.5) + 'px';
+    s.style.fontSize = Math.round(9 + Math.random() * 9) + 'px';
+    s.style.animationDelay = Math.round(Math.random() * 90) + 'ms';
+    s.textContent = glyphs[i % glyphs.length];
+    host.appendChild(s);
+    setTimeout(() => s.remove(), 900);
+  }
+}
+/* 서버가 보낸 새 별 개수로 맞추면서, 늘었으면 축하 효과를 낸다 */
+function setStars(n, silent) {
+  const old = Number(S.myStars) || 0;
+  const now = Number(n) || 0;
+  S.myStars = now;
+  paintStars();
+  if (!silent && now > old) {
+    starGainFx(now - old);
+    if ($('#starMenuN')) $('#starMenuN').textContent = String(now);
+  }
+}
+
+/* ⭐ 별 메뉴 : 조이스틱 위 배지를 누르면 열린다 */
+function starMenuProg() {
+  const el = $('#starMenuProg');
+  if (!el) return;
+  const n = Number(S.myStars) || 0;
+  const next = SECRET_FURN.find((sf) => n < sf.need);
+  if (!next) {
+    el.textContent = '🔓 비밀 가구 3종을 모두 열었어요!';
+    return;
+  }
+  el.innerHTML = '🔒 다음 비밀 가구: <b>' + next.label + '</b> — 별 <b>' + next.need + '</b>개 필요 (지금 ' + n + '개 · ' + Math.max(0, next.need - n) + '개 남았어요)';
+}
+function openStarMenu() {
+  const n = Number(S.myStars) || 0;
+  if ($('#starMenuN')) $('#starMenuN').textContent = String(n);
+  if ($('#starMenuSub')) {
+    $('#starMenuSub').textContent = (S.role === 'haku')
+      ? '하쿠는 별을 모으지 않아요. 친구에게 선물만 할 수 있어요.'
+      : '모은 별은 다실·바깥에 떨어진 별을 주워서 늘려요.';
+  }
+  starMenuProg();
+  const gb = $('#starMenuGift');
+  if (gb) gb.classList.toggle('hidden', S.role === 'haku' ? false : !(S.skills || []).some((s) => s.id === 'stargift'));
+  $('#starMenu').classList.remove('hidden');
+}
+/* ── 다실에 별 생성하기 (하쿠) ── */
+document.querySelectorAll('#starRain [data-rain]').forEach((b) => {
+  b.addEventListener('click', () => {
+    const n = Number(b.dataset.rain) || 1;
+    send({ t: 'star_rain', n });
+    if ($('#starRainMsg')) $('#starRainMsg').textContent = '⭐ ' + n + '개를 다실 바닥에 뿌렸어요';
+  });
+});
+if ($('#starRainClose')) $('#starRainClose').addEventListener('click', () => $('#starRain').classList.add('hidden'));
+
+(function starMenuWire() {
+  const b = $('#starBtn');
+  if (b) b.addEventListener('click', openStarMenu);
+  if ($('#starMenuClose')) $('#starMenuClose').addEventListener('click', () => $('#starMenu').classList.add('hidden'));
+  if ($('#starMenuGift')) $('#starMenuGift').addEventListener('click', () => { $('#starMenu').classList.add('hidden'); openGift(); });
+  if ($('#starMenuRank')) $('#starMenuRank').addEventListener('click', () => { $('#starMenu').classList.add('hidden'); renderRank(); $('#rank').classList.remove('hidden'); });
+})();
+/* 다실에 별이 새로 생겼다는 알림 : 화면 위에서 내려와 사라진다 */
+let starNoticeTimer = 0, starNoticeAt = 0;
+function showStarNotice() {
+  const el = $('#starNotice');
+  if (!el || S.scene !== 'in') return;
+  const now = performance.now();
+  if (now - starNoticeAt < 1200) return;
+  starNoticeAt = now;
+  el.classList.add('hidden');
+  void el.offsetWidth;
+  el.classList.remove('hidden');
+  clearTimeout(starNoticeTimer);
+  starNoticeTimer = setTimeout(() => el.classList.add('hidden'), 3000);
+}
 function toast(txt) {
   const wrap = $('#toast');
   const d = document.createElement('div');
@@ -1860,10 +2137,11 @@ function applyRole() {
 /* ═══════════ 내 캐릭터 · 캐릭터 변경 · 탈퇴 ═══════════ */
 function openMe() {
   if (!S.me) return;
-  const roleTxt = S.role === 'haku' ? ' · 하쿠(관리자)' : S.role === 'somi' ? ' · 이솜(주인공)' : '';
+  const roleTxt = S.role === 'haku' ? ' · 하쿠(관리자)' : S.role === 'somi' ? ' · 아지트 주인공(👑)' : '';
   $('#meNick').textContent = S.me.nick + roleTxt;
   $('#meChange').classList.toggle('hidden', S.role === 'haku');
-  $('#meDelete').classList.toggle('hidden', S.role === 'haku' || S.me.nick === '이솜');
+  $('#meDelete').classList.toggle('hidden', S.role === 'haku');
+  if ($('#meDelNote')) $('#meDelNote').classList.toggle('hidden', S.role === 'haku');
   $('#meNote').classList.toggle('hidden', S.role !== 'haku');
   $('#me').classList.remove('hidden');
 }
@@ -1883,7 +2161,9 @@ $('#meClose').addEventListener('click', () => $('#me').classList.add('hidden'));
 $('#meChange').addEventListener('click', startChange);
 $('#meLogout').addEventListener('click', () => { $('#me').classList.add('hidden'); logoutNow(); });
 $('#meDelete').addEventListener('click', () => {
-  askConfirm('계정을 삭제할까요?', '닉네임·캐릭터·내 별 기록이 모두 지워지고 되돌릴 수 없어요.', () => send({ t: 'unregister' }));
+  const n = S.me ? S.me.nick : '';
+  askConfirm('정말 캐릭터를 삭제할까요?', (S.role === 'somi' ? '👑 주인공 계정이라 아지트가 [주인공 이솜이 맞나요?] 첫 상태로 돌아가요. ' : '') + '모은 별과 캐릭터 정보가 사라져요. 되돌릴 수 없어요.',
+    () => { toast('캐릭터를 지우는 중…'); send({ t: 'unregister' }); });
 });
 
 /* ═══════════ 확인창 (실수 방지 1회) ═══════════ */
@@ -1997,8 +2277,13 @@ function renderAdminUsers() {
     st.textContent = label[u.state] || u.state;
     if (u.state === 'online') st.style.color = '#3f8a5a';
     d.appendChild(nm); d.appendChild(st);
-    if (u.nick !== '하쿠' && u.nick !== '이솜') {
-      d.appendChild(smallBtn('계정 삭제', () => askConfirm(u.nick + ' 계정을 삭제할까요?', '계정·캐릭터·별 기록이 완전히 지워져요. 되돌릴 수 없어요.', () => send({ t: 'admin_user_del', nick: u.nick })), true));
+    if (u.nick !== '하쿠' && u.role !== 'haku') {
+      const somiRow = u.role === 'somi';
+      d.appendChild(smallBtn('계정 삭제', () => askConfirm(
+        (somiRow ? '👑 ' : '') + u.nick + ' 계정을 삭제할까요?',
+        somiRow ? '주인공 계정이라 아지트가 다시 [주인공 이솜이 맞나요?] 첫 질문 상태로 돌아가요. 되돌릴 수 없어요.'
+                : '계정·캐릭터·별 기록이 완전히 지워져요. 되돌릴 수 없어요.',
+        () => send(somiRow ? { t: 'admin_user_del', nick: u.nick, resetSomi: 1 } : { t: 'admin_user_del', nick: u.nick })), true));
     }
     box.appendChild(d);
   });
@@ -2702,7 +2987,7 @@ const BGM = {
     const v = String(ver || S.bgmVer || 0);
     if (this.audio.dataset.v !== v) {
       this.audio.dataset.v = v;
-      this.audio.src = '/api/bgm?v=' + v;
+      this.audio.src = '/bgm.mp3?v=' + v;
       this.audio.load();
     }
     this.audio.volume = volAudio();
@@ -3137,7 +3422,7 @@ function showCreate() {
   $('#claim').classList.add('hidden');
   if ($('#join')) $('#join').classList.add('hidden');
   $('#create').classList.remove('hidden');
-  $('#crWho').textContent = (S.claimSomi ? '👑 이솜' : S.pending.nick) + ' 의 캐릭터';
+  $('#crWho').textContent = (S.claimSomi ? '👑 ' + (S.pending.nick || '주인공') : S.pending.nick) + ' 의 캐릭터' + (S.claimSomi ? ' · 아지트 주인공' : '');
   $('#lErr').textContent = '';
   drawRandPreview();
   paintFacing();
@@ -3387,7 +3672,8 @@ function renderKick() {
       (p.sleeping ? '<span class="zz">Zzz 잠자는중</span>' : '<span class="zz" style="color:#3f8a5a">접속중</span>');
     const btn = document.createElement('button');
     btn.textContent = '강퇴';
-    if (p.nick === mine || p.nick === '이솜' || p.nick === '하쿠') btn.disabled = true;
+    const r = roleOfNick(p.nick);
+    if (p.nick === mine || r === 'somi' || r === 'haku' || p.nick === '하쿠') btn.disabled = true;
     else {
       btn.className = 'danger';
       btn.addEventListener('click', () => { send({ t: 'kick', nick: p.nick }); d.remove(); });
@@ -3456,9 +3742,11 @@ function openJoin(opts) {
   S.joinCode = '';
   S.pending = { nick: '', pw: '', invite: '', fromJoin: true };
   if (opts.somi) {
-    $('#joinWho').textContent = '👑 이솜이의 아지트를 처음 열어요';
+    $('#joinWho').textContent = '👑 아지트 주인공이에요 · 원하는 닉네임으로 시작해요';
     $('#joinCodeStep').classList.add('hidden');
-    revealJoinInfo('이솜', '✅ 주인공 이솜은 초대장 없이 들어와요');
+    revealJoinInfo('', '✅ 주인공은 초대장 없이 들어와요. 쓰고 싶은 닉네임을 자유롭게 정해 주세요');
+    $('#jNick').placeholder = '예: 이솜, 솜이, 치히로…';
+    setTimeout(() => { try { $('#jNick').focus(); } catch (e) {} }, 80);
     return;
   }
   $('#joinWho').textContent = '처음 오셨나요?';
@@ -3508,7 +3796,7 @@ $('#jGo').addEventListener('click', () => {
 $('#jBack').addEventListener('click', () => { $('#join').classList.add('hidden'); $('#login').classList.remove('hidden'); });
 
 /* ── 스킬 ── */
-const SKILL_ICON = { deco: '🛋️', friend: '✨', invite: '🎟️', ai: '🤖', kick: '🚪', myfriend: '🐾', movefriend: '💤', stargift: '⭐', star: '⭐', skilladmin: '🎛️', admin: '⚙️', bgm: '🎵' };
+const SKILL_ICON = { deco: '🛋️', friend: '✨', invite: '🎟️', ai: '🤖', kick: '🚪', myfriend: '🐾', movefriend: '💤', stargift: '⭐', star: '⭐', skilladmin: '🎛️', admin: '⚙️', bgm: '🎵', starrain: '✨' };
 function buildSkills() {
   const grid = $('#skillGrid');
   if (!grid) return;
@@ -3548,6 +3836,7 @@ function runSkill(s) {
     case 'skilladmin': openAdmin(); setAdminTab('skills'); break;
     case 'admin': openAdmin(); setAdminTab('stars'); break;
     case 'bgm': $('#bgmFile').click(); break;
+    case 'starrain': $('#starRain').classList.remove('hidden'); break;
     default: toast(s.name + '은(는) 준비 중이에요');
   }
 }
@@ -3805,7 +4094,7 @@ function renderGift() {
     if (giftSel === p.nick) { d.style.background = '#ffe9c9'; d.style.borderColor = '#c8813c'; }
     const nm = document.createElement('span');
     nm.className = 'nm';
-    nm.textContent = (p.nick === '이솜' ? '👑 ' : '') + p.nick;
+    nm.textContent = (p.role === 'somi' ? '👑 ' : p.role === 'haku' ? '🐉 ' : '') + p.nick;
     const st = document.createElement('span');
     st.className = p.sleeping ? 'zz' : 'st';
     st.textContent = p.sleeping ? '💤 잠자는 중' : '접속 중';
@@ -3970,8 +4259,10 @@ function openOutGate() {
     hakuSay('오늘은 밖에 나갈 수 없어... 내일 ' + kstBanText(S.outBan) + '에 다시 오자.', 5200);
     return;
   }
-  if ((S.myStars || 0) < 10) {
-    hakuSay('밖에 나가려면 별이 10개는 필요해. 지금은 ' + (S.myStars || 0) + '개야. 다실에서 별을 모아 보자.', 5200);
+  const gate = (S.meta && S.meta.starRules && S.meta.starRules.outGate) || 5;
+  if ((S.myStars || 0) < gate) {
+    hakuSay('별이 최소 ' + gate + '개 있어야 바깥으로 나갈 수 있어! (현재 ' + (S.myStars || 0) + '개)', 5200);
+    toast('별이 최소 ' + gate + '개 있어야 바깥으로 나갈 수 있어! (현재 ' + (S.myStars || 0) + '개)');
     return;
   }
   $('#outGuideSay').textContent = '밖에 나가면 별을 얻을 수 있지만 요괴를 조심해. 닿으면 별이 1개씩 깎이고, 3번 깎이면 내가 구해 줄게.';
@@ -3995,6 +4286,9 @@ $('#outGo').addEventListener('click', () => {
 });
 function enterOutScene() {
   if (!S.me) return;
+  clearWorldBubbles();
+  const tm = $('#trainMsg');
+  if (tm) tm.classList.add('hidden');
   S.outArriveAt = performance.now();
   S.doorNearOut = false;
   S.posIn = { x: S.me.x, y: S.me.y };
@@ -4011,6 +4305,7 @@ function enterOutScene() {
   toast('🌉 밤의 온천 거리에 나왔어요 — 별을 모아 보자!');
 }
 function leaveOutScene(silent) {
+  clearWorldBubbles();
   S.scene = 'in';
   S.yokai = [];
   S.outHits = 0;
@@ -4094,12 +4389,14 @@ function drawOutStar(st, now) {
    · 입구 앞 안전 구역(결계)에는 절대 들어오지 않는다 */
 function spawnYokai() {
   S.yokai = [];
-  const pts = [[320, 980], [700, 640], [1160, 560], [1650, 980], [2010, 760]];
+  /* 요괴는 걸을 수 있는 땅(아래 돌길)에서만 시작한다 (물 위·막힌 곳에서 시작하지 않게) */
+  const pts = [[320, 980], [1360, 880], [1700, 1000], [2050, 780], [820, 1060]];
   for (let i = 0; i < 4; i++) {
     const p = pts[i];
     S.yokai.push({ x: p[0], y: p[1], rx: p[0], ry: p[1], tx: p[0], ty: p[1], dir: 'down', walking: false, chase: false, next: 0, alert: 0, seed: i + 1, step: Math.random() * 6, stuck: 0, side: i % 2 ? 1 : -1 });
   }
 }
+const YOKAI_DETECT = 380;   /* 요괴가 [!] 를 띄우고 추격을 시작하는 거리 (멀리서도 알아챈다) */
 function yokaiSpot(){ return OUT_SPAWN; }
 function yokaiPickTarget(y, now) {
   const CW = OUTWORLD;
@@ -4115,11 +4412,11 @@ function updateYokai(dt, now) {
   for (const y of S.yokai) {
     const d = dist(S.me.x, S.me.y, y.x, y.y);
     const meSafe = inSafeZone(S.me.x, S.me.y);
-    if (!y.chase && d < 230 && !meSafe) {
+    if (!y.chase && d < YOKAI_DETECT && !meSafe) {
       y.chase = true;
       y.alert = now + 1400;
       SFX.pop();
-    } else if (y.chase && (d > 330 || meSafe)) y.chase = false;
+    } else if (y.chase && (d > YOKAI_DETECT + 150 || meSafe)) y.chase = false;
     /* 몬스터가 안전 구역 안으로 들어오면 즉시 밖으로 민다 */
     if (inSafeZone(y.x, y.y)) {
       const SZ = OMAP.safe;
@@ -4180,57 +4477,161 @@ function updateYokai(dt, now) {
 }
 function drawYokai(y, now) {
   const px = sx(y.rx), py = sy(y.ry);
-  if (px < -80 || px > VW + 80 || py < -120 || py > VH + 80) return;
-  const H = 78 * Math.max(0.85, ZOOM);
-  /* 걷는 느낌 : 상체가 살짝 흔들리고 발자락이 번갈아 디딘다 */
-  const bob = y.walking ? Math.abs(Math.sin(y.step)) * 2.4 : Math.sin(now / 900) * 1.2;
+  if (px < -90 || px > VW + 90 || py < -160 || py > VH + 90) return;
+  const K = Math.max(0.85, ZOOM);
+  const H = 122 * K;                       /* 키를 크게 : 사람 캐릭터보다 조금 더 큰 그림자 요괴 */
+  const bob = y.walking ? Math.abs(Math.sin(y.step * 0.9)) * 2.2 : Math.sin(now / 1100) * 1.0;
+  const stepPh = y.walking ? Math.sin(y.step) : 0;
+  const topW = H * 0.118;                  /* 어깨 */
+  const midW = H * 0.158;                  /* 허리 */
+  const hemW = H * 0.248;                  /* 망토 끝자락 */
   g2.save();
-  /* 바닥 접지 그림자 (땅에 붙어 있다) */
-  g2.fillStyle = 'rgba(6,8,14,.38)';
-  g2.beginPath(); g2.ellipse(px, py, H * 0.34, H * 0.10, 0, 0, 7); g2.fill();
+  /* 바닥 접지 그림자 */
+  g2.fillStyle = 'rgba(4,5,10,.42)';
+  g2.beginPath(); g2.ellipse(px, py - 1, H * 0.30, H * 0.062, 0, 0, 7); g2.fill();
   g2.translate(px, py - bob);
-  const W = H * 0.72;
-  /* 몸통 : 아래는 바닥에 닿아 있고 위로 갈수록 옅어진다 */
+
+  /* ── 긴 망토 : 어깨는 좁고 아래로 갈수록 길게 흘러 바닥에 드리운다 ── */
   const grd = g2.createLinearGradient(0, -H, 0, 0);
-  grd.addColorStop(0, 'rgba(104,86,128,.94)');
-  grd.addColorStop(0.55, 'rgba(62,50,84,.95)');
-  grd.addColorStop(1, 'rgba(24,18,32,.98)');
+  grd.addColorStop(0, 'rgba(40,42,62,.97)');
+  grd.addColorStop(0.32, 'rgba(23,25,40,.985)');
+  grd.addColorStop(0.72, 'rgba(12,13,21,.99)');
+  grd.addColorStop(1, 'rgba(5,5,9,1)');
   g2.fillStyle = grd;
   g2.beginPath();
-  g2.moveTo(-W * 0.5, 0);
-  g2.quadraticCurveTo(-W * 0.62, -H * 0.55, -W * 0.24, -H * 0.92);
-  g2.quadraticCurveTo(0, -H * 1.02, W * 0.24, -H * 0.92);
-  g2.quadraticCurveTo(W * 0.62, -H * 0.55, W * 0.5, 0);
+  g2.moveTo(-topW, -H * 0.80);
+  g2.quadraticCurveTo(-midW * 1.12, -H * 0.54, -midW, -H * 0.27);
+  g2.quadraticCurveTo(-hemW * 0.90, -H * 0.085, -hemW, -H * 0.014);
+  /* 바닥에 드리운 망토 끝자락 : 잔물결 + 걸음에 따라 살짝 흔들린다 */
+  g2.quadraticCurveTo(-hemW * 0.58, -H * 0.052 + stepPh * 1.1, -hemW * 0.26, -H * 0.010);
+  g2.quadraticCurveTo(0, -H * 0.048 - stepPh * 1.1, hemW * 0.26, -H * 0.010);
+  g2.quadraticCurveTo(hemW * 0.58, -H * 0.052 - stepPh * 1.1, hemW, -H * 0.014);
+  g2.quadraticCurveTo(hemW * 0.90, -H * 0.085, midW, -H * 0.27);
+  g2.quadraticCurveTo(midW * 1.12, -H * 0.54, topW, -H * 0.80);
+  g2.quadraticCurveTo(topW * 0.66, -H * 0.935, 0, -H * 0.955);
+  g2.quadraticCurveTo(-topW * 0.66, -H * 0.935, -topW, -H * 0.80);
   g2.closePath();
   g2.fill();
-  g2.strokeStyle = 'rgba(150,124,190,.40)';
-  g2.lineWidth = 1.2;
+  /* 망토 가장자리의 푸른 자락빛 · 안쪽 어두운 결 */
+  g2.strokeStyle = 'rgba(124,116,186,.30)';
+  g2.lineWidth = 1.1;
   g2.stroke();
-  /* 발 : 걸을 때 번갈아 바닥을 딛는다 */
-  const stepPh = y.walking ? Math.sin(y.step) : 0;
-  g2.fillStyle = 'rgba(12,10,18,.95)';
-  for (let i = 0; i < 3; i++) {
-    const bx = -W * 0.34 + i * W * 0.30 + stepPh * 3 * (i % 2 ? 1 : -1);
-    g2.beginPath();
-    g2.ellipse(bx, -H * 0.02 - Math.max(0, stepPh * (i % 2 ? 2 : -2)), W * 0.10, H * 0.035, 0, 0, 7);
-    g2.fill();
-  }
-  /* 가면 얼굴 */
-  g2.fillStyle = 'rgba(238,232,216,.94)';
-  g2.beginPath(); g2.ellipse(0, -H * 0.62, W * 0.26, H * 0.24, 0, 0, 7); g2.fill();
-  g2.fillStyle = '#1c1620';
-  g2.beginPath(); g2.ellipse(-W * 0.10, -H * 0.65, W * 0.055, H * 0.055, 0, 0, 7); g2.fill();
-  g2.beginPath(); g2.ellipse(W * 0.10, -H * 0.65, W * 0.055, H * 0.055, 0, 0, 7); g2.fill();
-  g2.strokeStyle = 'rgba(90,70,110,.85)';
-  g2.lineWidth = 1.2;
-  g2.beginPath(); g2.moveTo(-W * 0.10, -H * 0.60); g2.lineTo(-W * 0.10, -H * 0.50); g2.stroke();
-  g2.beginPath(); g2.moveTo(W * 0.10, -H * 0.60); g2.lineTo(W * 0.10, -H * 0.50); g2.stroke();
+  g2.save();
+  g2.beginPath();
+  g2.moveTo(-topW * 0.34, -H * 0.72);
+  g2.quadraticCurveTo(-midW * 0.52, -H * 0.48, -midW * 0.36, -H * 0.12);
+  g2.strokeStyle = 'rgba(80,80,128,.26)';
+  g2.lineWidth = Math.max(1, H * 0.014);
+  g2.stroke();
+  g2.beginPath();
+  g2.moveTo(topW * 0.40, -H * 0.70);
+  g2.quadraticCurveTo(midW * 0.58, -H * 0.46, midW * 0.40, -H * 0.14);
+  g2.strokeStyle = 'rgba(64,64,104,.22)';
+  g2.stroke();
   g2.restore();
+  /* 소매 : 양옆으로 살짝 내려온 망토 소매 */
+  g2.fillStyle = 'rgba(16,17,27,.98)';
+  g2.beginPath();
+  g2.ellipse(-midW * 0.92, -H * 0.44, midW * 0.40, H * 0.115, -0.16, 0, 7);
+  g2.fill();
+  g2.beginPath();
+  g2.ellipse(midW * 0.92, -H * 0.44, midW * 0.40, H * 0.115, 0.16, 0, 7);
+  g2.fill();
+  /* 바닥 끝자락의 옅은 빛 번짐 (물기·달빛) */
+  const hemG = g2.createLinearGradient(0, -H * 0.13, 0, 0);
+  hemG.addColorStop(0, 'rgba(150,146,206,0)');
+  hemG.addColorStop(1, 'rgba(150,146,206,.10)');
+  g2.fillStyle = hemG;
+  g2.beginPath();
+  g2.moveTo(-hemW, -H * 0.013);
+  g2.quadraticCurveTo(0, -H * 0.05, hemW, -H * 0.013);
+  g2.lineTo(hemW * 0.92, -H * 0.10);
+  g2.quadraticCurveTo(0, -H * 0.13, -hemW * 0.92, -H * 0.10);
+  g2.closePath();
+  g2.fill();
+
+  /* ── 하얀 가면 (또렷하고 깔끔하게) ── */
+  const mcx = 0, mcy = -H * 0.775;
+  const mrx = H * 0.088, mry = H * 0.118;
+  g2.save();
+  g2.shadowColor = 'rgba(0,0,0,.55)';
+  g2.shadowBlur = 6 * K;
+  const maskG = g2.createLinearGradient(mcx, mcy - mry, mcx, mcy + mry);
+  maskG.addColorStop(0, '#f8f4e8');
+  maskG.addColorStop(0.62, '#efe8d6');
+  maskG.addColorStop(1, '#d9d1bd');
+  g2.fillStyle = maskG;
+  g2.beginPath();
+  g2.ellipse(mcx, mcy, mrx, mry, 0, 0, 7);
+  g2.fill();
+  g2.restore();
+  g2.strokeStyle = 'rgba(120,112,100,.55)';
+  g2.lineWidth = 1;
+  g2.beginPath();
+  g2.ellipse(mcx, mcy, mrx, mry, 0, 0, 7);
+  g2.stroke();
+  /* 눈 : 길게 찢어진 검은 눈매 */
+  const ex = mrx * 0.46, ey = mcy - mry * 0.14;
+  const ew = mrx * 0.42, eh = mry * 0.20;
+  g2.fillStyle = '#171420';
+  for (const sgn of [-1, 1]) {
+    const cx2 = mcx + sgn * ex;
+    g2.beginPath();
+    g2.moveTo(cx2 - ew, ey);
+    g2.quadraticCurveTo(cx2, ey - eh * 1.9, cx2 + ew, ey - eh * 0.1);
+    g2.quadraticCurveTo(cx2, ey + eh * 0.9, cx2 - ew, ey);
+    g2.closePath();
+    g2.fill();
+    /* 눈 안의 옅은 보랏빛 */
+    g2.fillStyle = 'rgba(150,120,196,.55)';
+    g2.beginPath();
+    g2.ellipse(cx2 + sgn * ew * 0.16, ey - eh * 0.30, ew * 0.30, eh * 0.34, 0, 0, 7);
+    g2.fill();
+    g2.fillStyle = '#171420';
+  }
+  /* 보랏빛 무늬 : 눈 위 삼각 · 눈 아래 짧은 선 */
+  g2.strokeStyle = 'rgba(122,90,168,.92)';
+  g2.lineWidth = Math.max(1, H * 0.011);
+  g2.lineCap = 'round';
+  for (const sgn of [-1, 1]) {
+    const cx2 = mcx + sgn * ex;
+    g2.beginPath();
+    g2.moveTo(cx2 - ew * 0.78, ey - eh * 1.95);
+    g2.lineTo(cx2, ey - eh * 3.05);
+    g2.lineTo(cx2 + ew * 0.78, ey - eh * 1.95);
+    g2.stroke();
+    g2.beginPath();
+    g2.moveTo(cx2, ey + eh * 1.35);
+    g2.lineTo(cx2, ey + eh * 2.45);
+    g2.stroke();
+  }
+  /* 입 : 작은 보랏빛 입 */
+  g2.strokeStyle = 'rgba(122,90,168,.85)';
+  g2.lineWidth = Math.max(1, H * 0.010);
+  g2.beginPath();
+  g2.moveTo(mcx - mrx * 0.22, mcy + mry * 0.52);
+  g2.quadraticCurveTo(mcx, mcy + mry * 0.66, mcx + mrx * 0.22, mcy + mry * 0.52);
+  g2.stroke();
+  g2.lineCap = 'butt';
+  g2.restore();
+  /* ── [!] : 나를 발견했다 ── */
   if (y.alert > now) {
-    g2.fillStyle = '#ff5a48';
-    g2.font = '900 ' + (18 * Math.max(0.9, ZOOM)).toFixed(1) + 'px sans-serif';
+    const a = clamp((y.alert - now) / 400, 0, 1);
+    const by = py - H - 10 - bob - Math.sin(now / 160) * 3;
+    g2.save();
+    g2.globalAlpha = 0.35 + 0.65 * a;
+    g2.fillStyle = 'rgba(255,236,220,.92)';
+    g2.beginPath();
+    g2.ellipse(px, by - 10 * K, 11 * K, 11 * K, 0, 0, 7);
+    g2.fill();
+    g2.fillStyle = '#d8321f';
+    g2.font = '900 ' + (17 * K).toFixed(1) + 'px sans-serif';
     g2.textAlign = 'center';
-    g2.fillText('!', px, py - H - 8 - bob);
+    g2.textBaseline = 'middle';
+    g2.fillText('!', px, by - 10 * K + 1);
+    g2.textBaseline = 'alphabetic';
+    g2.textAlign = 'left';
+    g2.restore();
   }
 }
 function outHit(y) {
@@ -4262,7 +4663,7 @@ function hakuHit(wx, wy) {
   }
   return null;
 }
-const HAKU_NIGHT = ['밤이 깊었어. 창밖 기차 소리가 들리지?', '이 시간엔 다실이 제일 조용해.', '늦게까지 깨어 있으면 요괴가 좋아한단다.']; const HAKU_DAY = ['오늘은 바깥이 밝구나. 별을 모으기 좋은 날이야.', '차 한 잔 하고 갈래?', '심심하면 나한테 말을 걸어.']; const HAKU_DUSK = ['해가 지고 있어. 노을이 예쁘지?', '저녁에는 기차가 자주 지나가.']; const HAKU_TIPS = ['별이 10개가 넘으면 바깥으로 나갈 수 있어.', '다리 위 황금 별은 3개씩 줘. 대신 요괴가 많아.', '별 30개를 모으면 비밀 가구가 열려.', '이름을 잊으면 돌아갈 길도 잊는단다.']; const HAKU_RAIN = ['비가 오네. 창밖 바다가 더 깊어 보여.', '비 오는 날엔 요괴도 조용해.']; const HAKU_SNOW = ['눈이 와! 다실이 따뜻해 보이지?'];
+const HAKU_NIGHT = ['밤이 깊었어. 창밖 기차 소리가 들리지?', '이 시간엔 다실이 제일 조용해.', '늦게까지 깨어 있으면 요괴가 좋아한단다.']; const HAKU_DAY = ['오늘은 바깥이 밝구나. 별을 모으기 좋은 날이야.', '차 한 잔 하고 갈래?', '심심하면 나한테 말을 걸어.']; const HAKU_DUSK = ['해가 지고 있어. 노을이 예쁘지?', '저녁에는 기차가 자주 지나가.']; const HAKU_TIPS = ['별이 5개만 모으면 바깥으로 나갈 수 있어.', '다리 위 황금 별은 3개씩 줘. 대신 요괴가 많아.', '별 30개를 모으면 비밀 가구가 열려.', '이름을 잊으면 돌아갈 길도 잊는단다.']; const HAKU_RAIN = ['비가 오네. 창밖 바다가 더 깊어 보여.', '비 오는 날엔 요괴도 조용해.']; const HAKU_SNOW = ['눈이 와! 다실이 따뜻해 보이지?'];
 function hakuSay(txt, ms) {
   const t = txt || '';
   const ent = S.players.get('하쿠') || S.bots.get('haku');
@@ -4470,7 +4871,9 @@ function renderTutAdmin() {
 $('#tutPrevSomi').addEventListener('click', () => { $('#admin').classList.add('hidden'); tutStart('somi', { preview: true }); });
 $('#tutPrevGen').addEventListener('click', () => { $('#admin').classList.add('hidden'); tutStart('gen', { preview: true }); });
 $('#somiReset').addEventListener('click', () => {
-  askConfirm('이솜 계정을 삭제할까요?', '이솜의 계정과 캐릭터가 지워지고, 다음에 [캐릭터 생성]으로 처음부터 다시 시작해요. 되돌릴 수 없어요.', () => send({ t: 'admin_user_del', nick: '이솜', resetSomi: 1 }));
+  const somi = (S.adminUsers || []).find((u) => u.role === 'somi');
+  if (!somi) { $('#tutMsg').textContent = '지금은 주인공 계정이 없어요. [캐릭터 생성]에서 처음부터 시작할 수 있어요.'; return; }
+  askConfirm('👑 ' + somi.nick + ' 계정을 삭제할까요?', '주인공의 계정과 캐릭터가 지워지고, 다음에 [캐릭터 생성]에서 [주인공 이솜이 맞나요?] 첫 질문부터 다시 시작해요. 되돌릴 수 없어요.', () => send({ t: 'admin_user_del', nick: somi.nick, resetSomi: 1 }));
 });
 
 /* ── 가상 조이스틱 ── */
@@ -4551,6 +4954,10 @@ resize();
   if (!vv) return;
   const fit = () => {
     document.documentElement.style.setProperty('--vvh', Math.round(vv.height) + 'px');
+    /* 키보드가 올라온 상태(화면이 크게 줄었다)면 조이스틱·채팅을 함께 줄여 서로 겹치지 않게 한다 */
+    const kb = (window.innerHeight - vv.height) > 140;
+    const app = $('#app');
+    if (app) app.classList.toggle('kbopen', kb);
     resize();
   };
   vv.addEventListener('resize', fit);
