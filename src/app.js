@@ -359,7 +359,7 @@ function onMsg(m) {
         : m.code === 'ai_daymax' ? '같은 AI 카드는 하루에 2번까지만 예약할 수 있어요.'
         : m.code === 'ai_time' ? '방문 시간을 지금 이후로 정해 주세요.'
         : m.code === 'ai_none' ? '없는 AI 방문 예약이에요.'
-        : m.code === 'ai_used' ? '이미 사용한 일회성 방문 링크예요.'
+        : m.code === 'ai_used' ? '이미 10분 방문이 끝난 링크예요.'
         : m.code === 'gift_offline' ? '지금 그 친구는 접속도 자지도 않아서 선물할 수 없어요.'
         : m.code === 'protect' ? '그건 바꿀 수 없어요.'
         : '닉네임과 4자리 비밀번호를 다시 확인해 주세요.';
@@ -368,7 +368,7 @@ function onMsg(m) {
       else toast(msg);
       /* AI 초대 예약 중 실패(별 부족 등)는 모달 안에도 그대로 적어 준다 */
       if ($('#aiReserve') && !$('#aiReserve').classList.contains('hidden') && (m.code === 'stars' || String(m.code || '').indexOf('ai_') === 0)) {
-        const ae = $('#aiErr');
+        const ae = $('#aiReserveErr');
         if (ae) ae.textContent = msg;
       }
       /* 잠자는 친구 옮기기 : 놓을 수 없는 자리면 고른 친구를 그대로 두고 다른 바닥을 찍게 한다 */
@@ -4291,7 +4291,7 @@ function openAiReserve(ai) {
   S.aiSel = ai;
   S.aiDay = 0;
   $('#aiTitle').textContent = '🤖 AI ' + aiName(ai) + ' 초대';
-  $('#aiErr').textContent = '';
+  $('#aiReserveErr').textContent = '';
   document.querySelectorAll('#aiReserve .aiChip').forEach((b) => b.classList.toggle('sel', b.id === 'aiToday'));
   const d = new Date(Date.now() + 10 * 60000);
   $('#aiTime').value = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
@@ -4322,8 +4322,8 @@ function aiAt() {
 }
 $('#aiMake').addEventListener('click', () => {
   const at = aiAt();
-  if (at < Date.now() - 10 * 60000) { $('#aiErr').textContent = '지난 시간이에요. 지금 이후로 정해 주세요.'; return; }
-  $('#aiErr').textContent = '';
+  if (at < Date.now() - 10 * 60000) { $('#aiReserveErr').textContent = '지난 시간이에요. 지금 이후로 정해 주세요.'; return; }
+  $('#aiReserveErr').textContent = '';
   send({ t: 'ai_reserve', ai: S.aiSel, at });
 });
 $('#aiClose').addEventListener('click', () => $('#aiReserve').classList.add('hidden'));
@@ -4390,7 +4390,13 @@ function startAiVisit(token) {
   S.ws = ws;
   ws.onopen = () => send({ t: 'ai_login', token });
   ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } onMsg(m); };
-  ws.onclose = () => { S.online = false; };
+  ws.onclose = () => {
+    S.online = false;
+    /* 방문 시간이 남아 있으면 네트워크가 끊겨도 같은 토큰으로 다시 들어간다 (서버가 10분 내 재접속을 허용) */
+    if (S.aiMode && S.aiUntil && Date.now() < S.aiUntil - 1500) {
+      setTimeout(() => { if (S.aiMode && S.aiUntil && Date.now() < S.aiUntil) startAiVisit(token); }, 1600);
+    }
+  };
 }
 function paintAiVisitBox() {
   const box = $('#aiVisitBox');
@@ -4414,7 +4420,7 @@ function aiVisitError(m) {
   const title = $('#aiErrTitle'), body = $('#aiErrBody');
   const name = m.name || 'AI';
   let txt = '이 방문 링크는 쓸 수 없어요.';
-  if (m.code === 'ai_used') txt = '이미 사용한 일회성 방문 링크예요.';
+  if (m.code === 'ai_used') txt = '이미 10분 방문이 끝난 링크예요.';
   else if (m.code === 'ai_canceled') txt = '취소된 방문 예약이에요.';
   else if (m.code === 'ai_none') txt = '없는 방문 링크예요. 링크를 다시 확인해 주세요.';
   else if (m.code === 'ai_early') txt = name + '의 방문 예약 시간은 ' + fmtAt(m.at) + '이에요. 예약 1시간 전부터 들어올 수 있어요.';

@@ -79,6 +79,8 @@ const DEFAULT_CHARS = [
 ];
 /* 별사탕(콘페이토) 리스폰 규칙 */
 const STAR = { maxLive: 30, perHour: 5, per12h: 15, per24h: 30, minGap: 60000, inviteCost: 5, inviteHours: 48 };
+/* AI 한 번 방문 = 10분. 그 사이에는 같은 토큰으로 다시 들어와도 된다 */
+const AI_VISIT_MS = 10 * 60000;
 /* 창밖 바다기차 : 접속자가 있을 때만 서버가 한 편씩 띄운다 (1편당 1인 1회) */
 const TRAIN = { dur: 12000, gapMin: 100000, gapMax: 240000 };
 /* 봇이 걷지 못하는 자리 (방의 벽 · 고정 가구) : 클라이언트 MAP.solids 와 같은 값 */
@@ -160,7 +162,7 @@ export class AgitRoom {
         ver = m ? m.v : 0;
       } catch (e) { ver = 0; }
     }
-    if (has && ver >= 11) return;
+    if (has && ver >= 12) return;
     sql.exec(
       "CREATE TABLE IF NOT EXISTS players (nick TEXT PRIMARY KEY, pw TEXT NOT NULL, prof TEXT NOT NULL, " +
         "x REAL DEFAULT 520, y REAL DEFAULT 760, dir TEXT DEFAULT 'down', walking INTEGER DEFAULT 0, " +
@@ -215,7 +217,8 @@ export class AgitRoom {
       ["players", "out_trip_day", "TEXT DEFAULT ''"],
       ["chars", "back_img", "TEXT DEFAULT ''"],
       ["chat", "zone", "TEXT DEFAULT ''"],
-      ["ai_invites", "cost", "INTEGER DEFAULT 0"]
+      ["ai_invites", "cost", "INTEGER DEFAULT 0"],
+      ["ai_invites", "until_ts", "INTEGER DEFAULT 0"]
     ];
     for (const [t, c, d] of add) {
       try { sql.exec("ALTER TABLE " + t + " ADD COLUMN " + c + " " + d); } catch (e) {}
@@ -230,7 +233,7 @@ export class AgitRoom {
     sql.exec("INSERT OR IGNORE INTO bots (id, char, x, y, dir, walking, mode, controlled, ts) VALUES ('haku','haku',860,700,'down',0,'bot',0,0)");
     try { sql.exec("UPDATE bots SET art = char WHERE art = '' OR art IS NULL"); } catch (e) {}
     sql.exec("CREATE TABLE IF NOT EXISTS schema_meta (id INTEGER PRIMARY KEY, v INTEGER)");
-    sql.exec("INSERT OR REPLACE INTO schema_meta (id, v) VALUES (1, 11)");
+    sql.exec("INSERT OR REPLACE INTO schema_meta (id, v) VALUES (1, 12)");
   }
 
   /* 콜드 스타트에서 스키마 만들기가 한도·일시 오류로 실패해도, 살아 있는 인스턴스가
@@ -244,7 +247,7 @@ export class AgitRoom {
   ensureSchema() {
     try {
       const row = this.sql().exec("SELECT v FROM schema_meta WHERE id = 1").toArray()[0];
-      if (!row || (row.v || 0) < 11) this.initSchema();
+      if (!row || (row.v || 0) < 12) this.initSchema();
     } catch (e) {}
   }
 
@@ -618,9 +621,9 @@ export class AgitRoom {
 
   aiLookup(token) {
     const t = String(token || "").trim();
-    const r = t ? this.sql().exec("SELECT token, ai, by, at, day, used, canceled FROM ai_invites WHERE token = ?", t).toArray()[0] : null;
+    const r = t ? this.sql().exec("SELECT token, ai, by, at, day, used, canceled, COALESCE(until_ts,0) AS until_ts FROM ai_invites WHERE token = ?", t).toArray()[0] : null;
     if (!r) return { ok: false, code: "ai_none" };
-    return { ok: true, token: r.token, ai: r.ai, name: (AI_CHARS[r.ai] || {}).name || r.ai, by: r.by, at: r.at, used: r.used, canceled: r.canceled };
+    return { ok: true, token: r.token, ai: r.ai, name: (AI_CHARS[r.ai] || {}).name || r.ai, by: r.by, at: r.at, used: r.used, canceled: r.canceled, until: r.until_ts || 0 };
   }
 
   /* ── 스킬 : 이용자별 권한 ── */
@@ -1195,34 +1198,48 @@ export class AgitRoom {
       const lk = this.aiLookup(m.token);
       if (!lk.ok) return this.send(ws, { t: "ai_err", code: lk.code });
       if (lk.canceled) return this.send(ws, { t: "ai_err", code: "ai_canceled" });
-      if (lk.used) return this.send(ws, { t: "ai_err", code: "ai_used" });
       const now = Date.now();
+      /* 10분 방문이 끝난 뒤에만 사용 완료로 막는다.
+         방문 중에 네트워크가 끊겼거나 다시 들어오는 경우에는 같은 토큰으로 이어 쓴다 */
+      if (lk.used && (!lk.until || now > lk.until)) return this.send(ws, { t: "ai_err", code: "ai_used" });
       if (now < lk.at - 3600000) return this.send(ws, { t: "ai_err", code: "ai_early", at: lk.at, name: lk.name });
       if (now > lk.at + 6 * 3600000) return this.send(ws, { t: "ai_err", code: "ai_late", at: lk.at, name: lk.name });
-      sql.exec("UPDATE ai_invites SET used = 1, visits = visits + 1 WHERE token = ?", lk.token);
+      /* 첫 입장이면 지금부터 10분, 10분 안의 재접속이면 남은 시간 그대로 (연장하지 않음) */
+      const until = lk.used && lk.until > now ? lk.until : now + AI_VISIT_MS;
+      if (lk.used) sql.exec("UPDATE ai_invites SET visits = visits + 1, until_ts = ? WHERE token = ?", until, lk.token);
+      else sql.exec("UPDATE ai_invites SET used = 1, visits = visits + 1, until_ts = ? WHERE token = ?", until, lk.token);
       const sid = crypto.randomUUID();
       const botId = "ai-" + sid;
-      /* 전에 자고 있던 같은 캐릭터가 있으면 그 자리에서 일어나 맞아 준다 (새로 만들지 않음) */
-      const sleepRow = sql.exec(
-        "SELECT id, x, y FROM bots WHERE mode = 'ai' AND COALESCE(sleeping,0) = 1 AND (art = ? OR (COALESCE(art,'') = '' AND char = ?)) ORDER BY ts DESC",
+      /* 같은 AI가 이미 방에 있거나(깨어 있든 자고 있든) 자던 자리가 있으면 그 몸을 그대로 이어받는다 */
+      const prev = sql.exec(
+        "SELECT id, x, y FROM bots WHERE mode = 'ai' AND (art = ? OR (COALESCE(art,'') = '' AND char = ?)) ORDER BY COALESCE(sleeping,0) ASC, ts DESC",
         lk.ai, lk.ai
       ).toArray()[0];
-      const spot = sleepRow ? { x: sleepRow.x, y: sleepRow.y } : this.randomSpot(this.furnList(), 0, 0, 0, 0);
-      if (sleepRow) {
+      const spot = prev ? { x: prev.x, y: prev.y } : this.randomSpot(this.furnList(), 0, 0, 0, 0);
+      if (prev) {
+        /* 옛 연결이 아직 살아 있으면 그 몸은 새 연결이 이어받으므로 옛 소켓은 정리한다 */
+        for (const other of this.ctx.getWebSockets()) {
+          const oa = this.me(other);
+          if (oa && oa.role === "ai" && "ai-" + oa.sid === prev.id) {
+            try { this.send(other, { t: "replaced" }); } catch (e) {}
+            try { other.close(4003, "ai_reconnect"); } catch (e) {}
+          }
+        }
+        this.botLive.delete(prev.id);
         sql.exec(
           "UPDATE bots SET id = ?, char = ?, name = ?, art = ?, x = ?, y = ?, dir = 'down', walking = 0, controlled = 0, owner = ?, cost = 0, ts = ?, tx = 0, ty = 0, next_ts = 0, ai_until = ?, sleeping = 0 WHERE id = ?",
-          botId, lk.ai, lk.name, lk.ai, spot.x, spot.y, sid, now, now + AI_VISIT_MS, sleepRow.id
+          botId, lk.ai, lk.name, lk.ai, spot.x, spot.y, sid, now, until, prev.id
         );
       } else {
         sql.exec(
           "INSERT INTO bots (id, char, name, art, x, y, dir, walking, mode, controlled, owner, cost, ts, tx, ty, next_ts, ai_until, sleeping) VALUES (?,?,?,?,?,?,?,0,'ai',0,?,0,?,0,0,0,?,0)",
-          botId, lk.ai, lk.name, lk.ai, spot.x, spot.y, "down", sid, now, now + AI_VISIT_MS
+          botId, lk.ai, lk.name, lk.ai, spot.x, spot.y, "down", sid, now, until
         );
       }
       this.attach(ws, lk.name, sid, "ai");
       const prof = { kind: "spr", spr: lk.ai, facing: "right", role: "ai" };
       const payload = this.welcomePayload(lk.name, prof, spot.x, spot.y, "ai", false, ws);
-      payload.ai = { name: lk.name, ai: lk.ai, until: now + AI_VISIT_MS, token: lk.token, at: lk.at };
+      payload.ai = { name: lk.name, ai: lk.ai, until, token: lk.token, at: lk.at };
       payload.bots = (payload.bots || []).filter((b) => b.id !== botId);
       this.send(ws, payload);
       this.syncBots();
