@@ -95,7 +95,7 @@ const FURN_SOLID = { cushion: [70, 30], table: [150, 40], plant: [44, 26], shelf
 const OUT = { minX: 70, maxX: 4570, minY: 924, maxY: 2436, W: 4640, H: 2520 };
 const OUT_RIVER = { y0: 900, y1: 1520 };
 const OUT_BRIDGE = { x0: 1980, x1: 2940 };
-const OUT_SAFE = { cx: 2320, cy: 2080, r: 430 };   /* 원형 안전 구역 */
+const OUT_SAFE = { cx: 2320, cy: 2020, r: 410 };   /* 원형 안전 구역 */
 const OUT_BOSS = { x: 3560, y: 1800 };             /* 중간 보스 자리 */
 const OUT_ENTRY = { x: 2320, y: 2280 };            /* 바깥으로 나왔을 때 서는 자리 (다실 입구 문 앞) */
 /* 바깥에서 걸을 수 없는 자리 — 클라이언트 map.js 의 buildOutside solids 와 같은 값 */
@@ -115,7 +115,7 @@ const OUT_SOLIDS = (() => {
   a.push({ x: 0, y: OUT_RIVER.y0, w: OUT_BRIDGE.x0, h: OUT_RIVER.y1 - OUT_RIVER.y0 });
   a.push({ x: OUT_BRIDGE.x1, y: OUT_RIVER.y0, w: 4640 - OUT_BRIDGE.x1, h: OUT_RIVER.y1 - OUT_RIVER.y0 });
   /* 노점 */
-  for (const [sx, sy] of [[440, 1980], [1420, 2070], [3640, 1960], [4300, 2080], [2680, 2400], [900, 2400]]) {
+  for (const [sx, sy] of [[440, 1980], [1420, 2070], [3640, 1960], [4300, 2080], [3080, 2410], [900, 2400]]) {
     a.push({ x: sx - 108, y: sy - 104, w: 216, h: 36 });
   }
   /* 돌초롱 */
