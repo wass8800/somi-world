@@ -1044,6 +1044,8 @@ export class AgitRoom {
         const wantSomi = m.claimSomi === 1;
         /* 첫 주인공 가입 : 닉네임은 자유롭게 정하고, 초대장 없이 role='somi' 를 준다 */
         if (wantSomi && isSomi) return this.send(ws, { t: "err", code: "somi_taken" });
+        /* 주인공도 '하쿠' 라는 이름은 쓸 수 없다 (관리자 계정과 섞이지 않게) */
+        if (wantSomi && nick === "하쿠") return this.send(ws, { t: "err", code: "taken" });
         if (!wantSomi && nick === "하쿠" && pw !== "7706") return this.send(ws, { t: "err", code: "pw" });
         const prof = m.prof && typeof m.prof === "object" ? m.prof : null;
         if (!prof) return this.send(ws, { t: "err", code: "form" });
