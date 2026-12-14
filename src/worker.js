@@ -21,7 +21,7 @@ const BOT_LINES = {
   gunppang: ['건빵이 왔어요!', '같이 놀자~', '냠냠, 별사탕 냄새가 나!' ]
 };
 /* 그릴 수 있는 그림(스프라이트) 크기 */
-const ARTS = { haku: 202, chihiro: 182, lin: 206, noface: 212, soot: 82, girl1: 196, girl2: 196, boy1: 196, boy2: 196, asrarada: 196, gunppang: 196, dalgu: 112, koko: 92, fubao: 150, chiikawa: 100, hachiware: 100, usagi: 106 };
+const ARTS = { haku: 202, chihiro: 182, lin: 206, noface: 212, soot: 82, girl1: 196, girl2: 196, boy1: 196, boy2: 196, asrarada: 196, gunppang: 196, dalgu: 86, koko: 78, fubao: 150, chiikawa: 104, hachiware: 104, usagi: 118 };
 const ART_NAME = { haku: '하쿠', chihiro: '치히로', lin: '린', noface: '가오나시', soot: '숯검댕이', girl1: '소녀', girl2: '소녀2', boy1: '소년', boy2: '소년2', asrarada: '아스라다', gunppang: '건빵이', dalgu: '달구', koko: '코코', fubao: '푸바오', chiikawa: '치이카와', hachiware: '하치와레', usagi: '우사기' };
 /* AI 전용 방문 캐릭터 */
 const AI_CHARS = { asrarada: { name: '아스라다', desc: '하늘색 ㅁ 피클' }, gunppang: { name: '건빵이', desc: '보들보들 크림 친구' } };
@@ -844,11 +844,95 @@ export class AgitRoom {
   botState(b) {
     let st = this.botLive.get(b.id);
     if (!st) {
-      st = { x: b.x, y: b.y, dir: b.dir || "down", walking: !!b.walking, tx: b.tx || 0, ty: b.ty || 0, next: b.next_ts || 0 };
+      const now = Date.now();
+      /* 캐릭터마다 다른 시계로 출발한다 — 모두 같은 박자로 걷고 멈추지 않게 */
+      st = {
+        x: b.x, y: b.y, dir: b.dir || "down", walking: !!b.walking,
+        tx: b.x, ty: b.y,
+        nextAt: now + 300 + Math.random() * 3200,  /* 첫 출발 시점을 캐릭터마다 흩뜨린다 */
+        nextTarget: null,
+        stride: "rest",
+        legEndAt: 0
+      };
       this.botLive.set(b.id, st);
     }
     return st;
   }
+
+  /* 두 지점 사이가 가구·벽에 막히지 않는지 (직선 통로 검사) */
+  pathFree(x0, y0, x1, y1, furn) {
+    const d = Math.hypot(x1 - x0, y1 - y0);
+    const n = Math.max(1, Math.ceil(d / 22));
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      if (!this.freeSpot(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, furn)) return false;
+    }
+    return true;
+  }
+
+  /* 다실 전역에서 걸을 수 있는 목표 지점 고르기
+     far  : 방 끝까지 시원하게 걷는 장거리 순찰 (130~260px)
+     short: 몇 걸음만 옮기는 짧은 이동 (25~60px) */
+  legTarget(st, furn, want, host) {
+    for (let i = 0; i < 24; i++) {
+      let ang, dd = want;
+      if (host && i < 12) {
+        const base = Math.atan2(host.y - st.y, host.x - st.x);
+        ang = base + (Math.random() - 0.5) * 0.9;
+        const hd = Math.hypot(host.x - st.x, host.y - st.y);
+        dd = Math.min(dd, Math.max(70, hd - 60 - Math.random() * 70));
+      } else {
+        ang = Math.random() * Math.PI * 2;
+      }
+      const ex = Math.max(WORLD.minX + 34, Math.min(WORLD.maxX - 34, st.x + Math.cos(ang) * dd));
+      const ey = Math.max(WORLD.minY + 26, Math.min(WORLD.maxY - 18, st.y + Math.sin(ang) * dd * 0.95));
+      if (Math.hypot(ex - st.x, ey - st.y) < 18) continue;
+      if (!this.pathFree(st.x, st.y, ex, ey, furn)) continue;
+      return { x: ex, y: ey };
+    }
+    return null;
+  }
+  /* 다음 걸음을 미리 예약한다 — 알람 주기와 상관없이 캐릭터마다 다른 시각에 출발
+     (걸음 목적지와 지연(dl)을 함께 보내 클라이언트가 그 시각에 스스로 걷기 시작한다) */
+  scheduleNext(b, st, furn, host, speed, now, delay) {
+    const r = Math.random();
+    const mode = r < 0.30 ? "short" : r < 0.46 ? "gaze" : "far";
+    if (mode === "gaze") {
+      /* 오래 서서 구경하기 */
+      st.stride = "rest";
+      st.nextTarget = null;
+      st.nextAt = now + delay + 3000 + Math.random() * 6000;
+      return;
+    }
+    const want = mode === "far" ? 130 + Math.random() * 110 : 25 + Math.random() * 35;
+    const near = mode === "far" && host && Math.random() < 0.35 ? host : null;
+    const p = this.legTarget(st, furn, want, near);
+    if (!p) {
+      st.stride = "rest";
+      st.nextTarget = null;
+      st.nextAt = now + delay + 900 + Math.random() * 1100;
+      return;
+    }
+    st.stride = mode;
+    st.nextTarget = p;
+    st.nextAt = now + delay;
+    st.dir = Math.abs(p.x - st.x) > Math.abs(p.y - st.y) ? (p.x < st.x ? "left" : "right") : (p.y < st.y ? "up" : "down");
+    this.sendBot(b.id, { t: "bot_move", id: b.id, x: st.x, y: st.y, d: st.dir, w: 0,
+                         gx: p.x, gy: p.y, dl: Math.max(0, Math.round(st.nextAt - now)) });
+    if (Math.random() < 0.1) {
+      let txt;
+      if ((b.art || b.char) === "haku" && b.mode !== "ai") {
+        const i = this.hakuTipIdx() % HAKU_TIPS.length;
+        this.hakuTipSet(i + 1);
+        txt = HAKU_TIPS[i];
+      } else {
+        const lines = BOT_LINES[b.art || b.char] || ["…"];
+        txt = lines[Math.floor(Math.random() * lines.length)];
+      }
+      this.sendBot(b.id, { t: "bot_say", id: b.id, txt });
+    }
+  }
+
 
   moveBots(furn) {
     const humans = this.sql()
@@ -857,6 +941,9 @@ export class AgitRoom {
       .toArray();
     const list = this.sql().exec("SELECT id, art, char, x, y, dir, walking, controlled, mode, owner, tx, ty, next_ts, COALESCE(sleeping,0) AS sleeping FROM bots").toArray();
     const now = Date.now();
+    /* 지난 틱과의 시간 차 — 서버도 클라이언트와 같은 속도로 걸어가기 위해 */
+    const botDt = Math.min(4, Math.max(0.4, (now - (this._botTick || now - 3000)) / 1000));
+    this._botTick = now;
     for (const b of list) {
       if (b.controlled) continue;
       if (b.sleeping) continue; /* 잠든 캐릭터는 움직이지 않는다 */
@@ -888,50 +975,46 @@ export class AgitRoom {
         continue;
       }
       const host = humans.length ? humans[Math.floor(Math.random() * humans.length)] : null;
-      const reached = st.tx && Math.hypot(st.tx - st.x, st.ty - st.y) < 24;
-      if (!st.tx || reached || now > st.next) {
-        let p;
-        if (host && Math.random() < 0.34) p = this.randomSpot(furn, host.x, host.y, 140, 250);
-        else p = this.randomSpot(furn, 0, 0, 0, 0);
-        st.tx = p.x; st.ty = p.y;
-        const pause = reached ? 4200 + Math.random() * 7000 : 1400 + Math.random() * 2600;
-        st.next = now + pause;
-      }
-      const dx = st.tx - st.x, dy = st.ty - st.y;
-      const d = Math.hypot(dx, dy);
-      if (d < 4) {
-        if (st.walking) {
-          st.walking = false;
+      const speed = art === "soot" ? 54 : art === "noface" ? 26 : 44;
+      const dt = botDt;
+      /* 걷는 중 : 서버도 같은 속도로 전진 (클라이언트는 목적지까지 이어서 걷는다) */
+      if (st.walking) {
+        const dx = st.tx - st.x, dy = st.ty - st.y, d = Math.hypot(dx, dy);
+        if (now >= st.legEndAt || d < 3) {
+          st.x = st.tx; st.y = st.ty; st.walking = false;
           this.sendBot(b.id, { t: "bot_move", id: b.id, x: st.x, y: st.y, d: st.dir, w: 0 });
+          /* 도착 : 잠깐 쉬었다가(장거리는 짧게, 단거리는 길게) 다음 걸음을 예약 */
+          const rest = st.stride === "far" ? 1200 + Math.random() * 2600 : 3200 + Math.random() * 5800;
+          this.scheduleNext(b, st, furn, host, speed, now, rest);
+        } else {
+          const step = Math.min(d, speed * dt);
+          const nx = st.x + dx / d * step, ny = st.y + dy / d * step;
+          if (this.freeSpot(nx, ny, furn)) {
+            st.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? "left" : "right") : (dy < 0 ? "up" : "down");
+            st.x = nx; st.y = ny;
+          } else {
+            /* 막히면 이번 걸음은 접고 잠깐 뒤 새 목표 */
+            st.walking = false;
+            this.scheduleNext(b, st, furn, host, speed, now, 420 + Math.random() * 700);
+            this.sendBot(b.id, { t: "bot_move", id: b.id, x: st.x, y: st.y, d: st.dir, w: 0 });
+          }
         }
         continue;
       }
-      /* 한 번에 너무 많이 움직이지 않는다 (클라이언트가 이어서 걷는다) */
-      const stepLen = Math.min(d, art === "soot" ? 50 : art === "noface" ? 34 : 62);
-      let nx = st.x + dx / d * stepLen, ny = st.y + dy / d * stepLen;
-      if (!this.freeSpot(nx, ny, furn)) {
-        if (this.freeSpot(nx, st.y, furn)) ny = st.y;
-        else if (this.freeSpot(st.x, ny, furn)) nx = st.x;
-        else { st.tx = 0; st.ty = 0; st.next = 0; continue; }
+      /* 아직 내 출발 시각 전 (캐릭터마다 박자가 다르다) */
+      if (st.nextAt && now < st.nextAt) continue;
+      /* 구경이 끝났거나 아직 계획이 없다 : 다음 행동을 잡는다 */
+      if (!st.nextTarget) {
+        this.scheduleNext(b, st, furn, host, speed, now, 200 + Math.random() * 900);
+        continue;
       }
-      nx = Math.max(WORLD.minX + 20, Math.min(WORLD.maxX - 20, nx));
-      ny = Math.max(WORLD.minY + 10, Math.min(WORLD.maxY - 6, ny));
-      const dir = Math.abs(nx - st.x) > Math.abs(ny - st.y) ? (nx < st.x ? "left" : "right") : (ny < st.y ? "up" : "down");
-      st.x = nx; st.y = ny; st.dir = dir; st.walking = true;
-      this.sendBot(b.id, { t: "bot_move", id: b.id, x: nx, y: ny, d: dir, w: 1 });
-      if (Math.random() < 0.1) {
-        let txt;
-        if (art === "haku" && b.mode !== "ai") {
-          /* 하쿠는 다실을 돌며 이용 방법·규칙·팁을 1번부터 차례대로(순환) 알려 준다 */
-          const i = this.hakuTipIdx() % HAKU_TIPS.length;
-          this.hakuTipSet(i + 1);
-          txt = HAKU_TIPS[i];
-        } else {
-          const lines = BOT_LINES[art] || ["…"];
-          txt = lines[Math.floor(Math.random() * lines.length)];
-        }
-        this.sendBot(b.id, { t: "bot_say", id: b.id, txt });
-      }
+      /* 예약한 걸음 출발 */
+      st.tx = st.nextTarget.x; st.ty = st.nextTarget.y;
+      st.nextTarget = null;
+      st.walking = true;
+      st.legEndAt = Math.max(now, st.nextAt) + Math.hypot(st.tx - st.x, st.ty - st.y) / speed * 1000;
+      /* 출발 알림 : 목적지는 이미 예약 메시지로 갔으므로 위치를 되돌리지 않는다 */
+      this.sendBot(b.id, { t: "bot_move", id: b.id, x: st.x, y: st.y, d: st.dir, w: 1, gx: st.tx, gy: st.ty, dl: 0 });
     }
   }
 

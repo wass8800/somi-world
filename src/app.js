@@ -496,9 +496,17 @@ function onMsg(m) {
     case 'bot_move': {
       const b = S.bots.get(m.id);
       if (!b) break;
-      b.tx = m.x; b.ty = m.y; b.dir = m.d || b.dir; b.walking = !!m.w;
-      const d = dist(b.rx, b.ry, m.x, m.y);
-      if (d > 260) { b.rx = m.x; b.ry = m.y; }
+      /* 예약된 걸음 : dl(ms) 뒤에 그 목적지로 스스로 출발한다
+         (서버 알람 박자와 상관없이 캐릭터마다 다른 시각에 걷기 시작) */
+      if (typeof m.gx === 'number' && typeof m.gy === 'number' && m.dl > 40) {
+        b.queue = { gx: m.gx, gy: m.gy, at: performance.now() + m.dl, dir: m.d || b.dir };
+        break;
+      }
+      b.queue = null;
+      const gx = typeof m.gx === 'number' ? m.gx : m.x;
+      const gy = typeof m.gy === 'number' ? m.gy : m.y;
+      b.tx = gx; b.ty = gy; b.dir = m.d || b.dir; b.walking = !!m.w;
+      if (dist(b.rx, b.ry, gx, gy) > 300) { b.rx = gx; b.ry = gy; }
       break;
     }
     case 'bot_say': {
@@ -1082,7 +1090,17 @@ function update(dt, now) {
 function updateBots(dt, now) {
   for (const b of S.bots.values()) {
     if (b.controlled) continue;
-    if (b.sleeping) { b.walking = false; continue; }
+    if (b.sleeping) { b.walking = false; b.queue = null; continue; }
+    /* 예약된 걸음 : 출발 시각이 되면 그 때 걷기 시작한다 */
+    if (b.queue) {
+      if (now >= b.queue.at) {
+        b.tx = b.queue.gx; b.ty = b.queue.gy; b.dir = b.queue.dir || b.dir;
+        b.queue = null;
+      } else {
+        b.walking = false;
+        continue;
+      }
+    }
     const dx = b.tx - b.rx, dy = b.ty - b.ry;
     const d = Math.hypot(dx, dy);
     const sp = b.char === 'soot' ? 54 : b.char === 'noface' ? 26 : 44;
@@ -4442,7 +4460,7 @@ function drawOutFx(now) {
   }
   /* 무적 시간 동안 옅게 붉은 기운 */
   if (now < S.outInv) {
-    const a = 0.10 * ((S.outInv - now) / 1500);
+    const a = Math.min(0.10, 0.10 * ((S.outInv - now) / 1500));   /* 무적이 길어져도 화면이 새빨개지지 않게 */
     g2.fillStyle = 'rgba(190,40,28,' + a.toFixed(3) + ')';
     g2.fillRect(0, 0, VW, VH);
   }
@@ -4542,36 +4560,98 @@ function drawOutStar(st, now) {
    · 모두 바닥을 걸어 다니는 지상 몬스터 (공중으로 뜨지 않는다)
    · 벽·물·난간을 만나면 멈추지 않고 비켜서 돌아간다
    · 입구 앞 안전 구역(결계)에는 절대 들어오지 않는다 */
+/* ── 바깥 필드 4대 권역 (서쪽 강변 · 중앙 다리 · 동쪽 상점가 · 남쪽 거리) ──
+   요괴는 각자 자기 권역만 순찰하고, 이용자를 발견했을 때만 권역을 넘어 쫓아온다.
+   경계는 OMAP.solids·OUTWORLD 를 보고 걷는 땅이 넉넉한 곳으로 맞췄다. */
+const YOKAI_ZONES = [
+  { x0: 80,   x1: 860,  y0: 760,  y1: 1120 },   /* 0 서쪽 강변 */
+  { x0: 880,  x1: 1440, y0: 470,  y1: 1010 },   /* 1 중앙 다리·다리 앞 (안전 구역 제외) */
+  { x0: 1460, x1: 2240, y0: 740,  y1: 1100 },   /* 2 동쪽 상점가 */
+  { x0: 300,  x1: 2000, y0: 1020, y1: 1180 }    /* 3 남쪽 하단 거리 */
+];
+/* 권역마다 실제로 걸을 수 있는 좌표 목록 (처음 한 번만 계산) */
+function yokaiZoneSpots(zi) {
+  const z = YOKAI_ZONES[((zi % YOKAI_ZONES.length) + YOKAI_ZONES.length) % YOKAI_ZONES.length];
+  if (z.spots) return z.spots;
+  const arr = [];
+  for (let x = z.x0; x <= z.x1; x += 32) {
+    for (let y = z.y0; y <= z.y1; y += 32) {
+      if (walkableR(x, y, 15) && !inSafeZone(x, y)) arr.push([x, y]);
+    }
+  }
+  z.spots = arr;
+  return arr;
+}
+
 function spawnYokai() {
   S.yokai = [];
-  /* 요괴는 걸을 수 있는 땅(아래 돌길)에서만 시작한다 (물 위·막힌 곳에서 시작하지 않게) */
-  const pts = [[320, 980], [1360, 880], [1700, 1000], [2050, 780], [820, 1060]];
+  const used = new Set();
+  /* 4개 권역에서 각각 무작위 걷기 가능 지점 1개씩 — 골고루 분산 배치
+     (모두 퇴장했다 다시 들어오면 매번 새로 뽑는다) */
   for (let i = 0; i < 4; i++) {
-    const p = pts[i];
-    S.yokai.push({ x: p[0], y: p[1], rx: p[0], ry: p[1], tx: p[0], ty: p[1], dir: 'down', walking: false, chase: false, next: 0, alert: 0, seed: i + 1, step: Math.random() * 6, stuck: 0, side: i % 2 ? 1 : -1 });
+    const spots = yokaiZoneSpots(i);
+    let p = null;
+    for (let k = 0; k < 40 && spots.length; k++) {
+      const c = spots[Math.floor(Math.random() * spots.length)];
+      const key = c[0] + ':' + c[1];
+      if (used.has(key)) continue;
+      used.add(key); p = c; break;
+    }
+    if (!p && spots.length) p = spots[Math.floor(Math.random() * spots.length)];
+    if (!p) p = [OUT_SPAWN.x, OUT_SPAWN.y + 90];
+    S.yokai.push({ x: p[0], y: p[1], rx: p[0], ry: p[1], tx: p[0], ty: p[1], zoneIdx: i,
+      dir: 'down', walking: false, chase: false, next: 0, alert: 0, seed: i + 1,
+      step: Math.random() * 6, stuck: 0, side: i % 2 ? 1 : -1 });
   }
 }
-const YOKAI_DETECT = 380;   /* 요괴가 [!] 를 띄우고 추격을 시작하는 거리 (멀리서도 알아챈다) */
+const YOKAI_DETECT = 520;    /* 요괴가 [!] 를 띄우고 추격을 시작하는 거리 */
+const YOKAI_LOSE = 700;      /* 추격을 포기하는 거리 (520 + 180) */
+const YOKAI_GAP = 90;        /* 요괴끼리 서로 유지하는 간격 */
 function yokaiSpot(){ return OUT_SPAWN; }
 function yokaiPickTarget(y, now) {
-  const CW = OUTWORLD;
-  for (let i = 0; i < 20; i++) {
-    const nx = clamp(CW.minX + 50 + Math.random() * (CW.W - 140), CW.minX + 50, CW.maxX - 50);
-    const ny = clamp(CW.minY + 70 + Math.random() * (CW.H - CW.minY - 150), CW.minY + 70, CW.maxY - 40);
-    if (walkableR(nx, ny, 15) && !inSafeZone(nx, ny)) { y.tx = nx; y.ty = ny; y.next = now + 2600 + Math.random() * 3000; return; }
+  const spots = yokaiZoneSpots(y.zoneIdx);
+  /* 1) 자기 권역 안에서 충분히 떨어진 곳 — 최대 80번 시도 */
+  for (let i = 0; i < 80 && spots.length; i++) {
+    const c = spots[Math.floor(Math.random() * spots.length)];
+    if (Math.hypot(c[0] - y.x, c[1] - y.y) < 55) continue;
+    y.tx = c[0]; y.ty = c[1];
+    y.next = now + 2800 + Math.random() * 3400;
+    return;
   }
-  y.next = now + 2200;
+  /* 2) 가까운 곳이라도 자기 권역 안이면 좋다 */
+  if (spots.length) {
+    const c = spots[Math.floor(Math.random() * spots.length)];
+    y.tx = c[0]; y.ty = c[1];
+    y.next = now + 2400 + Math.random() * 2000;
+    return;
+  }
+  /* 3) 그래도 없으면 모든 권역에서 걸을 수 있는 좌표로 */
+  for (let z = 0; z < YOKAI_ZONES.length; z++) {
+    const s2 = yokaiZoneSpots(z);
+    if (!s2.length) continue;
+    const c = s2[Math.floor(Math.random() * s2.length)];
+    y.tx = c[0]; y.ty = c[1];
+    y.next = now + 2000;
+    return;
+  }
+  y.tx = y.x; y.ty = y.y;
+  y.next = now + 900;
 }
 function updateYokai(dt, now) {
   if (!S.me) return;
   for (const y of S.yokai) {
+    if (y.zoneIdx === undefined) y.zoneIdx = 0;
     const d = dist(S.me.x, S.me.y, y.x, y.y);
     const meSafe = inSafeZone(S.me.x, S.me.y);
     if (!y.chase && d < YOKAI_DETECT && !meSafe) {
       y.chase = true;
-      y.alert = now + 1400;
+      y.alert = now + 1700;
       SFX.pop();
-    } else if (y.chase && (d > YOKAI_DETECT + 150 || meSafe)) y.chase = false;
+    } else if (y.chase && (d > YOKAI_LOSE || meSafe)) {
+      /* 추격이 끝나면 곧바로 자기 담당 권역으로 돌아간다 */
+      y.chase = false;
+      yokaiPickTarget(y, now);
+    }
     /* 몬스터가 안전 구역 안으로 들어오면 즉시 밖으로 민다 */
     if (inSafeZone(y.x, y.y)) {
       const SZ = OMAP.safe;
@@ -4584,42 +4664,62 @@ function updateYokai(dt, now) {
     let tx = y.tx, ty = y.ty;
     const sp = y.chase ? 42 : 21;          /* 더 느리게 (지상 보행) */
     if (y.chase) {
-      /* 안전 구역 경계는 넘지 않는다 */
       tx = S.me.x; ty = S.me.y;
-    } else if (now > y.next || (Math.abs(y.tx - y.x) < 6 && Math.abs(y.ty - y.y) < 6)) {
+    } else if (now > y.next || Math.hypot(y.tx - y.x, y.ty - y.y) < 8) {
       yokaiPickTarget(y, now);
       tx = y.tx; ty = y.ty;
+    }
+    /* 요괴끼리 약 90px 간격 : 딱딱한 충돌 대신 부드러운 회피 벡터 */
+    let sepX = 0, sepY = 0;
+    for (const o of S.yokai) {
+      if (o === y) continue;
+      const ox = y.x - o.x, oy = y.y - o.y;
+      const od = Math.hypot(ox, oy);
+      if (od > 0.01 && od < YOKAI_GAP) {
+        const wgt = (YOKAI_GAP - od) / YOKAI_GAP;
+        sepX += ox / od * wgt;
+        sepY += oy / od * wgt;
+      }
     }
     let dx = tx - y.x, dy = ty - y.y;
     let dd = Math.hypot(dx, dy);
     if (dd > 1) {
       const step = Math.min(dd, sp * dt);
-      let nx = y.x + dx / dd * step, ny = y.y + dy / dd * step;
+      let ux = dx / dd, uy = dy / dd;
+      const sm = Math.hypot(sepX, sepY);
+      if (sm > 0.02) {
+        /* 회피 벡터를 이동 벡터에 부드럽게 합성 (몰려와도 한 점에 뭉치지 않는다) */
+        const k = Math.min(1.2, sm) * 1.1;
+        ux += (sepX / sm) * k;
+        uy += (sepY / sm) * k;
+        const un = Math.hypot(ux, uy) || 1;
+        ux /= un; uy /= un;
+      }
+      let nx = y.x + ux * step, ny = y.y + uy * step;
       if (!walkableR(nx, ny, 15) || inSafeZone(nx, ny)) {
-        /* 장애물을 만나면 : 가로/세로로 비켜서 돌아간다 */
-        const opts = [[nx, y.y], [y.x, ny]];
-        /* 비켜설 방향(수직)도 함께 시도한다 */
-        const px2 = -dy / dd, py2 = dx / dd;
-        opts.push([y.x + px2 * step * y.side, y.y + py2 * step * y.side]);
-        opts.push([y.x - px2 * step * y.side, y.y - py2 * step * y.side]);
+        /* 장애물을 만나면 : 가로/세로/수직으로 비켜서 돌아간다 */
+        const px2 = -uy, py2 = ux;
+        const opts = [[nx, ny], [nx, y.y], [y.x, ny],
+                      [y.x + px2 * step * y.side, y.y + py2 * step * y.side],
+                      [y.x - px2 * step * y.side, y.y - py2 * step * y.side]];
         let moved = false;
         for (const [ox, oy] of opts) {
           if (walkableR(ox, oy, 15) && !inSafeZone(ox, oy)) { nx = ox; ny = oy; moved = true; break; }
         }
         if (!moved) {
-          /* 완전히 막혔다 : 반대쪽으로 새 목표를 잡는다 */
+          /* 완전히 막혔다 : 제자리에 서 있지 않고 즉시 새 목표를 잡는다 */
           y.stuck++;
           y.side = -y.side;
           yokaiPickTarget(y, now);
-          y.chase = false;
           y.walking = false;
           continue;
-        } else if (y.stuck < 3) {
-          y.stuck++;
         }
+        y.stuck++;
       } else {
         y.stuck = 0;
       }
+      /* 여러 번 막혔으면 목표를 새로 (한 곳에 갇히지 않게) */
+      if (y.stuck > 6 && !y.chase) { y.stuck = 0; yokaiPickTarget(y, now); }
       y.x = nx; y.y = ny;
       y.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
       y.walking = true;
@@ -4628,6 +4728,22 @@ function updateYokai(dt, now) {
     y.rx += (y.x - y.rx) * Math.min(1, dt * 10);
     y.ry += (y.y - y.ry) * Math.min(1, dt * 10);
     if (S.role !== 'haku' && now > S.outInv && !meSafe && dist(S.me.x, S.me.y, y.x, y.y) < 26) outHit(y);
+  }
+  /* 요괴끼리 너무 붙으면 한 프레임에 조금씩만 밀어 간격을 지킨다 (끼임 없는 부드러운 간격 유지) */
+  const keep = YOKAI_GAP * 0.9;
+  for (let i = 0; i < S.yokai.length; i++) {
+    for (let j = i + 1; j < S.yokai.length; j++) {
+      const a = S.yokai[i], b2 = S.yokai[j];
+      const ox = b2.x - a.x, oy = b2.y - a.y;
+      const od = Math.hypot(ox, oy) || 0.01;
+      if (od >= keep) continue;
+      const push = Math.min((keep - od) * 0.5, 110 * dt);
+      const ux2 = ox / od, uy2 = oy / od;
+      const ax = a.x - ux2 * push, ay = a.y - uy2 * push;
+      const bx2 = b2.x + ux2 * push, by2 = b2.y + uy2 * push;
+      if (walkableR(ax, ay, 15) && !inSafeZone(ax, ay)) { a.x = ax; a.y = ay; }
+      if (walkableR(bx2, by2, 15) && !inSafeZone(bx2, by2)) { b2.x = bx2; b2.y = by2; }
+    }
   }
 }
 function drawYokai(y, now) {
@@ -4758,23 +4874,43 @@ function drawYokai(y, now) {
   }
 
   g2.restore();
-  /* ── [!] : 나를 발견했다 ── */
+  /* ── [!] : 나를 발견했다 — 붉은 충격파 링 + 초대형 빨간 느낌표 ── */
   if (y.alert > now) {
-    const a = clamp((y.alert - now) / 400, 0, 1);
-    const by = py - H - 10 - bob - Math.sin(now / 160) * 3;
+    const left = Math.max(0, y.alert - now);
+    const age = 1700 - left;
+    const a = clamp(left / 420, 0, 1);                       /* 끝물엔 옅어진다 */
+    const pop = age < 200 ? 0.35 + 0.65 * (age / 200) : 1;   /* 팡 튀어오르는 바운스 */
+    const wob = 1 + Math.sin(Math.min(1, age / 320) * Math.PI) * 0.42 * Math.exp(-age / 620);
+    const sc = pop * wob;
+    const bx = px;
+    const by = py - H - 26 - bob - Math.sin(now / 150) * 3;
+    const fs = 56 * K * sc;
     g2.save();
-    g2.globalAlpha = 0.35 + 0.65 * a;
-    g2.fillStyle = 'rgba(255,236,220,.92)';
-    g2.beginPath();
-    g2.ellipse(px, by - 10 * K, 11 * K, 11 * K, 0, 0, 7);
-    g2.fill();
-    g2.fillStyle = '#d8321f';
-    g2.font = '900 ' + (17 * K).toFixed(1) + 'px sans-serif';
+    g2.globalAlpha = 0.5 + 0.5 * a;
+    /* 붉은 발광 충격파 링 */
+    const ringT = Math.min(1, age / 560);
+    if (ringT < 1) {
+      const rr = (26 + 78 * ringT) * K;
+      g2.strokeStyle = 'rgba(255,58,32,' + (0.85 * (1 - ringT)).toFixed(3) + ')';
+      g2.lineWidth = Math.max(2, (7 - 4 * ringT) * K);
+      g2.beginPath(); g2.arc(px, py - H * 0.52 - bob, rr, 0, 7); g2.stroke();
+      g2.strokeStyle = 'rgba(255,186,120,' + (0.5 * (1 - ringT)).toFixed(3) + ')';
+      g2.lineWidth = Math.max(1, 2.2 * K);
+      g2.beginPath(); g2.arc(px, py - H * 0.52 - bob, rr * 0.66, 0, 7); g2.stroke();
+    }
+    /* 짙은 테두리 + 강한 붉은 글로우의 초대형 볼드 ! */
     g2.textAlign = 'center';
     g2.textBaseline = 'middle';
-    g2.fillText('!', px, by - 10 * K + 1);
-    g2.textBaseline = 'alphabetic';
-    g2.textAlign = 'left';
+    g2.lineJoin = 'round';
+    g2.font = '900 ' + fs.toFixed(1) + 'px "Arial Black","Noto Sans KR",sans-serif';
+    g2.shadowColor = 'rgba(255,26,8,.95)';
+    g2.shadowBlur = 26 * K;
+    g2.lineWidth = Math.max(3.2, 7 * K);
+    g2.strokeStyle = 'rgba(52,4,0,.95)';
+    g2.strokeText('!', bx, by);
+    g2.shadowBlur = 0;
+    g2.fillStyle = '#ff2a10';
+    g2.fillText('!', bx, by);
     g2.restore();
   }
 }
