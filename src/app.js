@@ -608,8 +608,29 @@ function onMsg(m) {
     case 'furn': {
       S.furn = m.list || [];
       if (S.sel) { const f = S.furn.find((x) => x.id === S.sel); if (!f) S.sel = null; }
+      /* v23 : 다실에 크리스마스 트리가 놓였으면 처음 한 번 반겨 준다 */
+      if ((m.list || []).some((f) => f.type === 'xmas_tree') && !S.xmasSeen) {
+        S.xmasSeen = true;
+        try { localStorage.setItem('somi.xmas', '1'); } catch (e) {}
+        toast('🎄 다실에 반짝이는 크리스마스 트리가 놓였어요!');
+        if (SFX && SFX.chime) SFX.chime();
+      }
       break;
     }
+    /* v23 : 크리스마스 트리 선물 */
+    case 'furn_gift':
+      if (!S.me || m.to !== S.me.nick) {
+        toast('🎁 ' + (m.from || '하쿠') + '님이 ' + (m.to || '친구') + '님에게 🎄 크리스마스 트리를 선물했어요');
+      }
+      break;
+    case 'furn_gift_ok':
+      toast('🎄 ' + (m.to || '친구') + '님에게 크리스마스 트리를 선물했어요!');
+      if (SFX && SFX.chime) SFX.chime();
+      break;
+    case 'furn_gift_in':
+      toast('🎁 ' + (m.from || '하쿠') + '님이 🎄 크리스마스 트리를 선물했어요!');
+      if (SFX && SFX.chime) SFX.chime();
+      break;
     case 'bgm':
       S.bgmVer = m.v;
       BGM.loadCustom(m.v);
@@ -1184,6 +1205,20 @@ canvas.addEventListener('pointerdown', (e) => {
     /* v16 : 방석을 터치하면 앉는다 */
     const furn = hitFurn(p.x, p.y);
     if (furn && furn.type === 'cushion') { seatMe(furn); return; }
+    /* v23 : 크리스마스 트리를 터치하면 전구가 반짝이고 따뜻한 한마디 */
+    if (furn && furn.type === 'xmas_tree') {
+      xmasTapFx(furn.id);
+      const TREE_SAY = [
+        '🎄 전구가 반짝반짝 — 메리 크리스마스!',
+        '🎄 꼭대기 별이 환하게 빛나고 있어요',
+        '🎄 따뜻한 다실에 크리스마스가 찾아왔어요',
+        '🎄 이솜이의 소원이 별빛에 담겼어요',
+        '🎄 오너먼트 전구가 짱짱 울려요'
+      ];
+      toast(TREE_SAY[Math.floor(Math.random() * TREE_SAY.length)]);
+      if (SFX && SFX.chime) SFX.chime();
+      return;
+    }
   }
   /* 창밖 바다기차 터치 (한 편에 한 번만) — 어떤 창문을 터치해도 된다 */
   if (S.train && !S.train.tapped) {
@@ -1739,6 +1774,11 @@ function draw(now) {
         g2.restore();
       }
       FD.draw(g2, (f.rot | 0) % 4);
+      /* v23 : 크리스마스 트리를 터치하면 잠깐 반짝인다 */
+      if (f.type === 'xmas_tree') {
+        const k = xmasTapK(f.id);
+        if (k >= 0) drawXmasTapBurst(g2, FW, FH, k);
+      }
       /* 꾸미기 모드 : 옮길 수 있는 가구마다 빙글빙글 도는 점선·반짝이 테두리 */
       if (S.edit) editRing(g2, FW, FH, now, isSel);
       g2.restore();
@@ -3041,6 +3081,9 @@ function renderAdminUsers() {
     d.appendChild(nm); d.appendChild(st);
     if (u.nick !== '하쿠' && u.role !== 'haku') {
       const somiRow = u.role === 'somi';
+      d.appendChild(smallBtn('🎄 트리 선물', () => {
+        send({ t: 'furn_gift', nick: u.nick, type: 'xmas_tree' });
+      }));
       d.appendChild(smallBtn('계정 삭제', () => askConfirm(
         (somiRow ? '👑 ' : '') + u.nick + ' 계정을 삭제할까요?',
         somiRow ? '주인공 계정이라 아지트가 다시 [주인공 이솜이 맞나요?] 첫 질문 상태로 돌아가요. 되돌릴 수 없어요.'
@@ -3825,7 +3868,7 @@ $('#ticketClose').addEventListener('click', () => $('#ticket').classList.add('hi
 $('#ticketNew').addEventListener('click', () => send({ t: 'invite_new' }));
 
 /* ═══════════ 방 꾸미기 ═══════════ */
-const DECO_ORDER = ['cushion', 'table', 'lamp', 'plant', 'shelf', 'bear', 'drawers'];
+const DECO_ORDER = ['xmas_tree', 'cushion', 'table', 'lamp', 'plant', 'shelf', 'bear', 'drawers'];
 function buildDecoBar() {
   const row = $('#decoRow');
   row.innerHTML = '';
@@ -5554,6 +5597,8 @@ const SECRET_FURN = [
   { type: 'footbath', need: 100, label: '온천 족욕통' }
 ];
 try { S.secretSeen = JSON.parse(localStorage.getItem('somi.secret') || '[]') || []; } catch (e) { S.secretSeen = []; }
+/* v23 : 크리스마스 트리 환영 인사는 한 번만 */
+try { S.xmasSeen = localStorage.getItem('somi.xmas') === '1'; } catch (e) { S.xmasSeen = false; }
 function checkSecrets() {
   SECRET_FURN.forEach((sf) => {
     if ((S.myStars || 0) >= sf.need && S.secretSeen.indexOf(sf.type) < 0) {

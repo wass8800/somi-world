@@ -90,7 +90,7 @@ const SOLIDS = [
   { x: 1132, y: 380, w: 28, h: 880 },
   { x: 0, y: 1224, w: 1160, h: 36 }
 ];
-const FURN_SOLID = { cushion: [70, 30], table: [150, 40], plant: [44, 26], shelf: [108, 32], lamp: [26, 22], bear: [34, 20], drawers: [96, 30], snack: [98, 34], dragon: [52, 26], footbath: [98, 30], doghouse: [116, 30], bowl: [56, 14] };
+const FURN_SOLID = { cushion: [70, 30], table: [150, 40], plant: [44, 26], shelf: [108, 32], lamp: [26, 22], bear: [34, 20], drawers: [96, 30], snack: [98, 34], dragon: [52, 26], footbath: [98, 30], doghouse: [116, 30], bowl: [56, 14], xmas_tree: [56, 26] };
 /* 바깥 맵(밤의 온천 거리) 경계 — v16 : 필드를 2배로 넓혔다 (4640×2520, 다실의 4배 넓이) */
 const OUT = { minX: 70, maxX: 4570, minY: 924, maxY: 2436, W: 4640, H: 2520 };
 const OUT_RIVER = { y0: 900, y1: 1520 };
@@ -317,6 +317,7 @@ export class AgitRoom {
     this._aiLive = new Map();   /* AI 방문 만료 시각 (메모리) */
     this._spotted = new Set();  /* 지금 몬스터가 나를 보고 있는 닉네임 */
     this._seatLive = null;      /* 방석에 앉아 있는 닉네임 (없으면 DB 에서 한 번만 읽는다) */
+    this._seasonDone = false;   /* v23 : 계절 가구(🎄 크리스마스 트리) 씨앗을 한 번만 심었는지 */
     try { this.initSchema(); } catch (e) { this.initErr = (e && (e.stack || e.message)) || String(e); console.error("initSchema(생성) 실패: " + this.initErr); }
   }
 
@@ -426,9 +427,41 @@ export class AgitRoom {
     } catch (e) {}
   }
 
+  /* ── v23 : 계절 가구 씨앗 ──
+     다실 바닥에 🎄 크리스마스 트리 한 그루를 심는다.
+     · world_meta('xmas_tree_seed') 로 한 번만 심는다 (재배포·콜드스타트에도 한 그루 그대로)
+     · 이미 트리가 있으면(하쿠가 옮기거나 지운 뒤 다시 심지 않도록) 아무것도 하지 않는다
+     · 접속 세션을 밀어내지 않는다 — 웹소켓과 무관한 저장소 쓰기만 한다
+     · 인스턴스마다 메모리 플래그로 한 번만 확인한다 (무료 플랜 읽기·쓰기 아끼기) */
+  ensureSeason() {
+    if (this._seasonDone) return;
+    this._seasonDone = true;
+    try {
+      const done = this.sql().exec("SELECT v FROM world_meta WHERE k = 'xmas_tree_seed'").toArray()[0];
+      if (done) return;
+      const has = this.sql().exec("SELECT id FROM furniture WHERE type = 'xmas_tree'").toArray()[0];
+      if (!has) {
+        const furn = this.furnList();
+        /* 문(오른쪽 위)과 기존 가구를 피해 따뜻한 구석부터 살핀다 */
+        const cands = [[160, 1152], [208, 604], [932, 1150], [560, 1176], [884, 664], [412, 1150], [712, 1152], [180, 900], [980, 900]];
+        let spot = null;
+        for (const [x, y] of cands) {
+          if (this.freeSpot(x, y, furn)) { spot = { x, y }; break; }
+        }
+        if (!spot) spot = this.randomSpot(furn, 0, 0, 0, 0);
+        this.sql().exec("INSERT INTO furniture (type, x, y, rot) VALUES ('xmas_tree', ?, ?, 0)", spot.x, spot.y);
+        this.furnChanged();
+        console.log("xmas_tree 씨앗 심기 " + Math.round(spot.x) + "," + Math.round(spot.y));
+        this.broadcast({ t: "furn", list: this.furnList() });
+      }
+      this.sql().exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('xmas_tree_seed', ?)", String(Date.now()));
+    } catch (e) { console.error("ensureSeason 실패: " + ((e && (e.stack || e.message)) || e)); }
+  }
+
   async fetch(request) {
     this.retryInit();
     this.ensureSchema();
+    this.ensureSeason();
     const url = new URL(request.url);
     if (url.pathname === "/bgm-field.mp3") return fieldBgmResponse(request);
     if (url.pathname === "/api/bgm" || url.pathname === "/bgm.mp3") {
@@ -917,7 +950,8 @@ export class AgitRoom {
 
   worldStatus() {
     const somi = this.sql().exec("SELECT nick FROM players WHERE COALESCE(role,'') = 'somi'").toArray()[0];
-    return { ok: true, somi: !!somi, players: this.sql().exec("SELECT COUNT(*) AS c FROM players WHERE COALESCE(away,0) = 0").toArray()[0].c, ai: this.counts().ai, inviteCost: this.starRules().inviteCost };
+    const furn = this.furnList();
+    return { ok: true, somi: !!somi, players: this.sql().exec("SELECT COUNT(*) AS c FROM players WHERE COALESCE(away,0) = 0").toArray()[0].c, ai: this.counts().ai, inviteCost: this.starRules().inviteCost, furn: furn.length, xmas: furn.some((f) => f.type === "xmas_tree") };
   }
 
   inviteCheck(code) {
@@ -3420,6 +3454,32 @@ export class AgitRoom {
       sql.exec("DELETE FROM furniture WHERE id = ?", Number(m.id) || 0);
       this.furnChanged();
       this.broadcast({ t: "furn", list: this.furnList() });
+      return;
+    }
+
+    /* ── v23 : 하쿠가 이용자에게 가구 선물하기 (🎄 크리스마스 트리 등) ──
+       다실 가구는 방 전체가 함께 쓰는 목록이라, 선물하면 그 사람 곁의 빈 바닥에 놓이고
+       받는 사람 화면에는 반가운 알림이 뜬다. */
+    if (m.t === "furn_gift" && isAdmin) {
+      const type = String(m.type || "xmas_tree");
+      if (!FURN_SOLID[type]) return this.send(ws, { t: "err", code: "form" });
+      const to = String(m.nick || "").trim();
+      let base = { x: 560, y: 900 };
+      if (to) {
+        const trow = sql.exec("SELECT nick, role, x, y FROM players WHERE nick = ?", to).toArray()[0];
+        if (!trow) return this.send(ws, { t: "err", code: "kick_none" });
+        if (trow.role === "haku" || to === "하쿠") return this.send(ws, { t: "err", code: "protect" });
+        base = { x: trow.x || 560, y: trow.y || 900 };
+      }
+      const furn = this.furnList();
+      const spot = this.randomSpot(furn, base.x, base.y, 70, 150);
+      sql.exec("INSERT INTO furniture (type, x, y, rot) VALUES (?,?,?,0)", type, spot.x, spot.y);
+      this.furnChanged();
+      this.broadcast({ t: "furn", list: this.furnList() });
+      /* 다실에 있는 모두에게 따뜻한 소식 · 받는 사람에게는 따로 한 번 더 */
+      this.broadcastZone("", { t: "furn_gift", from: nick, to: to, type });
+      if (to) this.sendTo(to, { t: "furn_gift_in", from: nick, type });
+      this.send(ws, { t: "furn_gift_ok", to: to, type });
       return;
     }
 
