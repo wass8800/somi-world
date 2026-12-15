@@ -2947,7 +2947,8 @@ function smallBtn(txt, fn, danger) {
 }
 /* ── 하쿠 관리 : 별 생성 규칙 (실시간 통계 + 한도 수정) ── */
 function renderStarRules() {
-  const box = $('#atab-rules');
+  /* v22 : 별 생성 규칙은 [🏠 다실] 탭 안으로 들어갔다 (예전 #atab-rules 상자 대신 다실 탭을 기준으로 그린다) */
+  const box = $('#atab-room') || $('#atab-rules');
   if (!box) return;
   const R = S.starRules || {};
   const st = S.starStats || {};
