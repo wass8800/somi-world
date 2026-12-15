@@ -14,14 +14,26 @@ const MAP = buildMap(WORLD.W, WORLD.H, WORLD.FLOOR);
 const OUTWORLD = { W: 4640, H: 2520, FLOOR: 900, minX: 70, maxX: 4570, minY: 924, maxY: 2436 };
 let OMAP = buildOutside(OUTWORLD.W, OUTWORLD.H, OUTWORLD.FLOOR);
 window.__somiOut = () => OMAP;   /* 검증·디버깅용 (바깥 지도 사본을 다시 만들 수 있으므로 함수로 준다) */
-/* v18 : 안전지대 반지름이 바뀌면 결계 원을 다시 그린다 (한 번만 다시 만든다) */
-function applySafeRadius(r) {
-  const want = Math.max(120, Math.min(900, Math.floor(Number(r) || 410)));
-  if (OMAP.safe && OMAP.safe.r === want) return;
-  OUT2.SAFE.r = want;
+/* v19 : 안전지대는 가로(safeRx) × 세로(safeRy) 타원 — 크기가 바뀌면 결계를 다시 그린다 (한 번만 다시 만든다) */
+function fieldSafeX(R) {
+  const n = Number(R && R.safeRx);
+  return Math.max(40, Math.min(1200, Math.floor(Number.isFinite(n) && n > 0 ? n : (Number(R && R.safeR) || 410))));
+}
+function fieldSafeY(R) {
+  const n = Number(R && R.safeRy);
+  return Math.max(40, Math.min(1200, Math.floor(Number.isFinite(n) && n > 0 ? n : (Number(R && R.safeR) || 410))));
+}
+function applySafeSize(rx, ry) {
+  const wantX = Math.max(40, Math.min(1200, Math.floor(Number(rx) || 410)));
+  const wantY = Math.max(40, Math.min(1200, Math.floor(Number(ry) || 410)));
+  if (OMAP.safe && OMAP.safe.rx === wantX && OMAP.safe.ry === wantY) return;
+  OUT2.SAFE = safeGeom(wantX, wantY, OUT2.DOOR.y + OUT2.DOOR.h);
   OMAP = buildOutside(OUTWORLD.W, OUTWORLD.H, OUTWORLD.FLOOR);
   if (S.scene === 'out') zoneKind = '';
 }
+/* 예전 한 값(safeR)만 있던 설정과도 호환 */
+function applySafeRadius(r) { applySafeSize(r, r); }
+function applyFieldSafe(R) { applySafeSize(fieldSafeX(R), fieldSafeY(R)); }
 /* v18 : 다실·필드 가로 시야 분리 — 화면 폭이 달라도 논리 시야는 설정값(px)으로 고정 */
 function viewWidth() {
   const R = S.field || {};
@@ -157,7 +169,10 @@ function inSafeZone(x, y) {
   if (S.scene !== 'out') return false;
   const SZ = OMAP.safe;
   if (!SZ) return false;
-  return Math.hypot(x - SZ.cx, y - SZ.cy) < SZ.r;
+  /* v19 : 서버(worker inFieldSafe)와 똑같은 타원 판정 */
+  const rx = SZ.rx || SZ.r, ry = SZ.ry || SZ.r;
+  const nx = (x - SZ.cx) / rx, ny = (y - SZ.cy) / ry;
+  return nx * nx + ny * ny < 1;
 }
 
 function charList() {
@@ -294,7 +309,7 @@ function onMsg(m) {
       S.fieldBgmVer = (m.meta && m.meta.fieldBgm) || 0;
       S.myStars = m.you.stars || 0;
       S.field = m.field || (m.meta && m.meta.field) || S.field;
-      if (m.meta && m.meta.out && m.meta.out.safe) applySafeRadius(m.meta.out.safe.r);
+      if (m.meta && m.meta.out && m.meta.out.safe) applySafeSize(m.meta.out.safe.rx || m.meta.out.safe.r, m.meta.out.safe.ry || m.meta.out.safe.r);
       S.fieldSkills = m.fieldSkills || { teleport: 0, return: 0, invis: 0 };
       S.seat = {};
       if (m.seated) S.seat[m.you.nick] = m.seated;
@@ -833,7 +848,8 @@ function onMsg(m) {
     case 'field_rules':
       S.field = m.rules || S.field;
       if (m.stats) S.fieldStats = m.stats;
-      applySafeRadius(S.field.safeR);
+      applyFieldSafe(S.field);
+      mergeYokaiRules(m.rules);
       applyViewZoom();
       paintFieldSkills();
       renderFieldAdmin();
@@ -843,7 +859,8 @@ function onMsg(m) {
     case 'field_rules_saved':
       S.field = m.rules || S.field;
       S.fieldStats = m.stats || S.fieldStats;
-      applySafeRadius(S.field.safeR);
+      applyFieldSafe(S.field);
+      mergeYokaiRules(m.rules);
       applyViewZoom();
       paintFieldSkills();
       renderFieldAdmin();
@@ -944,33 +961,58 @@ function onMsg(m) {
   }
 }
 
+/* v19 : 하쿠가 탐지 범위를 바꾸면 새로고침 없이 바로 화면에 반영 (field_rules 브로드캐스트) */
+function mergeYokaiRules(rules) {
+  if (!rules || typeof rules !== 'object') return;
+  const keep = S.yokaiRules || {};
+  const out = Object.assign({}, keep);
+  ['monDetect', 'bossDetect', 'monShow', 'bossShow', 'monScale', 'bossScale', 'monStar', 'bossStar', 'monSpeed', 'bossSpeed'].forEach((k) => {
+    if (rules[k] !== undefined) out[k] = rules[k];
+  });
+  S.yokaiRules = out;
+}
 /* v16 : 서버가 보낸 몬스터 위치를 그대로 쓴다 (모든 화면이 같은 자리) */
 function applyYokai(m) {
   if (S.scene !== 'out') return;
   const now = performance.now();
+  /* v19 : 서버 시각(Date.now) → 이 화면의 시계(performance.now) 로 옮긴다.
+     그래야 빨간 '!' 의 남은 시간이 제대로 맞는다. */
+  const srvNow = Number((m.rules && m.rules.serverNow) || 0) || Date.now();
+  const toPerf = (at) => {
+    const t = Number(at) || 0;
+    if (t <= 0) return 0;
+    const left = t - srvNow;
+    return left > 0 ? now + left : 0;
+  };
   const seen = new Set(m.seen || []);
   S.yokaiSeen = !!(S.me && seen.has(S.me.nick));
   const prev = new Map((S.yokai || []).map((y) => [y.id, y]));
   const sync = (y) => {
     const old = prev.get(y.id);
-    if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0 });
+    const alertPerf = toPerf(y.at || y.alert || 0);
+    if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0, chAt: now, seed: 1 + Math.random() * 5, alert: alertPerf, at: alertPerf });
     const span = Math.max(60, now - (old.st0 || now));
     return Object.assign({}, y, {
       rx: old.rx, ry: old.ry,
       px: old.x, py: old.y,          /* 지난 좌표 (속도 추정용) */
       st0: now, dt0: span,
-      chAt: (y.ch || 0) > (old.ch || 0) ? now : (old.chAt || now)   /* v18 : 경고 원 차오름 보간용 */
+      seed: old.seed || 1 + Math.random() * 5,
+      chAt: (y.ch || 0) > (old.ch || 0) ? now : (old.chAt || now),   /* v19 : 경고 원 차오름 보간용 */
+      alert: alertPerf, at: alertPerf
     });
   };
   S.yokai = (m.list || []).map(sync);
   const prevElite = new Map(((S.elite || []).length ? S.elite : (S.boss ? [S.boss] : [])).map((y) => [y.id, y]));
   const syncE = (y) => {
     const old = prevElite.get(y.id);
-    if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0, seed: 1 + Math.random() * 5, chAt: now });
+    const alertPerf = toPerf(y.at || y.alert || 0);
+    if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0, seed: 1 + Math.random() * 5, chAt: now, alert: alertPerf, at: alertPerf });
     const span = Math.max(60, now - (old.st0 || now));
     return Object.assign({}, y, {
       rx: old.rx, ry: old.ry, px: old.x, py: old.y, st0: now, dt0: span,
-      seed: old.seed, step: old.step, alerted: old.alerted
+      seed: old.seed, step: old.step, alerted: old.alerted,
+      chAt: (y.ch || 0) > (old.ch || 0) ? now : (old.chAt || now),
+      alert: alertPerf, at: alertPerf
     });
   };
   S.elite = (m.elite || (m.boss ? [m.boss] : [])).map(syncE);
@@ -1659,31 +1701,33 @@ function draw(now) {
 function drawSafeFx(now) {
   const SZ = OMAP.safe;
   if (!SZ) return;
-  /* v16 : 큰 원형 결계 */
-  const cx = sx(SZ.cx), cy = sy(SZ.cy), rr = SZ.r * ZOOM;
-  if (cx + rr < -60 || cx - rr > VW + 60 || cy + rr < -60 || cy - rr > VH + 60) return;
+  /* v19 : 가로 rx · 세로 ry 타원 결계 */
+  const cx = sx(SZ.cx), cy = sy(SZ.cy);
+  const rx = (SZ.rx || SZ.r) * ZOOM, ry = (SZ.ry || SZ.r) * ZOOM;
+  const rMax = Math.max(rx, ry);
+  if (cx + rx < -60 || cx - rx > VW + 60 || cy + ry < -60 || cy - ry > VH + 60) return;
   const pulseC = 0.5 - 0.5 * Math.cos(now / 760);
   g2.save();
-  const grC = g2.createRadialGradient(cx, cy, rr * 0.1, cx, cy, rr);
+  const grC = g2.createRadialGradient(cx, cy, rMax * 0.1, cx, cy, rMax);
   grC.addColorStop(0, 'rgba(255,224,150,' + (0.05 + 0.10 * pulseC).toFixed(3) + ')');
   grC.addColorStop(0.7, 'rgba(255,214,140,' + (0.035 + 0.05 * pulseC).toFixed(3) + ')');
   grC.addColorStop(1, 'rgba(255,200,110,0)');
   g2.fillStyle = grC;
-  g2.beginPath(); g2.arc(cx, cy, rr, 0, 7); g2.fill();
+  g2.beginPath(); g2.ellipse(cx, cy, rx, ry, 0, 0, 7); g2.fill();
   g2.strokeStyle = 'rgba(255,206,110,' + (0.18 + 0.36 * pulseC).toFixed(3) + ')';
   g2.lineWidth = 3 + 4 * pulseC;
   g2.shadowColor = 'rgba(255,204,110,' + (0.45 + 0.5 * pulseC).toFixed(3) + ')';
   g2.shadowBlur = 12 + 22 * pulseC;
-  g2.beginPath(); g2.arc(cx, cy, rr, 0, 7); g2.stroke();
+  g2.beginPath(); g2.ellipse(cx, cy, rx, ry, 0, 0, 7); g2.stroke();
   g2.strokeStyle = 'rgba(255,250,222,' + (0.30 + 0.55 * pulseC).toFixed(3) + ')';
   g2.lineWidth = 1.4;
   g2.shadowBlur = 6;
-  g2.beginPath(); g2.arc(cx, cy, rr, 0, 7); g2.stroke();
+  g2.beginPath(); g2.ellipse(cx, cy, rx, ry, 0, 0, 7); g2.stroke();
   g2.restore();
   /* 테두리를 따라 흐르는 별빛 */
   for (let i = 0; i < 16; i++) {
     const a = (i / 16 + now / 14000) % 1 * Math.PI * 2;
-    const px = cx + Math.cos(a) * rr, py = cy + Math.sin(a) * rr;
+    const px = cx + Math.cos(a) * rx, py = cy + Math.sin(a) * ry;
     if (px < -20 || px > VW + 20 || py < -20 || py > VH + 20) continue;
     const tw = 0.25 + 0.75 * Math.abs(Math.sin(now / 430 + i * 1.9));
     const sz = (1.6 + 2.4 * tw) * Math.max(0.8, ZOOM);
@@ -5215,17 +5259,32 @@ function paintZone() {
 }
 
 /* ── v16 : 필드스킬 둥근 버튼 (남은 횟수 · 활성 조건) ── */
+/* v19 : 버튼 DOM 을 매번 갈아끼우거나 글자를 다시 쓰면 터치가 한 번에 먹지 않는다.
+   값이 바뀔 때만 쓰도록 기억해 둔다 (paintFieldSkills 는 자주 불린다). */
+S._fsPaint = {};
+function fsSetText(el, key, v) {
+  if (!el) return;
+  if (S._fsPaint[key] === v) return;
+  S._fsPaint[key] = v;
+  el.textContent = v;
+}
+function fsSetClass(el, key, cls, on) {
+  if (!el) return;
+  const k = key + ':' + cls;
+  if (S._fsPaint[k] === on) return;
+  S._fsPaint[k] = on;
+  el.classList.toggle(cls, on);
+}
 function paintFieldSkills() {
   const fs = S.fieldSkills || { teleport: 0, return: 0, invis: 0, gale: 0 };
   const setN = (id, n) => {
     const key = String(id).toLowerCase();
-    const el = $('#fs' + id);
-    if (el) el.textContent = String(n || 0);
+    fsSetText($('#fs' + id), 'n' + key, String(n || 0));
     const btn = document.querySelector('.fskill[data-fs="' + key + '"]');
     if (btn) {
-      btn.classList.toggle('off', !(n > 0));
+      fsSetClass(btn, key, 'off', !(n > 0));
       /* v18 : 하쿠가 꺼 둔 스킬은 버튼 자체를 숨긴다 */
-      btn.classList.toggle('hidden', !fieldSkillShown(key));
+      fsSetClass(btn, key, 'hidden', !fieldSkillShown(key));
     }
   };
   setN('Teleport', fs.teleport);
@@ -5233,21 +5292,21 @@ function paintFieldSkills() {
   setN('Invis', fs.invis);
   setN('Gale', fs.gale);
   const gl = document.querySelector('.fskill[data-fs="gale"]');
-  if (gl) gl.classList.toggle('on', !!(S.galeUntil && performance.now() < S.galeUntil));
+  if (gl) fsSetClass(gl, 'gale', 'on', !!(S.galeUntil && performance.now() < S.galeUntil));
   const tp = document.querySelector('.fskill[data-fs="teleport"]');
   if (tp) {
     /* 순간이동 : 움직이는 중이거나, 조이스틱에서 손을 뗀 직후 0.45초까지 쓸 수 있다 */
     const lock = !(S.me && !S.me.sleeping && S.scene === 'out');
     const sinceMove = performance.now() - ((S.moveBuf && S.moveBuf.t) || 0);
     const moving = !!(S.me && S.me.walking) || sinceMove < 450;
-    tp.classList.toggle('off', lock || !moving || !(fs.teleport > 0));
+    fsSetClass(tp, 'teleport', 'off', lock || !moving || !(fs.teleport > 0));
   }
   const iv = document.querySelector('.fskill[data-fs="invis"]');
   if (iv) {
     const active = !!(S.invisUntil && performance.now() < S.invisUntil);
-    iv.classList.toggle('on', active);
+    fsSetClass(iv, 'invis', 'on', active);
     /* 몬스터에게 들킨 상태에서는 쓸 수 없다 */
-    iv.classList.toggle('off', !(fs.invis > 0) || !!S.yokaiSeen);
+    fsSetClass(iv, 'invis', 'off', !(fs.invis > 0) || !!S.yokaiSeen);
   }
 }
 function paintOutHud() {
@@ -5561,24 +5620,32 @@ function updateYokai(dt, now) {
   const all = (S.yokai || []).concat(S.elite || []);
   const tnow = performance.now();
   for (const y of all) {
-    /* v17 : 지난 두 좌표로 속도를 구해, 다음 좌표가 올 때까지 이어서 흘려보낸다 (60fps 스무스 이동) */
-    const age = Math.min(1.1, (tnow - (y.st0 || tnow)) / 1000);
+    /* v19 : 0.8초 동기화 사이를 속도로 이어 흐르게 하고(60fps 보간),
+       새 좌표가 멀리 바뀌어도 한 프레임에 튀지 않게 이동량을 제한한다. */
+    const age = Math.min(1.6, Math.max(0, (tnow - (y.st0 || tnow)) / 1000));
     let vx = 0, vy = 0;
     if (y.dt0 > 0) {
       vx = (y.x - (y.px === undefined ? y.x : y.px)) / (y.dt0 / 1000);
       vy = (y.y - (y.py === undefined ? y.y : y.py)) / (y.dt0 / 1000);
-      const sp = Math.hypot(vx, vy), cap = 130;
+      const sp = Math.hypot(vx, vy), cap = 200;   /* 실제 이동 속도(5~120)보다 여유 있게 */
       if (sp > cap) { vx = vx / sp * cap; vy = vy / sp * cap; }
+      else if (sp < 0.5) { vx = 0; vy = 0; }
     }
-    const ex = y.x + vx * age, ey = y.y + vy * age;
-    const k = Math.min(1, dt * 16);
-    y.rx += (ex - y.rx) * k;
-    y.ry += (ey - y.ry) * k;
+    /* 목표 : 받은 자리 + (지난 두 좌표로 잰) 속도 × 지난 시간 */
+    const ex = y.x + vx * Math.min(age, 1.2), ey = y.y + vy * Math.min(age, 1.2);
+    const k = 1 - Math.exp(-dt / 0.085);            /* 프레임률과 무관한 부드러운 추적 */
+    let nx = y.rx + (ex - y.rx) * k;
+    let ny = y.ry + (ey - y.ry) * k;
+    /* 서버가 멀리 옮겼거나(재배치·밀치기) 해도 순간이동하지 않게 한 프레임 이동량 제한 */
+    const mx = nx - y.rx, my = ny - y.ry, ml = Math.hypot(mx, my);
+    const stepMax = 520 * dt + 1.2;
+    if (ml > stepMax) { nx = y.rx + (mx / ml) * stepMax; ny = y.ry + (my / ml) * stepMax; }
+    y.rx = nx; y.ry = ny;
     if (y.w) y.step += dt * 5.5;
-    /* 나를 발견했을 때 [!] + 소리 (서버가 알린 감지 시각) */
-    if (y.chase && y.at && Date.now() < y.at) {
+    /* 나를 발견했을 때 [!] + 소리 (서버가 알린 감지 시각 · 이 화면 시계로 옮겨 둔 값) */
+    if (y.chase && y.alert && now < y.alert) {
       if (!y.alerted) { y.alerted = true; SFX.warn(); }
-    } else if (y.alerted && (!y.at || Date.now() > y.at + 400)) y.alerted = false;
+    } else if (y.alerted && (!y.alert || now > y.alert + 400)) y.alerted = false;
     /* 닿으면 별이 깎인다 (하쿠는 예외 · 안전 구역 안에서는 안전 · 투명 중에는 안 닿는다) */
     const safe = inSafeZone(S.me.x, S.me.y);
     const invisible = S.invisUntil && performance.now() < S.invisUntil;
@@ -5602,12 +5669,14 @@ function hexA(hex, a) {
   const r = parseInt(h.slice(1, 3), 16), g = parseInt(h.slice(3, 5), 16), b = parseInt(h.slice(5, 7), 16);
   return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
 }
-/* v18 : 정예 경고 원의 차오름을 서버 값에서 이어서 부드럽게 (2초) */
+/* v19 : 정예 경고 원의 차오름 — 서버가 알려 준 속도(2초에 꽉)로 이어서 계산 */
 function yokaiCharge(y, now) {
   const base = clamp(y.ch || 0, 0, 1);
-  if (base <= 0.001 || base >= 0.999) return base;
-  const age = Math.max(0, performance.now() - (y.chAt || performance.now()));
-  return clamp(base + age / 2000, 0, 1);
+  if (base <= 0.001) return 0;
+  if (base >= 0.999) return 1;
+  const age = Math.max(0, performance.now() - (y.chAt || performance.now())) / 1000;
+  const rate = Number(y.chv) >= 0 ? Number(y.chv) : 0.5;
+  return clamp(base + rate * age, 0, 1);
 }
 function drawYokai(y, now) {
   const px = sx(y.rx), py = sy(y.ry);
@@ -5620,7 +5689,9 @@ function drawYokai(y, now) {
   /* v18 : 하쿠가 정한 크기 배율(%) */
   const scale = clamp((elite ? (Number(FR.bossScale) || 100) : (Number(FR.monScale) || 100)) / 100, 0.5, 2);
   const H = (elite ? 208 : 118) * K * scale;        /* 정예는 덩치가 크다 */
-  /* 탐지 범위(점선 원) — 하쿠가 정한 테두리·내부 색 (차오르면 붉게) */
+  /* 탐지 범위(점선 원) — v19 : 서버 판정과 1:1 로 맞춘다.
+     서버는 요괴 발바닥 (x, y) 기준 '정원'으로 판정하므로, 화면도 발밑에 정원으로 그린다.
+     (예전엔 위로 띄우고 0.62 로 납작하게 그려 보이는 원 밖에서도 잡혔다) */
   const showDetect = elite ? R.bossShow : R.monShow;
   const nearMe = S.me ? Math.hypot(S.me.x - y.x, S.me.y - y.y) < 1100 : false;
   if (showDetect && S.scene === 'out' && (elite || nearMe)) {
@@ -5629,16 +5700,16 @@ function drawYokai(y, now) {
     const fill = elite ? (FR.bossFill || '#6a7cff') : (FR.monFill || '#8fa0bd');
     g2.save();
     /* 내부 : 바닥이 비쳐 보이게 아주 옅게 깐다 */
-    const grd = g2.createRadialGradient(px, py - H * 0.45, rr * 0.15, px, py - H * 0.45, rr);
+    const grd = g2.createRadialGradient(px, py, rr * 0.15, px, py, rr);
     grd.addColorStop(0, hexA(fill, y.chase ? 0.16 : 0.10));
     grd.addColorStop(1, hexA(fill, 0.02));
     g2.fillStyle = grd;
-    g2.beginPath(); g2.ellipse(px, py - H * 0.45, rr, rr * 0.62, 0, 0, 7); g2.fill();
+    g2.beginPath(); g2.arc(px, py, rr, 0, 7); g2.fill();
     g2.setLineDash([7, 9]);
     g2.lineDashOffset = -(now / 90) % 16;
     g2.strokeStyle = y.chase ? (elite ? 'rgba(255,86,54,.55)' : 'rgba(255,120,96,.46)') : hexA(edge, elite ? 0.46 : 0.34);
     g2.lineWidth = elite ? 2 : 1.2;
-    g2.beginPath(); g2.ellipse(px, py - H * 0.45, rr, rr * 0.62, 0, 0, 7); g2.stroke();
+    g2.beginPath(); g2.arc(px, py, rr, 0, 7); g2.stroke();
     g2.restore();
   }
   /* 정예 : 내 발밑에 붉은 경고 원이 2초 동안 스르륵 차오른다 */
@@ -5741,11 +5812,53 @@ function drawYokai(y, now) {
   g2.fill();
   g2.restore();
 
-  /* ── 붉은·금빛 눈 : 번뜩이는 두 점 ── */
+  /* ── 눈 ── 평상시 : 붉은·금빛 두 점 / v19 : 나를 발견해 쫓을 때 : 사나운 붉은 눈 ── */
   const eyeY = -H * 0.63;
-  const bl = (Math.sin(now / 900 + y.seed * 2.1) > 0.972) ? 0.22 : 1;   /* 가끔 깜빡 */
+  const chasing = !!y.chase;
+  const bl = chasing ? 1 : ((Math.sin(now / 900 + y.seed * 2.1) > 0.972) ? 0.22 : 1);   /* 가끔 깜빡 */
+  const sd = Number(y.seed) || 1;
+  const ep = chasing ? (0.72 + 0.28 * Math.sin(now / 120 + sd * 1.7)) : 0;
   for (const sgn of [-1, 1]) {
-    const ex = sgn * H * 0.058;
+    const ex = sgn * H * (chasing ? 0.064 : 0.058);
+    if (chasing) {
+      /* 1) 강렬한 붉은 글로우 (가장자리까지 번짐) */
+      g2.save();
+      g2.globalCompositeOperation = 'lighter';
+      const halo = g2.createRadialGradient(ex, eyeY, 1, ex, eyeY, H * 0.17);
+      halo.addColorStop(0, 'rgba(255,96,54,' + (0.88 * ep).toFixed(3) + ')');
+      halo.addColorStop(0.34, 'rgba(255,40,18,' + (0.46 * ep).toFixed(3) + ')');
+      halo.addColorStop(1, 'rgba(255,28,8,0)');
+      g2.fillStyle = halo;
+      g2.beginPath(); g2.arc(ex, eyeY, H * 0.17, 0, 7); g2.fill();
+      g2.restore();
+      /* 2) 사나운 눈매 : 안쪽이 처진 붉은 눈 */
+      g2.save();
+      g2.translate(ex, eyeY);
+      g2.rotate(-sgn * 0.34);
+      const ew = H * 0.052, eh = H * (0.020 + 0.006 * ep);
+      g2.fillStyle = 'rgba(255,34,14,.98)';
+      g2.beginPath(); g2.ellipse(0, 0, ew, eh, 0, 0, 7); g2.fill();
+      /* 눈꼬리 불꽃 */
+      g2.fillStyle = 'rgba(255,120,60,.85)';
+      g2.beginPath(); g2.ellipse(sgn * ew * 0.55, -eh * 0.25, ew * 0.34, eh * 0.7, 0, 0, 7); g2.fill();
+      /* 흰 불빚 눈동자 */
+      g2.fillStyle = 'rgba(255,246,236,.98)';
+      g2.beginPath(); g2.arc(-sgn * ew * 0.18, -eh * 0.12, Math.max(0.9, H * 0.0075), 0, 7); g2.fill();
+      g2.restore();
+      /* 3) 사나운 눈썹 : 바깥은 높고 안쪽은 낮은 붉은 선 */
+      g2.save();
+      g2.strokeStyle = 'rgba(255,64,34,' + (0.62 + 0.38 * ep).toFixed(3) + ')';
+      g2.lineWidth = Math.max(1.6, H * 0.0165);
+      g2.lineCap = 'round';
+      g2.shadowColor = 'rgba(255,36,10,.95)';
+      g2.shadowBlur = H * 0.06;
+      g2.beginPath();
+      g2.moveTo(ex + sgn * H * 0.046, eyeY - H * 0.058);
+      g2.lineTo(ex - sgn * H * 0.030, eyeY - H * 0.030);
+      g2.stroke();
+      g2.restore();
+      continue;
+    }
     const halo = g2.createRadialGradient(ex, eyeY, 0.5, ex, eyeY, H * 0.085);
     halo.addColorStop(0, 'rgba(255,214,120,' + (0.55 * bl).toFixed(3) + ')');
     halo.addColorStop(0.45, 'rgba(255,120,60,' + (0.30 * bl).toFixed(3) + ')');
@@ -5803,7 +5916,7 @@ function drawYokai(y, now) {
 
   g2.restore();
   /* ── [!] : 나를 발견했다 — 붉은 충격파 링 + 초대형 빨간 느낌표 ── */
-  if (y.alert > now) {
+  if (y.alert && now < y.alert) {
     const left = Math.max(0, y.alert - now);
     const age = 1700 - left;
     const a = clamp(left / 420, 0, 1);                       /* 끝물엔 옅어진다 */
@@ -5848,7 +5961,11 @@ function drawYokai(y, now) {
   }
 }
 
-/* ── 👻 투명 지속 카운터 : 화면 중앙 상단에 크게 ── */
+/* ── 👻 투명 지속 카운터 : v19 : 화면 상단이 아니라 하단 '안전·위험 구역' 배지 바로 위 ── */
+function hudSkillBadgeY(hh) {
+  /* 배지는 화면 아래 가운데(bottom 8px, 높이 ~38px) — 그 바로 위부터 쌍으로 쌓는다 */
+  return Math.max(70, VH - 54 - hh / 2);
+}
 function drawInvisCounter(now) {
   if (S.scene !== 'out' || !S.invisUntil) return;
   const left = S.invisUntil - performance.now();
@@ -5856,11 +5973,11 @@ function drawInvisCounter(now) {
   const sec = Math.max(1, Math.ceil(left / 1000));
   const p = clamp(left / 5000, 0, 1);
   const K = Math.max(0.9, Math.min(1.3, VW / 430));
-  const cx = VW / 2, cy = 178;
+  const w = 172 * K, hh = 64 * K;
+  const cx = VW / 2, cy = hudSkillBadgeY(hh);
   g2.save();
   g2.textAlign = 'center';
   g2.textBaseline = 'middle';
-  const w = 172 * K, hh = 64 * K;
   g2.fillStyle = 'rgba(8,20,26,.66)';
   roundRect(cx - w / 2, cy - hh / 2, w, hh, 16 * K); g2.fill();
   g2.strokeStyle = 'rgba(140,240,255,.58)';
@@ -5887,9 +6004,9 @@ function drawSafeArrow(now) {
   if (S.scene !== 'out' || !S.me || !OMAP.safe) return;
   const SZ = OMAP.safe;
   const cx = sx(SZ.cx), cy = sy(SZ.cy);
-  /* 결계 원의 일부라도 화면에 걸치면 굳이 화살표를 띄우지 않는다 */
-  const rr = SZ.r * ZOOM;
-  if (cx + rr > 0 && cx - rr < VW && cy + rr > 0 && cy - rr < VH) return;
+  /* 결계 타원의 일부라도 화면에 걸치면 굳이 화살표를 띄우지 않는다 */
+  const rrx = (SZ.rx || SZ.r) * ZOOM, rry = (SZ.ry || SZ.r) * ZOOM;
+  if (cx + rrx > 0 && cx - rrx < VW && cy + rry > 0 && cy - rry < VH) return;
   const dx0 = cx - VW / 2, dy0 = cy - VH / 2;
   const d = Math.hypot(dx0, dy0) || 1;
   const ux = dx0 / d, uy = dy0 / d;
@@ -6031,11 +6148,13 @@ function drawGaleCounter(now) {
   const p = clamp(left / 5000, 0, 1);
   const K = Math.max(0.9, Math.min(1.3, VW / 430));
   const invisOn = !!(S.invisUntil && performance.now() < S.invisUntil);
-  const cx = VW / 2, cy = invisOn ? 254 : 178;
+  const w = 172 * K, hh = 64 * K;
+  const cx = VW / 2;
+  /* v19 : 투명 카운터가 떠 있으면 그 위에 쌓는다 (둘 다 하단 배지 바로 위) */
+  const cy = invisOn ? hudSkillBadgeY(hh) - hh - 8 : hudSkillBadgeY(hh);
   g2.save();
   g2.textAlign = 'center';
   g2.textBaseline = 'middle';
-  const w = 172 * K, hh = 64 * K;
   g2.fillStyle = 'rgba(8,22,30,.66)';
   roundRect(cx - w / 2, cy - hh / 2, w, hh, 16 * K); g2.fill();
   g2.strokeStyle = 'rgba(150,240,215,.58)';
@@ -6058,7 +6177,9 @@ function drawGaleCounter(now) {
   g2.restore();
 }
 
-/* ── 정예 ⚡ 벼락 도깨비 : 대상 발밑에 붉은 경고 원이 차오른다 ── */
+/* ── 정예 ⚡ 벼락 도깨비 : 대상 발밑에 붉은 경고 원이 2초 동안 꽉 차오른다 ──
+   v19 : 기준 원 + 안쪽부터 차오르는 바닥 원 + 진행률 링(호) + 12눈금/퍼센트로
+   "0% → 100%" 가 한눈에 보이게. 2초 직전(85%↑)에는 붉게 이글거린다. */
 function drawEliteCharge(y, now) {
   let tx = null, ty = null;
   if (S.me && y.tg === S.me.nick) { tx = S.me.rx; ty = S.me.ry; }
@@ -6070,27 +6191,99 @@ function drawEliteCharge(y, now) {
   const cx = sx(tx), cy = sy(ty);
   const K = Math.max(0.85, ZOOM);
   const ch = yokaiCharge(y, now);
-  const R0 = 46 * K;
+  const R0 = 52 * K, RY = R0 * 0.46;          /* 바닥 원근감(세로 0.46) */
+  const hot = clamp((ch - 0.82) / 0.18, 0, 1); /* 2초 직전 강조 */
   g2.save();
-  /* 바닥 고리 */
-  g2.setLineDash([5, 6]);
-  g2.lineDashOffset = -(now / 70) % 22;
-  g2.strokeStyle = 'rgba(255,90,60,.55)';
+  /* 1) 기준 원 : 바늘 없는 외곽 점선 유리 */
+  g2.setLineDash([6, 7]);
+  g2.lineDashOffset = -(now / 70) % 26;
+  g2.strokeStyle = 'rgba(255,150,120,' + (0.5 + 0.3 * hot).toFixed(3) + ')';
   g2.lineWidth = 1.6 * K;
-  g2.beginPath(); g2.ellipse(cx, cy, R0, R0 * 0.46, 0, 0, 7); g2.stroke();
+  g2.beginPath(); g2.ellipse(cx, cy, R0, RY, 0, 0, 7); g2.stroke();
   g2.setLineDash([]);
-  /* 차오르는 붉은 원 (안쪽부터) */
+  /* 2) 바닥 전체 빚 : 차오를수록 붉게 짙어진다 */
   const gr = g2.createRadialGradient(cx, cy, 0, cx, cy, R0);
-  gr.addColorStop(0, 'rgba(255,74,40,' + (0.46 * ch).toFixed(3) + ')');
-  gr.addColorStop(1, 'rgba(255,40,16,' + (0.16 * ch).toFixed(3) + ')');
+  gr.addColorStop(0, 'rgba(255,86,44,' + (0.16 + 0.30 * ch).toFixed(3) + ')');
+  gr.addColorStop(0.7, 'rgba(255,52,22,' + (0.10 + 0.22 * ch).toFixed(3) + ')');
+  gr.addColorStop(1, 'rgba(255,36,12,0)');
   g2.fillStyle = gr;
-  g2.beginPath(); g2.ellipse(cx, cy, R0 * ch, R0 * 0.46 * ch, 0, 0, 7); g2.fill();
-  /* 꽉 차기 직전 : 테두리가 밝게 이글거린다 */
-  if (ch > 0.85) {
-    g2.strokeStyle = 'rgba(255,200,170,' + ((ch - 0.85) / 0.15 * 0.8).toFixed(3) + ')';
-    g2.lineWidth = 2.2 * K;
-    g2.beginPath(); g2.ellipse(cx, cy, R0, R0 * 0.46, 0, 0, 7); g2.stroke();
+  g2.beginPath(); g2.ellipse(cx, cy, R0 * 0.94, RY * 0.94, 0, 0, 7); g2.fill();
+  /* 3) 안쪽부터 바깥으로 차오르는 원 (반지름이 커진다) */
+  const fr = Math.pow(ch, 0.72);
+  if (fr > 0.01) {
+    const fg = g2.createRadialGradient(cx, cy, 0, cx, cy, Math.max(1, R0 * fr));
+    fg.addColorStop(0, 'rgba(255,120,70,' + (0.30 + 0.34 * ch).toFixed(3) + ')');
+    fg.addColorStop(0.65, 'rgba(255,70,34,' + (0.22 + 0.26 * ch).toFixed(3) + ')');
+    fg.addColorStop(1, 'rgba(255,44,18,' + (0.10 + 0.18 * ch).toFixed(3) + ')');
+    g2.fillStyle = fg;
+    g2.beginPath(); g2.ellipse(cx, cy, R0 * fr, RY * fr, 0, 0, 7); g2.fill();
+    g2.strokeStyle = 'rgba(255,196,150,' + (0.35 + 0.45 * ch).toFixed(3) + ')';
+    g2.lineWidth = 1.4 * K;
+    g2.beginPath(); g2.ellipse(cx, cy, R0 * fr, RY * fr, 0, 0, 7); g2.stroke();
   }
+  /* 4) 진행률 링 : 12시 방향에서 시계 방향으로 두꺼운 호가 차오른다 */
+  g2.save();
+  g2.translate(cx, cy);
+  g2.scale(1, 0.46);                        /* 바닥 원근감에 맞춘 원 */
+  const a0 = -Math.PI / 2;
+  const a1 = a0 + Math.PI * 2 * Math.max(0.001, ch);
+  g2.lineCap = 'butt';
+  /* 바탕 링 */
+  g2.strokeStyle = 'rgba(255,120,90,.20)';
+  g2.lineWidth = 5.2 * K;
+  g2.beginPath(); g2.arc(0, 0, R0 * 0.995, 0, Math.PI * 2); g2.stroke();
+  /* 차오르는 호 */
+  g2.strokeStyle = 'rgba(255,66,30,.92)';
+  g2.lineWidth = (6.2 + 1.6 * hot) * K;
+  g2.beginPath(); g2.arc(0, 0, R0 * 0.995, a0, a1); g2.stroke();
+  g2.strokeStyle = 'rgba(255,214,168,' + (0.55 + 0.4 * hot).toFixed(3) + ')';
+  g2.lineWidth = 1.8 * K;
+  g2.beginPath(); g2.arc(0, 0, R0 * 0.88, a0, a1); g2.stroke();
+  /* 머리(현재 진행 지점) 불빚 */
+  if (ch > 0.02 && ch < 0.995) {
+    const hx = Math.cos(a1) * R0 * 0.995, hy = Math.sin(a1) * R0 * 0.995;
+    g2.fillStyle = 'rgba(255,236,210,.95)';
+    g2.beginPath(); g2.arc(hx, hy, (2.6 + 1.8 * hot) * K, 0, 7); g2.fill();
+  }
+  /* 12눈금 */
+  g2.lineWidth = 1.6 * K;
+  for (let i = 0; i < 12; i++) {
+    const a = a0 + (i / 12) * Math.PI * 2;
+    const on = (i / 12) <= ch + 0.0001;
+    g2.strokeStyle = on ? 'rgba(255,226,190,.85)' : 'rgba(255,150,120,.32)';
+    g2.beginPath();
+    g2.moveTo(Math.cos(a) * R0 * 1.02, Math.sin(a) * R0 * 1.02);
+    g2.lineTo(Math.cos(a) * R0 * 1.14, Math.sin(a) * R0 * 1.14);
+    g2.stroke();
+  }
+  g2.restore();
+  /* 5) 2초 직전 : 테두리가 이글거리고 바깥 파장 링 */
+  if (hot > 0) {
+    const wob = 0.6 + 0.4 * Math.sin(now / 60);
+    g2.strokeStyle = 'rgba(255,196,166,' + (hot * 0.85).toFixed(3) + ')';
+    g2.lineWidth = (2.2 + 2.6 * hot) * K;
+    g2.shadowColor = 'rgba(255,60,24,.95)';
+    g2.shadowBlur = 18 * K * hot;
+    g2.beginPath(); g2.ellipse(cx, cy, R0 * (1 + 0.035 * wob), RY * (1 + 0.035 * wob), 0, 0, 7); g2.stroke();
+    g2.shadowBlur = 0;
+    const ring = 1 + (0.22 * ((now / 520) % 1));
+    g2.globalAlpha = hot * (1 - ((now / 520) % 1));
+    g2.strokeStyle = 'rgba(255,80,40,.9)';
+    g2.lineWidth = 2 * K;
+    g2.beginPath(); g2.ellipse(cx, cy, R0 * ring, RY * ring, 0, 0, 7); g2.stroke();
+    g2.globalAlpha = 1;
+  }
+  /* 6) 퍼센트 : 발밑 오른쪽에 작게 (0% → 100%) */
+  g2.textAlign = 'left';
+  g2.textBaseline = 'middle';
+  g2.font = '900 ' + (12 * K).toFixed(1) + 'px "Arial Black","Noto Sans KR",sans-serif';
+  const pct = Math.round(ch * 100) + '%';
+  const tx0 = cx + R0 * 1.06, ty0 = cy - RY * 0.1;
+  g2.fillStyle = 'rgba(10,4,2,.62)';
+  roundRect(tx0 - 3 * K, ty0 - 9 * K, (26 + 3 * String(pct).length) * K, 18 * K, 7 * K);
+  g2.fill();
+  g2.fillStyle = hot > 0 ? 'rgba(255,232,214,.98)' : 'rgba(255,206,180,.95)';
+  g2.fillText(pct, tx0 + 3 * K, ty0 + 0.5 * K);
   g2.restore();
 }
 
@@ -6845,24 +7038,27 @@ function renderFieldShop() {
 }
 
 /* ── 하쿠 [관리] → [🌉 필드] 설정 ── */
-const FIELD_INPUTS = ['roomView', 'outView', 'safeR', 'starGap', 'monSpeed', 'monDetect', 'monCount', 'monStar', 'monShow', 'monScale', 'bossSpeed', 'bossDetect', 'bossCount', 'bossStar', 'bossShow', 'bossScale', 'trainMin', 'trainStar', 'charSpeed', 'starMax', 'starCap', 'starRespawn'];
+const FIELD_INPUTS = ['roomView', 'outView', 'safeRx', 'safeRy', 'safeR', 'starGap', 'monSpeed', 'monDetect', 'monCount', 'monStar', 'monShow', 'monScale', 'bossSpeed', 'bossDetect', 'bossCount', 'bossStar', 'bossShow', 'bossScale', 'trainMin', 'trainStar', 'charSpeed', 'starMax', 'starCap', 'starRespawn'];
 const FIELD_COLOR_INPUTS = ['monEdge', 'monFill', 'bossEdge', 'bossFill'];
 const FIELD_MAP = {
-  roomView: 'frRoomView', outView: 'frOutView', safeR: 'frSafeR', starGap: 'frStarGap',
+  roomView: 'frRoomView', outView: 'frOutView', safeRx: 'frSafeRx', safeRy: 'frSafeRy', safeR: 'frSafeRx', starGap: 'frStarGap',
   monSpeed: 'frMonSpeed', monDetect: 'frMonDetect', monCount: 'frMonCount', monStar: 'frMonStar', monShow: 'frMonShow', monScale: 'frMonScale',
   bossSpeed: 'frBossSpeed', bossDetect: 'frBossDetect', bossCount: 'frBossCount', bossStar: 'frBossStar', bossShow: 'frBossShow', bossScale: 'frBossScale',
   trainMin: 'frTrainMin', trainStar: 'frTrainStar', charSpeed: 'frCharSpeed', starMax: 'frStarMax', starCap: 'frStarCap', starRespawn: 'frStarRespawn',
   monEdge: 'frMonEdge', monFill: 'frMonFill', bossEdge: 'frBossEdge', bossFill: 'frBossFill'
 };
 const FSKILL_ROWS = [['teleport', 'Teleport'], ['return', 'Return'], ['invis', 'Invis'], ['gale', 'Gale']];
-const FIELD_DEF18 = { roomView: 860, outView: 1160, safeR: 410, starGap: 120, monScale: 100, bossScale: 100 };
+const FIELD_DEF18 = { roomView: 860, outView: 1160, safeRx: 410, safeRy: 410, safeR: 410, starGap: 120, monScale: 100, bossScale: 100 };
 function renderFieldAdmin() {
   const R = S.field;
   if (!R) return;
   FIELD_INPUTS.forEach((k) => {
     const el = $('#' + FIELD_MAP[k]);
     if (!el || document.activeElement === el) return;
-    el.value = String(R[k] === undefined ? (FIELD_DEF18[k] === undefined ? 0 : FIELD_DEF18[k]) : R[k]);
+    /* v19 : safeRx/safeRy 가 없는 예전 설정은 safeR 하나를 가로·세로에 함께 보여 준다 */
+    let v = R[k];
+    if (v === undefined && (k === 'safeRx' || k === 'safeRy')) v = R.safeR;
+    el.value = String(v === undefined ? (FIELD_DEF18[k] === undefined ? 0 : FIELD_DEF18[k]) : v);
   });
   FIELD_COLOR_INPUTS.forEach((k) => {
     const el = $('#' + FIELD_MAP[k]);
@@ -6891,7 +7087,8 @@ function collectFieldRules() {
   const sw = (id, d) => { const el = $('#' + id); return el ? (el.checked ? 1 : 0) : d; };
   const col = (id, d) => { const el = $('#' + id); return el && /^#[0-9a-fA-F]{6}$/.test(el.value) ? el.value : d; };
   return {
-    roomView: num('frRoomView', 860), outView: num('frOutView', 1160), safeR: num('frSafeR', 410), starGap: num('frStarGap', 120),
+    roomView: num('frRoomView', 860), outView: num('frOutView', 1160),
+    safeRx: num('frSafeRx', 410), safeRy: num('frSafeRy', 410), safeR: num('frSafeRx', 410), starGap: num('frStarGap', 120),
     monSpeed: num('frMonSpeed', 42), monDetect: num('frMonDetect', 520), monCount: num('frMonCount', 6),
     monStar: num('frMonStar', 1), monShow: num('frMonShow', 1), monScale: num('frMonScale', 100),
     bossSpeed: num('frBossSpeed', 30), bossDetect: num('frBossDetect', 560), bossCount: num('frBossCount', 2),
@@ -6969,8 +7166,26 @@ if ($('#fieldBgmDel')) $('#fieldBgmDel').addEventListener('click', async () => {
     }
   } catch (err) {}
 });
+/* v19 : 스킬 버튼은 '한 번 터치'에 바로 발동한다.
+   click 은 모바일에서 늦거나(두 번 눌러야 하는 경우) 조이스틱과 엇갈리므로 pointerdown 에서 바로 처리하고,
+   뒤따라 오는 click 은 같은 터치로 보고 건너뛴다. */
 document.querySelectorAll('.fskill').forEach((b) => {
-  b.addEventListener('click', (e) => { e.stopPropagation(); useFieldSkill(b.dataset.fs); });
+  let lastTap = 0;
+  const fire = (e) => {
+    if (e) { if (e.cancelable) e.preventDefault(); e.stopPropagation(); }
+    const t = performance.now();
+    if (t - lastTap < 450) return;          /* pointerdown → click 중복 발동 막기 */
+    lastTap = t;
+    useFieldSkill(b.dataset.fs);
+  };
+  b.addEventListener('pointerdown', (e) => {
+    try { b.setPointerCapture(e.pointerId); } catch (err) {}
+    fire(e);
+  }, { passive: false });
+  b.addEventListener('click', (e) => { e.stopPropagation(); fire(null); });
+  /* 길게 누르기·더블탭 확대가 터치를 가로채지 않게 */
+  b.addEventListener('contextmenu', (e) => e.preventDefault());
+  b.addEventListener('touchstart', (e) => { e.stopPropagation(); }, { passive: true });
 });
 if ($('#outShopBtn')) $('#outShopBtn').addEventListener('click', openFieldShop);
 if ($('#fieldShopClose')) $('#fieldShopClose').addEventListener('click', () => $('#fieldShop').classList.add('hidden'));

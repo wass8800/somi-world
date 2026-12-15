@@ -545,13 +545,24 @@ function buildMap(W, H, FLOOR_Y) {
    위쪽은 상점가, 가운데는 강과 붉은 다리, 아래쪽은 노점 거리.
    다실 입구 앞은 큰 원형 안전 구역(결계)이다 — 안에는 장애물이 없다.
    ══════════════════════════════════════════════════════════════ */
+/* v19 : 안전지대 — 가로 반지름(rx) × 세로 반지름(ry) 타원.
+   다실 입구 문턱(문 아래 끝 + 여백)을 타원의 '아래 끝'으로 고정해,
+   크기를 키워도 문에서 떨어지지 않고 위·양옆으로만 넓어진다. */
+const SAFE_EDGE = 18;                 /* 문턱 바깥으로 조금 더 (문 앞을 감싼다) */
+const SAFE_CX = 2320;                 /* 다실 입구 문 앞 (예전 결계 중심과 같은 자리) */
+function safeGeom(rx, ry, doorBottom) {
+  const X = Math.max(40, Math.round(Number(rx) || 410));
+  const Y = Math.max(40, Math.round(Number(ry) || 410));
+  const bottom = (Number.isFinite(Number(doorBottom)) ? Number(doorBottom) : 2210 + 140) + SAFE_EDGE;
+  return { cx: SAFE_CX, cy: Math.round(bottom - Y), rx: X, ry: Y, r: Math.max(X, Y) };
+}
 const OUT2 = {
   W: 4640, H: 2520,
   SKY: 900,                       /* 밤하늘·상점가 높이 */
   RIVER: { y0: 900, y1: 1520 },
   BRIDGE: { x0: 1980, x1: 2940 },
   DOOR: { x: 2320, y: 2210, w: 136, h: 140 },
-  SAFE: { cx: 2320, cy: 2020, r: 410 },   /* 원형 안전 구역 (필드 안쪽에 꼭 들어오게) */
+  SAFE: safeGeom(410, 410),       /* 안전 구역 (가로×세로 타원 · 문턱에 붙어 있음) */
   BOSS: { x: 3560, y: 1800 }              /* 중간 보스 자리 (동쪽 광장) */
 };
 function buildOutside(W, H, FLOOR_Y) {
@@ -957,37 +968,39 @@ function buildOutside(W, H, FLOOR_Y) {
     });
   })();
 
-  /* ── 입구 앞 안전 구역 : 큰 원형 결계 (안에 장애물 없음 · 작은 팻말 없음) ── */
+  /* ── 입구 앞 안전 구역 : 타원 결계 (안에 장애물 없음 · 작은 팻말 없음) ──
+     v19 : 가로 rx · 세로 ry 를 따로 쓰고, 아래 끝은 문턱에 고정된다. */
   (function safeZone() {
-    const cx = SAFE.cx, cy = SAFE.cy, r = SAFE.r;
-    const gr = g.createRadialGradient(cx, cy, 10, cx, cy, r);
+    const cx = SAFE.cx, cy = SAFE.cy;
+    const rx = SAFE.rx || SAFE.r, ry = SAFE.ry || SAFE.r;
+    const rMax = Math.max(rx, ry);
+    const gr = g.createRadialGradient(cx, cy, 10, cx, cy, rMax);
     gr.addColorStop(0, 'rgba(255,232,170,.20)');
     gr.addColorStop(0.55, 'rgba(255,214,140,.11)');
     gr.addColorStop(0.9, 'rgba(255,206,120,.06)');
     gr.addColorStop(1, 'rgba(255,200,110,0)');
     g.fillStyle = gr;
-    g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fill();
-    /* 결계 테두리 : 숨쉬는 금빛 원 */
+    g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, 7); g.fill();
+    /* 결계 테두리 : 숨쉬는 금빛 타원 */
     g.save();
     g.strokeStyle = 'rgba(255,224,150,.55)';
     g.lineWidth = 8;
     g.shadowColor = 'rgba(255,206,120,.9)';
     g.shadowBlur = 26;
-    g.beginPath(); g.arc(cx, cy, r, 0, 7); g.stroke();
+    g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, 7); g.stroke();
     g.restore();
     g.save();
     g.strokeStyle = 'rgba(255,248,214,.9)';
     g.lineWidth = 2.4;
-    g.beginPath(); g.arc(cx, cy, r, 0, 7); g.stroke();
+    g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, 7); g.stroke();
     g.strokeStyle = 'rgba(255,236,180,.36)';
     g.lineWidth = 2;
-    g.beginPath(); g.arc(cx, cy, r - 26, 0, 7); g.stroke();
+    g.beginPath(); g.ellipse(cx, cy, Math.max(6, rx - 26), Math.max(6, ry - 26), 0, 0, 7); g.stroke();
     g.restore();
-    /* 결계 부적 : 원 둘레 여덟 곳 */
+    /* 결계 부적 : 타원 둘레 열두 곳 */
     for (let i = 0; i < 12; i++) {
       const a = i / 12 * Math.PI * 2;
-      const mx = cx + Math.cos(a) * r, my = cy + Math.sin(a) * r;
-      g.fillStyle = 'rgba(255,240,190,.85)';
+      const mx = cx + Math.cos(a) * rx, my = cy + Math.sin(a) * ry;
       R(mx, my - 8, 4, 16, 'rgba(255,240,190,.85)');
       R(mx - 8, my, 16, 4, 'rgba(255,240,190,.85)');
       g.fillStyle = 'rgba(255,255,236,.95)';
@@ -996,8 +1009,8 @@ function buildOutside(W, H, FLOOR_Y) {
     /* 바닥에 은은한 문양 고리 */
     g.strokeStyle = 'rgba(255,226,160,.14)';
     g.lineWidth = 2;
-    g.beginPath(); g.arc(cx, cy, r * 0.62, 0, 7); g.stroke();
-    g.beginPath(); g.arc(cx, cy, r * 0.34, 0, 7); g.stroke();
+    g.beginPath(); g.ellipse(cx, cy, rx * 0.62, ry * 0.62, 0, 0, 7); g.stroke();
+    g.beginPath(); g.ellipse(cx, cy, rx * 0.34, ry * 0.34, 0, 0, 7); g.stroke();
   })();
 
   /* ── 걸을 수 있는 곳 / 없는 곳 경계 ── */

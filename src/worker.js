@@ -95,7 +95,19 @@ const FURN_SOLID = { cushion: [70, 30], table: [150, 40], plant: [44, 26], shelf
 const OUT = { minX: 70, maxX: 4570, minY: 924, maxY: 2436, W: 4640, H: 2520 };
 const OUT_RIVER = { y0: 900, y1: 1520 };
 const OUT_BRIDGE = { x0: 1980, x1: 2940 };
-const OUT_SAFE = { cx: 2320, cy: 2020, r: 410 };   /* 원형 안전 구역 */
+/* v19 : 안전 구역은 가로(rx) × 세로(ry) 타원 — 다실 입구 문턱(문 아래 끝 + 여백)을
+   타원의 '아래 끝'으로 고정해, 크기를 키워도 문에서 떨어지지 않고 위·양옆으로만 넓어진다. */
+const OUT_DOOR = { x: 2320, y: 2210, w: 136, h: 140 };   /* 다실 입구 문 (map.js OUT2.DOOR 와 같은 값) */
+const SAFE_EDGE = 18;
+const OUT_SAFE = { cx: 2320, cy: 2020, r: 410, rx: 410, ry: 410 };
+function applySafeGeom(rx, ry) {
+  const X = Math.max(40, Math.round(Number(rx) || 410));
+  const Y = Math.max(40, Math.round(Number(ry) || 410));
+  OUT_SAFE.rx = X; OUT_SAFE.ry = Y; OUT_SAFE.r = Math.max(X, Y);
+  OUT_SAFE.cx = 2320;
+  OUT_SAFE.cy = Math.round(OUT_DOOR.y + OUT_DOOR.h + SAFE_EDGE - Y);
+}
+applySafeGeom(410, 410);
 const OUT_BOSS = { x: 3560, y: 1800 };             /* 중간 보스 자리 */
 const OUT_ENTRY = { x: 2320, y: 2280 };            /* 바깥으로 나왔을 때 서는 자리 (다실 입구 문 앞) */
 /* 바깥에서 걸을 수 없는 자리 — 클라이언트 map.js 의 buildOutside solids 와 같은 값 */
@@ -135,7 +147,7 @@ const FIELD_DEFAULT = {
   charSpeed: 78,
   starMax: 20, starCap: 20, starRespawn: 15, starOn: 1,
   /* v18 : 다실·필드 가로 시야(px) · 안전지대 반지름 · 안전지대 밖 별 최소 거리 */
-  roomView: 860, outView: 1160, safeR: 410, starGap: 120,
+  roomView: 860, outView: 1160, safeR: 410, safeRx: 170, safeRy: 170, starGap: 120,
   /* v18 : 몬스터 탐지 원 색 (테두리 hex · 내부 hex — 내부는 반투명으로 깐다) */
   monEdge: '#c6ccda', monFill: '#8fa0bd', bossEdge: '#60a0ff', bossFill: '#6a7cff',
   skills: {
@@ -151,7 +163,8 @@ const FIELD_BOUNDS = {
   bossSpeed: [5, 120], bossDetect: [80, 1600], bossCount: [0, 6], bossStar: [1, 10], bossShow: [0, 1], bossScale: [50, 200],
   trainMin: [1, 60], trainStar: [1, 20], charSpeed: [40, 200],
   starMax: [1, 80], starCap: [1, 200], starRespawn: [3, 600], starOn: [0, 1],
-  roomView: [480, 1600], outView: [600, 2200], safeR: [120, 900], starGap: [0, 800]
+  roomView: [480, 1600], outView: [600, 2200], safeR: [120, 900], starGap: [0, 800],
+  safeRx: [40, 1200], safeRy: [40, 1200]
 };
 /* v18 : 색 설정 키 (hex 검사) */
 const FIELD_COLORS = { monEdge: 1, monFill: 1, bossEdge: 1, bossFill: 1 };
@@ -1380,8 +1393,12 @@ export class AgitRoom {
       out[k] = num(base[k], D[k], lo, hi);
     }
     for (const k of Object.keys(FIELD_COLORS)) out[k] = col(base[k], D[k]);
-    /* v18 : 안전지대 반지름은 설정값을 따른다 (판정·요괴 진입·별 생성이 모두 이 값을 본다) */
-    OUT_SAFE.r = out.safeR;
+    /* v19 : 안전지대 가로×세로 — 예전처럼 safeR 하나만 저장되어 있으면 그 값을 가로·세로에 함께 쓴다 */
+    if (base.safeRx === undefined && base.safeRy === undefined && base.safeR !== undefined) {
+      out.safeRx = out.safeR; out.safeRy = out.safeR;
+    }
+    /* 판정·요괴 진입·별 생성이 모두 이 타원을 본다 */
+    applySafeGeom(out.safeRx, out.safeRy);
     this._frCache = out;
     return out;
   }
@@ -1435,9 +1452,12 @@ export class AgitRoom {
     return true;
   }
   inFieldSafe(x, y, pad) {
+    /* v19 : 클라이언트(inSafeZone)와 똑같은 타원 판정 — 화면의 결계 밖은 안전하지 않다 */
     const S = OUT_SAFE;
-    const d = Math.hypot(x - S.cx, y - S.cy);
-    return d < S.r + (pad || 0);
+    const p2 = pad || 0;
+    const rx = (S.rx || S.r) + p2, ry = (S.ry || S.r) + p2;
+    const nx = (x - S.cx) / rx, ny = (y - S.cy) / ry;
+    return nx * nx + ny * ny < 1;
   }
   outHumans() {
     /* v17 : 필드 인원·좌표를 메모리에서 바로 (DB 읽기 없음) */
@@ -1631,7 +1651,7 @@ export class AgitRoom {
       id: y.id, kind: y.kind === 'mon' ? 'mon' : 'elite', x: Math.round(y.x * 10) / 10, y: Math.round(y.y * 10) / 10,
       tx: Math.round(y.tx * 10) / 10, ty: Math.round(y.ty * 10) / 10,
       d: y.dir, w: y.walking ? 1 : 0, chase: y.chase ? 1 : 0, at: Math.max(0, y.alert || 0), step: y.step,
-      ch: Math.round((y.charge || 0) * 100) / 100, tg: y.target || ''
+      ch: Math.round((y.charge || 0) * 100) / 100, chv: (y.charge || 0) > 0 ? 0.5 : 0, tg: y.target || ''
     });
     const elites = (this.elites || []).map(pack);
     return {
@@ -2300,8 +2320,10 @@ export class AgitRoom {
       const rules = this.fieldRulesSet(m.rules || {});
       this.broadcast({ t: "field_rules", rules });
       this.send(ws, { t: "field_rules_saved", rules, stats: this.fieldStats() });
-      /* 새 설정으로 몬스터를 다시 배치해 접속 중인 필드 화면에 바로 반영 */
-      if (this.outHumans().length) { this.ensureYokai(); this.pushYokai(); }
+      /* v19 : 새 설정으로 몬스터를 다시 배치하고, 접속 중인 모든 필드 화면에 즉시 밀어 준다
+         (탐지 범위·표시를 바꾸면 새로고침 없이 점선 원 크기가 바로 따라온다) */
+      this.ensureYokai();
+      this.pushYokai();
       return;
     }
     /* ── v18 : 하쿠 필드 별 관리 (지금 뿌리기 · 모두 비우기) ── */

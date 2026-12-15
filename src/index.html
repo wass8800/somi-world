@@ -517,11 +517,13 @@
   @keyframes bwPulse{0%,100%{box-shadow:0 8px 22px rgba(0,0,0,.6),0 0 0 rgba(255,120,80,0)}
       50%{box-shadow:0 8px 22px rgba(0,0,0,.6),0 0 24px rgba(255,120,80,.85)}}
   /* 필드 전용 둥근 스킬 버튼 */
-  #fieldBar{position:absolute;right:10px;bottom:52px;z-index:7;display:flex;flex-direction:column;gap:9px;align-items:center}
+  #fieldBar{position:absolute;right:10px;bottom:52px;z-index:7;display:flex;flex-direction:column;gap:9px;align-items:center;touch-action:manipulation}
   .fskill{position:relative;width:60px;height:60px;border-radius:50%;border:2px solid #ffd27a;
       background:radial-gradient(circle at 38% 32%,#5a3a18,#2a1a08 72%);color:#ffe9c4;
       display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;
-      font-family:inherit;box-shadow:0 5px 14px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,236,180,.35)}
+      font-family:inherit;box-shadow:0 5px 14px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,236,180,.35);
+      touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;
+      cursor:pointer;transition:transform .06s ease-out}
   .fskill i{font-style:normal;font-size:24px;line-height:1;filter:drop-shadow(0 0 6px rgba(255,200,110,.7))}
   .fskill b{font-size:8.5px;font-weight:900;letter-spacing:-.4px;margin-top:1px;color:#ffe9c4}
   .fskill u{position:absolute;right:-3px;top:-3px;min-width:19px;height:19px;border-radius:999px;background:#c0562f;
@@ -1192,9 +1194,10 @@
 
       <div class="adminBox">
         <h4>🛡 안전지대 (입구 결계)</h4>
-        <div class="adminRow"><label>안전지대 반지름 (px)</label><input id="frSafeR" type="number" min="120" max="900" step="10" value="410"></div>
+        <div class="adminRow"><label>안전지대 가로 (px)</label><input id="frSafeRx" type="number" min="40" max="1200" step="10" value="410"></div>
+        <div class="adminRow"><label>안전지대 세로 (px)</label><input id="frSafeRy" type="number" min="40" max="1200" step="10" value="410"></div>
         <div class="adminRow"><label>안전지대 밖 별 최소 거리 (px)</label><input id="frStarGap" type="number" min="0" max="800" step="10" value="120"></div>
-        <p class="tiny" style="text-align:left;line-height:1.5">반지름을 바꾸면 황금 결계 원·안전 판정·요괴 진입 차단·별 생성 제외가 한 번에 따라와요.</p>
+        <p class="tiny" style="text-align:left;line-height:1.5">가로·세로를 따로 정하면 타원 결계가 돼요. 크기를 키워도 다실 입구 문턱에 붙어 있고, 위·양옆으로만 넓어져요. 안전 판정·요괴 진입 차단·별 생성 제외가 한 번에 따라와요.</p>
       </div>
 
       <div class="adminBox">
