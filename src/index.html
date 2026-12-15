@@ -606,6 +606,26 @@
       background:linear-gradient(#4a2f16,#201207);color:#ffe9c4;font-family:inherit;font-size:9px;
       font-weight:900;border-radius:7px;padding:2px 6px;cursor:pointer;white-space:nowrap}
   #buffHud .buff button:active{transform:scale(.94)}
+  /* ── v21 : 필드 배경음 볼륨 (필드 왼쪽 위 · 아무것도 가리지 않는 자리) ── */
+  #fieldVol{position:absolute;left:8px;top:38px;z-index:9;display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+  #fieldVolBtn{width:30px;height:30px;border-radius:50%;border:1.5px solid #ffd27a;
+      background:radial-gradient(circle at 38% 32%,#4a2f16,#1e1207 74%);color:#ffe9c4;font-size:14px;
+      font-family:inherit;line-height:1;cursor:pointer;box-shadow:0 3px 10px rgba(0,0,0,.55)}
+  #fieldVolBtn:active{transform:scale(.94)}
+  #fieldVolPop{background:rgba(16,10,6,.94);border:1.5px solid #7a5320;border-radius:11px;
+      padding:7px 9px 8px;box-shadow:0 6px 16px rgba(0,0,0,.6);width:152px}
+  #fieldVolPop .fvTop{font-size:10px;font-weight:900;color:#ffe3b8;margin-bottom:5px;white-space:nowrap}
+  #fieldVolPop .fvTop b{color:#ffefbe;font-variant-numeric:tabular-nums;margin-left:2px}
+  #fieldVolRange{width:100%;height:20px;margin:0 0 4px;accent-color:#e8b25a}
+  #fieldVolMute{width:100%;background:#3a2410;border:1px solid #8a6231;border-radius:7px;color:#ffe9c9;
+      font-family:inherit;font-size:9.5px;font-weight:900;padding:3px 0;cursor:pointer}
+  #fieldVolMute:active{transform:scale(.97)}
+  /* ── v21 : [관리] → [🌉 필드] 카테고리 접기/펼치기 ── */
+  .adminBox h4.acc{cursor:pointer;display:flex;align-items:center;gap:4px;user-select:none;
+      padding:3px 0 4px;border-bottom:1px solid rgba(200,168,119,.45)}
+  .adminBox h4.acc .accArrow{margin-left:auto;font-size:9px;color:#a8845a;transition:transform .16s}
+  .adminBox.fold h4.acc .accArrow{transform:rotate(-90deg)}
+  .adminBox.fold .accBody{display:none}
 </style>
 </head>
 <body>
@@ -634,14 +654,22 @@
     <div id="zoneBadge" class="hidden">안전구역</div>
     <div id="bossWarn" class="hidden"><b>⚠️ ⚡ 벼락 도깨비의 구역이에요</b><span>붉은 경고 원이 꽉 차기 전에 빠져나와!</span></div>
     <div id="fieldBar" class="hidden">
-      <button class="fskill" data-fs="teleport" title="순간이동"><i>⚡</i><b>순간이동</b><u id="fsTeleport">0</u></button>
+      <button class="fskill" data-fs="teleport" title="질풍"><i>⚡</i><b>질풍</b><u id="fsTeleport">0</u></button>
       <button class="fskill" data-fs="return" title="귀환"><i>🏮</i><b>귀환</b><u id="fsReturn">0</u></button>
       <button class="fskill" data-fs="invis" title="투명"><i>👻</i><b>투명</b><u id="fsInvis">0</u></button>
-      <button class="fskill" data-fs="gale" title="질풍"><i>💨</i><b>질풍</b><u id="fsGale">0</u></button>
+      <button class="fskill" data-fs="gale" title="축지법"><i>💨</i><b>축지법</b><u id="fsGale">0</u></button>
     </div>
     <div id="aiCount" class="hidden"></div>
     <div id="dogTimer" class="hidden"></div>
     <div id="buffHud" class="hidden"></div>
+    <div id="fieldVol" class="hidden">
+      <button id="fieldVolBtn" title="배경음 크기">🎵</button>
+      <div id="fieldVolPop" class="hidden">
+        <div class="fvTop">🎵 필드 배경음 <b id="fieldVolPct">35%</b></div>
+        <input id="fieldVolRange" type="range" min="0" max="100" step="1" value="35">
+        <button id="fieldVolMute">🔊 소리 켜짐</button>
+      </div>
+    </div>
     <div id="botMenu"></div>
     <div id="trainMsg" class="hidden">🚂 기차가 지나가요!<span>창밖 기차를 터치하면 별을 받을 수 있어요 ⭐</span></div>
     <div id="decoBar" class="hidden">
@@ -1028,7 +1056,7 @@
     </div>
     <div id="volCard" style="margin-top:8px">
       <h3>🔔 게임 효과음</h3>
-      <p>별 획득·기차·요괴 경고·낙뢰·질풍 소리를 켜고 끄세요</p>
+      <p>별 획득·기차·요괴 경고·낙뢰·축지법 소리를 켜고 끄세요</p>
       <div id="volQuick">
         <button id="sfxToggle">🔔 효과음 켜짐</button>
       </div>
@@ -1211,25 +1239,30 @@
     <div id="atab-field" class="hidden">
       <p class="modalSub" style="margin-bottom:6px">필드의 몬스터·기차·별·시야·안전지대와 필드스킬을 여기서 정해요. 저장하면 접속 중인 모든 화면에 바로 적용돼요.</p>
 
-      <div class="adminBox" style="margin-top:0;border-top:0;padding-top:0">
-        <h4>🖼 시야 (가로로 보이는 넓이)</h4>
+      <div class="adminBox open" style="margin-top:0;border-top:0;padding-top:0">
+        <h4 class="acc">👁️ 시야 <span class="accArrow">▼</span></h4>
+        <div class="accBody">
         <div class="adminRow"><label>다실 가로 시야</label><input id="frRoomView" type="number" min="480" max="1600" step="10" value="860"></div>
         <div class="adminRow"><label>필드 가로 시야</label><input id="frOutView" type="number" min="600" max="2200" step="10" value="1160"></div>
         <p class="tiny" style="text-align:left;line-height:1.5">작을수록 확대(가까이), 클수록 넓게 보여요. 세로는 화면 비율에 맞춰 자동으로 따라가요.</p>
+        </div>
       </div>
 
       <div class="adminBox">
-        <h4>🛡 안전지대 (입구 결계)</h4>
+        <h4 class="acc">🛡️ 안전지대 (입구 결계) <span class="accArrow">▼</span></h4>
+        <div class="accBody">
         <div class="adminRow"><label>안전지대 가로 (px)</label><input id="frSafeRx" type="number" min="40" max="1200" step="10" value="410"></div>
         <div class="adminRow"><label>안전지대 세로 (px)</label><input id="frSafeRy" type="number" min="40" max="1200" step="10" value="410"></div>
         <div class="adminRow"><label>안전지대 밖 별 최소 거리 (px)</label><input id="frStarGap" type="number" min="0" max="800" step="10" value="120"></div>
         <div class="adminRow"><label>요괴 접근 금지 여백 (px)</label><input id="frSafeBuf" type="number" min="0" max="600" step="10" value="60"></div>
         <div class="tiny" style="text-align:left;line-height:1.5">여백을 두면 요괴가 안전지대 둘레 이 거리만큼은 다가오지 못해요. 0이면 결계 경계까지만 막아요.</div>
         <p class="tiny" style="text-align:left;line-height:1.5">가로·세로를 따로 정하면 타원 결계가 돼요. 크기를 키워도 다실 입구 문턱에 붙어 있고, 위·양옆으로만 넓어져요. 안전 판정·요괴 진입 차단·별 생성 제외가 한 번에 따라와요.</p>
+        </div>
       </div>
 
       <div class="adminBox">
-        <h4>👹 일반 몬스터 (그림자 요괴)</h4>
+        <h4 class="acc">👹 일반 몬스터 (그림자 요괴) <span class="accArrow">▼</span></h4>
+        <div class="accBody">
         <div class="adminRow"><label>이동 속도</label><input id="frMonSpeed" type="number" min="5" max="120" value="42"><button id="frSave1">저장</button></div>
         <div class="adminRow"><label>탐지 가로 (px)</label><input id="frMonDetectRx" type="number" min="80" max="1600" step="10" value="520"></div>
         <div class="adminRow"><label>탐지 세로 (px)</label><input id="frMonDetectRy" type="number" min="80" max="1600" step="10" value="520"></div>
@@ -1242,10 +1275,12 @@
         <div class="adminRow"><label>크기 배율 (%)</label><input id="frMonScale" type="number" min="50" max="200" step="5" value="100"></div>
         <div class="adminRow"><label>탐지 테두리 색</label><input id="frMonEdge" type="color" value="#c6ccda" class="clrIn"></div>
         <div class="adminRow"><label>탐지 내부 색</label><input id="frMonFill" type="color" value="#8fa0bd" class="clrIn"></div>
+        </div>
       </div>
 
       <div class="adminBox">
-        <h4>👺 정예 ⚡ 벼락 도깨비</h4>
+        <h4 class="acc">⚡ 정예 · 벼락 도깨비 <span class="accArrow">▼</span></h4>
+        <div class="accBody">
         <div class="adminRow"><label>이동 속도</label><input id="frBossSpeed" type="number" min="5" max="120" value="30"></div>
         <div class="adminRow"><label>탐지 가로 (px)</label><input id="frBossDetectRx" type="number" min="80" max="1600" step="10" value="560"></div>
         <div class="adminRow"><label>탐지 세로 (px)</label><input id="frBossDetectRy" type="number" min="80" max="1600" step="10" value="560"></div>
@@ -1258,46 +1293,67 @@
         <div class="adminRow"><label>크기 배율 (%)</label><input id="frBossScale" type="number" min="50" max="200" step="5" value="100"></div>
         <div class="adminRow"><label>탐지 테두리 색</label><input id="frBossEdge" type="color" value="#60a0ff" class="clrIn"></div>
         <div class="adminRow"><label>탐지 내부 색</label><input id="frBossFill" type="color" value="#6a7cff" class="clrIn"></div>
+        </div>
       </div>
 
       <div class="adminBox">
-        <h4>🚂 기차 · 별 · 이동</h4>
-        <div class="adminRow"><label>기차 간격 (분)</label><input id="frTrainMin" type="number" min="1" max="60" value="5"></div>
-        <div class="adminRow"><label>기차 터치 보상 (별)</label><input id="frTrainStar" type="number" min="1" max="20" value="1"></div>
-        <div class="adminRow"><label>캐릭터 이동 속도</label><input id="frCharSpeed" type="number" min="40" max="200" value="78"></div>
+        <h4 class="acc">⭐ 필드 별 <span class="accArrow">▼</span></h4>
+        <div class="accBody">
         <div class="adminRow"><label>필드 동시 별 최대</label><input id="frStarMax" type="number" min="1" max="80" value="20"></div>
         <div class="adminRow"><label>하루 획득 한도 (별)</label><input id="frStarCap" type="number" min="1" max="200" value="20"></div>
         <div class="adminRow"><label>리스폰 간격 (초)</label><input id="frStarRespawn" type="number" min="3" max="600" value="15"></div>
         <div class="adminRow"><label>필드 별 자동 생성</label><label class="swWrap"><input id="frStarOn" type="checkbox" checked><span>ON / OFF</span></label></div>
-      </div>
-
-      <div class="adminBox">
-        <h4>✨ 필드 별 관리</h4>
         <div class="adminRow"><label>뿌릴 개수</label><input id="frRainN" type="number" min="1" max="80" value="10"></div>
         <div class="row2" style="margin-top:6px">
           <button class="btn ghost" id="frStarRain">✨ 지금 별 뿌리기</button>
           <button class="btn ghost" id="frStarClear">🧺 필드 별 비우기</button>
         </div>
         <div class="tiny" id="frStarMsg"></div>
+        </div>
       </div>
 
       <div class="adminBox">
-        <h4>🎵 필드 배경음악</h4>
+        <h4 class="acc">🚂 기차 · 이동 <span class="accArrow">▼</span></h4>
+        <div class="accBody">
+        <div class="adminRow"><label>기차 간격 (분)</label><input id="frTrainMin" type="number" min="1" max="60" value="5"></div>
+        <div class="adminRow"><label>기차 터치 보상 (별)</label><input id="frTrainStar" type="number" min="1" max="20" value="1"></div>
+        <div class="adminRow"><label>캐릭터 이동 속도</label><input id="frCharSpeed" type="number" min="40" max="200" value="78"></div>
+        </div>
+      </div>
+
+      <div class="adminBox">
+        <h4 class="acc">🐶 달구 산책 · 탐지 <span class="accArrow">▼</span></h4>
+        <div class="accBody">
+        <div class="adminRow"><label>달구 목줄/탐지 반지름 (px)</label><input id="frDogRange" type="number" min="60" max="450" step="10" value="140"></div>
+        <div class="adminRow"><label>목줄 지속 시간 (초)</label><input id="frDogWalkSec" type="number" min="30" max="600" step="10" value="120"></div>
+        <div class="adminRow"><label>탐지 테두리 표시 (점선 원)</label><label class="swWrap"><input id="frDogRingOn" type="checkbox" checked><span>ON / OFF</span></label></div>
+        <p class="tiny" style="text-align:left;line-height:1.5">이 반지름이 곧 목줄 최대 길이이고, 달구가 요괴를 발견해 다가가 짖는 거리예요. 필드에서 주인 발밑에 은은한 점선 원으로 보여요.</p>
+        </div>
+      </div>
+
+      <div class="adminBox">
+        <h4 class="acc">🎵 필드 배경음악 <span class="accArrow">▼</span></h4>
+        <div class="accBody">
+        <div class="adminRow"><label>필드 BGM 기본 볼륨 (%)</label><input id="frBgmVol" type="number" min="0" max="100" step="5" value="35"></div>
         <input type="file" id="fieldBgmFile" accept="audio/*" hidden>
-        <div class="row2" style="margin-top:0">
+        <div class="row2" style="margin-top:6px">
           <button class="btn ghost" id="fieldBgmUp">🎵 필드 BGM 올리기</button>
           <button class="btn ghost" id="fieldBgmDel">🗑 필드 BGM 삭제</button>
         </div>
         <p class="tiny" style="text-align:left;line-height:1.5" id="fieldBgmMsg">필드 BGM 을 올리면 밖에 나갔을 때 이 음악이 나오고, 다실로 들어오면 다실 BGM 으로 돌아가요.</p>
+        <p class="tiny" style="text-align:left;line-height:1.5">올린 음악이 없으면 기본 필드 음악이 나와요. 기본 볼륨은 은은하게 35% — 효과음을 가리지 않게 조절해 주세요. 필드 화면 왼쪽 위 🎵 로도 바로 바꿀 수 있어요.</p>
+        </div>
       </div>
 
       <div class="adminBox">
-        <h4>🛒 필드스킬 상품 (가격 별 · 횟수 · 노출)</h4>
-        <div class="adminRow"><label>⚡ 순간이동</label><input id="fsPriceTeleport" type="number" min="0" max="99" value="1"><input id="fsCountTeleport" type="number" min="1" max="99" value="3"><span class="swWrap"><input id="fsShowTeleport" type="checkbox" checked></span></div>
+        <h4 class="acc">🛒 필드스킬 상품 <span class="accArrow">▼</span></h4>
+        <div class="accBody">
+        <div class="adminRow"><label>⚡ 질풍 (순간이동)</label><input id="fsPriceTeleport" type="number" min="0" max="99" value="1"><input id="fsCountTeleport" type="number" min="1" max="99" value="3"><span class="swWrap"><input id="fsShowTeleport" type="checkbox" checked></span></div>
         <div class="adminRow"><label>🏮 귀환</label><input id="fsPriceReturn" type="number" min="0" max="99" value="1"><input id="fsCountReturn" type="number" min="1" max="99" value="1"><span class="swWrap"><input id="fsShowReturn" type="checkbox" checked></span></div>
         <div class="adminRow"><label>👻 투명 (5초)</label><input id="fsPriceInvis" type="number" min="0" max="99" value="2"><input id="fsCountInvis" type="number" min="1" max="99" value="1"><span class="swWrap"><input id="fsShowInvis" type="checkbox" checked></span></div>
-        <div class="adminRow"><label>💨 질풍 (5초 1.8배)</label><input id="fsPriceGale" type="number" min="0" max="99" value="2"><input id="fsCountGale" type="number" min="1" max="99" value="1"><span class="swWrap"><input id="fsShowGale" type="checkbox" checked></span></div>
+        <div class="adminRow"><label>💨 축지법 (5초 1.8배)</label><input id="fsPriceGale" type="number" min="0" max="99" value="2"><input id="fsCountGale" type="number" min="1" max="99" value="1"><span class="swWrap"><input id="fsShowGale" type="checkbox" checked></span></div>
         <p class="tiny" style="text-align:left;line-height:1.5">왼쪽 칸 = 가격(별), 가운데 칸 = 한 번에 주는 횟수, 오른쪽 체크 = 상점·스킬 버튼 노출</p>
+        </div>
       </div>
 
       <button class="btn" id="frSaveAll" style="margin-top:6px">💾 필드 설정 모두 저장</button>

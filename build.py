@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """클라이언트 조각(sprites/map/art/app)을 index.html 에 넣고,
 그 HTML 을 Worker 모듈 안에 넣어 dist/worker.js 를 만든다."""
+import base64
 import json
 import pathlib
 
@@ -26,6 +27,17 @@ for key, body in parts.items():
 worker = (src / "worker.js").read_text(encoding="utf-8")
 if "__HTML__" not in worker:
     raise SystemExit("src/worker.js 에 __HTML__ 자리가 없습니다")
+
+# v21 : 필드 기본 배경음(field_bgm.mp3)을 base64 로 worker 안에 넣는다 (별도 자산 업로드 없이 서빙)
+if "__FIELD_BGM_B64__" not in worker:
+    raise SystemExit("src/worker.js 에 __FIELD_BGM_B64__ 자리가 없습니다")
+bgm = src / "field_bgm.mp3"
+if bgm.exists():
+    b64 = base64.b64encode(bgm.read_bytes()).decode("ascii")
+    worker = worker.replace("__FIELD_BGM_B64__", b64)
+    print("field_bgm.mp3", len(b64), "b64 chars")
+else:
+    print("field_bgm.mp3 없음 — 내장 필드 BGM 은 비워 둡니다")
 
 out = worker.replace("__HTML__", json.dumps(html, ensure_ascii=False))
 dist = root / "dist"

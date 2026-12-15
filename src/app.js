@@ -85,7 +85,8 @@ const S = {
   field: null, fieldSkills: { teleport: 0, return: 0, invis: 0 }, seat: {}, absorb: [], invisUntil: 0,
   bossSwing: [], bossNear: 0, dog: {}, botMenu: null, fieldShopMsg: '', yokaiRules: null,
   /* v17 */ elite: [], yokaiSeen: false, strikeFx: [], moveBuf: { dir: 'down', t: 0 }, retRise: null, landedAt: 0,
-  /* v18 */ fieldBgmVer: 0, galeUntil: 0, comboPop: null
+  /* v18 */ fieldBgmVer: 0, galeUntil: 0, comboPop: null,
+  /* v21 */ fieldVolPct: null, tpGhosts: [], tpNote: null
 };
 window.__somi = S;
 window.__spriteFor = (e, isBot) => spriteFor(e, !!isBot);
@@ -194,9 +195,23 @@ function blockedByChar(x, y, me) {
   }
   return false;
 }
+/* v21 : 요괴 몸(36px)으로 걸어 들어가지 못하게 한다 — 빠져나오는 방향은 막지 않는다 */
+function blockedByYokai(x, y, me) {
+  if (S.scene !== 'out' || !me) return false;
+  const list = (S.yokai || []).concat(S.elite || []);
+  for (const y0 of list) {
+    const px = y0.rx === undefined ? y0.x : y0.rx;
+    const py = y0.ry === undefined ? y0.y : y0.ry;
+    const dNew = dist(x, y, px, py);
+    if (dNew >= 34) continue;
+    const dOld = dist(me.x, me.y, px, py);
+    if (dNew < dOld - 0.01) return true;   /* 더 가까워지는 걸음만 막는다 */
+  }
+  return false;
+}
 function moveBy(me, dx, dy) {
-  if (dx) { const nx = me.x + dx; if (walkable(nx, me.y) && !blockedByChar(nx, me.y, me)) me.x = nx; }
-  if (dy) { const ny = me.y + dy; if (walkable(me.x, ny) && !blockedByChar(me.x, ny, me)) me.y = ny; }
+  if (dx) { const nx = me.x + dx; if (walkable(nx, me.y) && !blockedByChar(nx, me.y, me) && !blockedByYokai(nx, me.y, me)) me.x = nx; }
+  if (dy) { const ny = me.y + dy; if (walkable(me.x, ny) && !blockedByChar(me.x, ny, me) && !blockedByYokai(me.x, ny, me)) me.y = ny; }
 }
 function separate(me, dt) {
   for (const c of charList()) {
@@ -882,7 +897,7 @@ function onMsg(m) {
         SFX.ret();
       } else if (m.id === 'gale') {
         S.galeUntil = performance.now() + 5000;
-        toast('💨 5초 동안 이동 속도 1.8배!');
+        toast('💨 축지법! 5초 동안 이동 속도 1.8배');
         SFX.gale();
       } else if (m.id === 'invis') {
         S.invisUntil = performance.now() + 5000;
@@ -892,13 +907,15 @@ function onMsg(m) {
         /* v17 : 서버가 확정한 도착지로 내 캐릭터도 실제로 옮긴다 (출발·도착 잔상) */
         if (S.me) {
           S.absorb.push({ kind: 'tp', x: S.me.rx, y: S.me.ry, t0: performance.now() });
+          /* v21 : 질풍 — 지나온 경로를 따라 반투명 잔상 5겹 */
+          spawnTpGhosts(S.me.rx, S.me.ry, m.x, m.y);
           S.me.x = S.me.rx = m.x;
           S.me.y = S.me.ry = m.y;
           S.me.walking = false;
           S.target = null;
         }
         S.absorb.push({ kind: 'tp', x: m.x, y: m.y, t0: performance.now() });
-        toast('⚡ 순간이동!');
+        toast('⚡ 질풍!');
         SFX.take();
       }
       paintFieldSkills();
@@ -1062,6 +1079,11 @@ function applyYokai(m) {
       dir: dg.d || (old ? old.dir : 'down'), walking: !!dg.w, b: dg.b || 0, tg: dg.tg || '',
       barkT: old ? old.barkT : 0
     };
+    /* v21 : dog_bark 이벤트를 놓쳐도 barkSeq 가 올라가면 반드시 '멍멍!' 소리를 낸다 */
+    if (old && (dg.b || 0) > (old.b || 0) && (now - (old.barkT || 0)) > 400) {
+      S.fieldDog.barkT = now;
+      SFX.bark();
+    }
   }
 }
 
@@ -1719,6 +1741,8 @@ function draw(now) {
     drawChar(item.e, item.kind === 'b', now);
   }
 
+  /* v21 : 질풍 잔상 (캐릭터 뒤 · 요괴 앞) */
+  if (S.scene === 'out') drawTpGhosts(now);
   /* v16 : 달구 산책 목줄 */
   if (S.scene === 'in') drawDogLeash(now);
   /* 별사탕 (콘페이토) */
@@ -1920,6 +1944,65 @@ function drawAbsorb(now) {
     g2.restore();
   }
   S.absorb = keep;
+}
+
+/* ═══════════ v21 : 질풍 잔상 — 출발지→도착지 경로를 따라 반투명 캐릭터 5겹 ═══════════ */
+function spawnTpGhosts(x0, y0, x1, y1) {
+  if (!S.me) return;
+  const d = Math.hypot(x1 - x0, y1 - y0);
+  if (d < 8) return;
+  const now = performance.now();
+  const N = 5;
+  S.tpGhosts = S.tpGhosts || [];
+  for (let i = 0; i < N; i++) {
+    const t = (i + 0.55) / (N + 0.4);          /* 0.10 … 0.92 : 출발지에서 도착지로 차례대로 */
+    S.tpGhosts.push({
+      x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t,
+      dir: S.me.dir || 'down',
+      t0: now + i * 28, dur: 360 + i * 45
+    });
+  }
+  while (S.tpGhosts.length > 12) S.tpGhosts.shift();
+}
+function drawTpGhosts(now) {
+  if (!S.tpGhosts || !S.tpGhosts.length) return;
+  const keep = [];
+  const spr = S.me ? spriteFor(S.me, false) : null;
+  const w0 = spr && spr.w ? spr.w : 196;
+  let base = 'right';
+  if (S.me && S.me.prof && S.me.prof.kind === 'spr' && S.me.prof.spr && SPR_FACING[S.me.prof.spr]) base = SPR_FACING[S.me.prof.spr];
+  else if (S.me) base = (S.me.prof && S.me.prof.facing) || 'right';
+  for (const g of S.tpGhosts) {
+    const p = (now - g.t0) / g.dur;
+    if (p < 0) { keep.push(g); continue; }
+    if (p >= 1) continue;
+    keep.push(g);
+    const px = sx(g.x), py = sy(g.y);
+    if (px < -120 || px > VW + 120 || py < -80 || py > VH + 120) continue;
+    const w = w0 * ZOOM, h = (spr && spr.h ? spr.h : 196) * ZOOM;
+    const a = 0.42 * Math.pow(1 - p, 1.5);
+    const flip = !(spr && spr.noFlip) && ((g.dir === 'left' && base === 'right') || (g.dir === 'right' && base === 'left'));
+    /* 발밑 하늘빛 잔물결 */
+    g2.save();
+    g2.globalAlpha = Math.min(1, a * 1.6);
+    g2.strokeStyle = 'rgba(150,235,255,.9)';
+    g2.lineWidth = 1.6 * ZOOM;
+    g2.beginPath(); g2.ellipse(px, py, (13 + p * 12) * ZOOM, (4.5 + p * 4) * ZOOM, 0, 0, 7); g2.stroke();
+    g2.restore();
+    if (!spr || !spr.cv) continue;
+    g2.save();
+    g2.globalAlpha = a;
+    g2.translate(px, py);
+    if (flip) g2.scale(-1, 1);
+    g2.drawImage(spr.cv, Math.round(-w / 2), Math.round(-h), Math.round(w), Math.round(h));
+    /* 잔상만의 하늘빛 덧칠 — 실루엣이 배경에 묻히지 않게 */
+    g2.globalCompositeOperation = 'source-atop';
+    g2.globalAlpha = a * 0.5;
+    g2.fillStyle = '#9fe8ff';
+    g2.fillRect(Math.round(-w / 2), Math.round(-h), Math.round(w), Math.round(h));
+    g2.restore();
+  }
+  S.tpGhosts = keep;
 }
 
 function drawStar(st, now) {
@@ -3806,7 +3889,8 @@ const BGM = {
     this.ensure();
     if (this.ac && this.ac.state === 'suspended') this.ac.resume();
     this.want = true;
-    if ((this.custom || S.bgmVer) && this.audio && this.audio.paused) this.playFile(S.bgmVer);
+    /* v21 : 어떤 곡을 틀지는 장면(다실·필드)이 정한다 */
+    if (this.audio && this.audio.paused) { try { this.applyZone(); } catch (e) {} }
   },
   start() {
     this.ensure();
@@ -3815,11 +3899,10 @@ const BGM = {
     if (this.ac.state === 'suspended') this.ac.resume();
     this.applyZone();
   },
-  /* v18 : 다실 · 필드마다 다른 배경 음악 (필드 BGM 이 없으면 다실 BGM 을 그대로 쓴다) */
+  /* v18 : 다실 · 필드마다 다른 배경 음악 (v21 : 필드에는 올린 곡이 없으면 내장 기본 필드 음악이 나온다) */
   applyZone() {
     this.ensure();
-    const fieldOn = S.scene === 'out' && S.fieldBgmVer;
-    if (fieldOn) { this.playFile(S.fieldBgmVer, 'field'); return; }
+    if (S.scene === 'out') { this.playFile(S.fieldBgmVer || 0, 'field'); return; }
     if (S.bgmVer) { this.playFile(S.bgmVer, 'in'); return; }
     /* 올린 음악이 하나도 없으면 내장 앰비언트 */
     this.custom = false;
@@ -3837,7 +3920,7 @@ const BGM = {
     }
   },
   startAmbient() {
-    if (!this.ac || this.custom || S.bgmVer) return;
+    if (!this.ac || this.custom || S.bgmVer || S.scene === 'out') return;
     if (this.timer) return;
     try { this.amb.gain.setValueAtTime(1, this.ac.currentTime); } catch (e) { this.amb.gain.value = 1; }
     this.step = 0;
@@ -3895,7 +3978,7 @@ const BGM = {
     S.vol = v;
     if (this.master) this.master.gain.value = volGain();
     if (this.sfx) this.sfx.gain.value = sfxGain();
-    if (this.audio) this.audio.volume = volAudio();
+    if (this.audio) this.audio.volume = S.scene === 'out' ? fieldVolGain() : volAudio();
   },
   /* 업로드 BGM : <audio> 한 갈래로만 재생한다 (WebAudio 디코딩·앰비언트와 절대 겹치지 않게) */
   async loadCustom(ver) {
@@ -3913,17 +3996,60 @@ const BGM = {
       this.audio.preload = 'auto';
       this.audio.setAttribute('playsinline', '');
     }
-    const v = (field ? 'f' : 'r') + String(ver || (field ? S.fieldBgmVer : S.bgmVer) || 0);
+    const used = ver || (field ? S.fieldBgmVer : S.bgmVer) || 0;
+    const v = (field ? 'f' : 'r') + String(used);
+    const target = field ? fieldVolGain() : volAudio();
+    /* v21 : 필드에 올린 곡이 없으면 내장 기본 필드 음악(/bgm-field.mp3) */
+    const src = field
+      ? (used ? '/field-bgm.mp3?v=' + String(used) : '/bgm-field.mp3')
+      : '/bgm.mp3?v=' + String(used);
     if (this.audio.dataset.v !== v) {
-      this.audio.dataset.v = v;
-      this.audio.src = (field ? '/field-bgm.mp3?v=' : '/bgm.mp3?v=') + String(ver || (field ? S.fieldBgmVer : S.bgmVer) || 0);
-      this.audio.load();
+      /* 곡이 바뀔 때 갑자기 끊기지 않게 : 지금 곡을 살짝 줄이고 → 새 곡을 올리며 키운다 */
+      this.swapSrc(v, src, target);
+      return;
     }
-    this.audio.volume = volAudio();
+    this.fadeTo(target, 260);
     try {
       const p = this.audio.play();
       if (p && p.catch) p.catch(() => {});
     } catch (e) {}
+  },
+  /* v21 : 볼륨을 부드럽게 옮긴다 (곡 전환 · 장면 전환 시 튀지 않게) */
+  fadeTo(target, ms) {
+    const a = this.audio;
+    if (!a) return;
+    if (this.fadeT) { clearInterval(this.fadeT); this.fadeT = null; }
+    const to = clamp(Number(target) || 0, 0, 1);
+    const from = a.volume;
+    if (Math.abs(from - to) < 0.02) { a.volume = to; return; }
+    const t0 = performance.now(), d = Math.max(60, ms || 240);
+    this.fadeT = setInterval(() => {
+      const p = Math.min(1, (performance.now() - t0) / d);
+      try { a.volume = clamp(from + (to - from) * p, 0, 1); } catch (e) {}
+      if (p >= 1) { clearInterval(this.fadeT); this.fadeT = null; }
+    }, 40);
+  },
+  swapSrc(v, src, target) {
+    const a = this.audio;
+    if (!a) return;
+    if (this.fadeT) { clearInterval(this.fadeT); this.fadeT = null; }
+    const start = () => {
+      a.dataset.v = v;
+      a.src = src;
+      try { a.volume = 0; a.load(); } catch (e) {}
+      try {
+        const p = a.play();
+        if (p && p.catch) p.catch(() => {});
+      } catch (e) {}
+      this.fadeTo(target, 420);
+    };
+    if (!a.src || a.paused) { start(); return; }
+    const from = a.volume, t0 = performance.now(), d = 220;
+    this.fadeT = setInterval(() => {
+      const p = Math.min(1, (performance.now() - t0) / d);
+      try { a.volume = clamp(from * (1 - p), 0, 1); } catch (e) {}
+      if (p >= 1) { clearInterval(this.fadeT); this.fadeT = null; start(); }
+    }, 40);
   },
   fallbackAudio(ver) { this.playFile(ver); }
 };
@@ -3983,14 +4109,34 @@ const SFX = {
     src.connect(bp); bp.connect(g); g.connect(this.out() || ac.destination);
     src.start(t); src.stop(t + dur + 0.02);
   },
-  /* v20 : 달구가 요괴에게 짖는 짧은 소리 '멍멍!' */
+  /* v20 : 달구가 요괴에게 짖는 소리 '멍멍!'
+     v21 : BGM.sfx 출력으로 또렷하게 두 번 — 450~1100Hz 대역에서 빠르게 올라갔다 내려오는 개 짖는 모양 */
   bark() {
     const ac = this.ctx();
     if (!ac) return;
-    this.blip(640, undefined, 0.10, 0.075, 'square');
-    const t = ac.currentTime + 0.01;
-    this.blip(430, t + 0.14, 0.12, 0.07, 'square');
-    if (Math.random() < 0.6) this.blip(560, t + 0.30, 0.08, 0.05, 'square');
+    const out = this.out() || ac.destination;
+    const t0 = ac.currentTime + 0.01;
+    const one = (t, vol) => {
+      const o = ac.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(520, t);
+      o.frequency.linearRampToValueAtTime(1080, t + 0.045);
+      o.frequency.linearRampToValueAtTime(780, t + 0.115);
+      o.frequency.exponentialRampToValueAtTime(460, t + 0.19);
+      const bp = ac.createBiquadFilter();
+      bp.type = 'bandpass'; bp.frequency.value = 920; bp.Q.value = 0.9;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + 0.014);
+      g.gain.exponentialRampToValueAtTime(vol * 0.55, t + 0.10);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.21);
+      o.connect(bp); bp.connect(g); g.connect(out);
+      o.start(t); o.stop(t + 0.24);
+      /* 'ㅁ' 받치기 — 아주 짧은 소리 숨결 */
+      this.noise(t, 0.07, vol * 0.5, 700, 0.7);
+    };
+    one(t0, 0.34);
+    one(t0 + 0.26, 0.30);
   },
   take() {
     const ac = this.ctx();
@@ -4111,6 +4257,23 @@ function volGain() { return (S.muted ? 0 : S.volLv / 10) * 0.18; }
 /* v20.2 : 효과음 볼륨 — 배경음처럼 0.18배로 깎지 않고, 슬라이더를 따라가되 바닥을 둬서 폰 스피커에서 늘 들리게 */
 function sfxGain() { return 0.60 + 0.40 * (clamp(S.volLv || 4, 1, 10) / 10); }
 function volAudio() { return (S.muted ? 0 : S.volLv / 10) * 0.35; }
+/* v21 : 필드 배경음 — 하쿠가 정한 기본값(%)을 쓰고, 필드에서 직접 바꾼 값(localStorage)이 있으면 그 값을 쓴다 */
+function fieldBgmDefaultPct() {
+  const n = Number(S.field && S.field.fieldBgmVol);
+  return Number.isFinite(n) ? clamp(n, 0, 100) : 35;
+}
+function fieldVolPct() {
+  /* null(아직 안 정함)을 0 으로 읽지 않게 — 숫자일 때만 내 값을 쓴다 */
+  const raw = S.fieldVolPct;
+  const own = (raw === null || raw === undefined || raw === '') ? NaN : Number(raw);
+  return Number.isFinite(own) ? clamp(own, 0, 100) : fieldBgmDefaultPct();
+}
+/* 필드 배경음 볼륨 : 기본 35% 만큼 작게 · 전체 볼륨을 낮추면 함께 낮아지고 음소거면 0 */
+function fieldVolGain() {
+  if (S.muted) return 0;
+  const lvl = clamp((S.volLv || 4) / 4, 0, 1.5);
+  return clamp((fieldVolPct() / 100) * lvl, 0, 1);
+}
 function paintVolume() {
   const lv = S.muted ? 0 : S.volLv;
   const val = $('#volVal');
@@ -4139,6 +4302,11 @@ function paintVolume() {
   S.muted = S.volLv <= 0;
   if (S.volLv <= 0) S.volLv = 4;
   S.vol = S.volLv / 10;
+  /* v21 : 내가 필드에서 맞춰 둔 필드 배경음 볼륨 */
+  try {
+    const fv = localStorage.getItem('somi.fieldVol');
+    if (fv !== null && fv !== '') S.fieldVolPct = clamp(parseFloat(fv), 0, 100);
+  } catch (e) {}
   paintVolume();
 })();
 function setVolume(lv, muted) {
@@ -4161,6 +4329,38 @@ $('#settingsClose').addEventListener('click', () => $('#settings').classList.add
 if ($('#volDown')) $('#volDown').addEventListener('click', () => setVolume(S.muted ? 1 : S.volLv - 1, false));
 if ($('#volUp')) $('#volUp').addEventListener('click', () => setVolume(S.muted ? 1 : S.volLv + 1, false));
 if ($('#volMute')) $('#volMute').addEventListener('click', () => setVolume(S.volLv, !S.muted));
+
+/* ═══════════ v21 : 필드 화면 배경음 버튼 (왼쪽 위 🎵 — 버프 HUD·스킬 버튼을 가리지 않는 자리) ═══════════ */
+function paintFieldVol() {
+  const pct = Math.round(fieldVolPct());
+  const r = $('#fieldVolRange');
+  if (r && document.activeElement !== r) r.value = String(pct);
+  const t = $('#fieldVolPct');
+  if (t) t.textContent = pct + '%';
+  const mb = $('#fieldVolMute');
+  if (mb) mb.textContent = S.muted ? '🔇 소리 꺼짐' : '🔊 소리 켜짐';
+  const btn = $('#fieldVolBtn');
+  if (btn) btn.textContent = (S.muted || pct <= 0) ? '🔇' : '🎵';
+}
+function setFieldVol(pct) {
+  S.fieldVolPct = clamp(Math.round(Number(pct) || 0), 0, 100);
+  try { localStorage.setItem('somi.fieldVol', String(S.fieldVolPct)); } catch (e) {}
+  paintFieldVol();
+  if (S.scene === 'out' && BGM.audio) BGM.fadeTo(fieldVolGain(), 120);
+}
+(function initFieldVol() {
+  const btn = $('#fieldVolBtn'), pop = $('#fieldVolPop'), r = $('#fieldVolRange'), mb = $('#fieldVolMute');
+  if (btn && pop) btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    pop.classList.toggle('hidden');
+    paintFieldVol();
+  });
+  if (pop) pop.addEventListener('click', (e) => e.stopPropagation());
+  if (r) r.addEventListener('input', () => setFieldVol(r.value));
+  if (mb) mb.addEventListener('click', () => { setVolume(S.volLv, !S.muted); paintFieldVol(); });
+  document.addEventListener('click', () => { if (pop) pop.classList.add('hidden'); });
+  paintFieldVol();
+})();
 if ($('#sfxToggle')) $('#sfxToggle').addEventListener('click', () => { SFX.setOn(!SFX.on); if (SFX.on) SFX.take(); });
 paintSfx();
 
@@ -5339,6 +5539,11 @@ function setSceneUI() {
   if (zb) zb.classList.toggle('hidden', !out);
   const bw = $('#bossWarn');
   if (bw && !out) bw.classList.add('hidden');
+  /* v21 : 필드 배경음 버튼은 필드에서만 · 다실로 돌아오면 팝오버도 닫는다 */
+  const fv = $('#fieldVol');
+  if (fv) fv.classList.toggle('hidden', !out);
+  if (!out) { const pv = $('#fieldVolPop'); if (pv) pv.classList.add('hidden'); }
+  if (out) { try { paintFieldVol(); } catch (e) {} }
   if (!out) { S.bossNear = 0; }
   closeBotMenu();
   paintOutHud();
@@ -5776,7 +5981,16 @@ function updateYokai(dt, now) {
     /* 닿으면 별이 깎인다 (하쿠는 예외 · 안전 구역 안에서는 안전 · 투명 중에는 안 닿는다) */
     const safe = inSafeZone(S.me.x, S.me.y);
     const invisible = S.invisUntil && performance.now() < S.invisUntil;
-    if (S.role !== 'haku' && !invisible && now > S.outInv && !safe && Math.hypot(S.me.x - y.x, S.me.y - y.y) < 30) outHit(y);
+    /* v21 : 화면에 그려진 자리(rx/ry)로 판정한다 — 몸이 닿았을 때는 그대로 별이 깎인다 */
+    const dxm = S.me.x - y.rx, dym = S.me.y - y.ry;
+    const dm = Math.hypot(dxm, dym);
+    if (S.role !== 'haku' && !invisible && now > S.outInv && !safe && dm < 39) outHit(y);
+    /* v21 : 몸이 겹치지 않게 36px 를 유지한다 (밀어내기는 판정 다음이라 맞을 때는 맞는다) */
+    if (dm < 36 && dm > 0.01) {
+      const ux = dxm / dm, uy = dym / dm;
+      y.rx = S.me.x - ux * 36;
+      y.ry = S.me.y - uy * 36;
+    }
   }
   /* v20 : 필드 달구도 서버 좌표로 부드럽게 이어 그린다 (순간이동 없이 일정 속도로 따라붙는다) */
   const fdog = S.fieldDog;
@@ -7037,7 +7251,7 @@ function buffRows() {
     rows.push({ cls: 'invis', icon: '👻', name: '은신', time: Math.ceil((S.invisUntil - pn) / 1000) + '초', desc: '요괴에게 들키지 않음' });
   }
   if (S.galeUntil && pn < S.galeUntil) {
-    rows.push({ cls: 'gale', icon: '💨', name: '질풍', time: Math.ceil((S.galeUntil - pn) / 1000) + '초', desc: '이동 속도 증가' });
+    rows.push({ cls: 'gale', icon: '💨', name: '축지법', time: Math.ceil((S.galeUntil - pn) / 1000) + '초', desc: '이동 속도 증가' });
   }
   if (S.scene === 'out' && S.outInv && pn < S.outInv) {
     rows.push({ cls: 'prot', icon: '🛡', name: '피격 보호', time: Math.ceil((S.outInv - pn) / 1000) + '초', desc: '잠시 요괴에게 다치지 않음' });
@@ -7081,15 +7295,24 @@ function paintDogTimer() {
   paintBuffHud(true);
 }
 /* v20.1 : 목줄 길이·처짐 — 그린 자리와 줄 끝을 같은 좌표로 맞추기 위한 도우미 */
-const LEASH_MAX = 110;
+/* v21 : 목줄 최대 길이는 하쿠가 [🌉 필드] 에서 정한 값(dogRange)을 쓴다 (기본 140px) */
+function dogRange() {
+  const v = Number(S.field && S.field.dogRange);
+  return Math.max(60, Math.min(450, Number.isFinite(v) && v > 0 ? v : 140));
+}
+function dogRingOn() {
+  const f = S.field || {};
+  return f.dogRingOn === undefined ? true : !!Number(f.dogRingOn);
+}
 function leashLive(d) { return !!(d && d.walk && d.walkUntil >= Date.now()); }
-/* 달구를 주인 곁 LEASH_MAX 안으로 당긴다 (넘은 만큼만, 방향·걷는 모션도 함께) */
+/* 달구를 주인 곁 dogRange 안으로 당긴다 (넘은 만큼만, 방향·걷는 모션도 함께) */
 function pullToLeash(e, who) {
   if (!e || !who) return 0;
+  const max = dogRange();
   const dx = e.rx - who.rx, dy = e.ry - who.ry;
   const dd = Math.hypot(dx, dy);
-  if (!(dd > LEASH_MAX)) return 0;
-  const k = LEASH_MAX / dd;
+  if (!(dd > max)) return 0;
+  const k = max / dd;
   const nx = who.rx + dx * k, ny = who.ry + dy * k;
   const moved = Math.hypot(nx - e.rx, ny - e.ry);
   e.rx = nx; e.ry = ny;
@@ -7119,9 +7342,10 @@ function leashStep(now) {
   const fd = S.fieldDog;
   if (fd && S.scene === 'out' && S.me) pullToLeash(fd, S.me);
 }
-/* 두 지점 거리에 따른 줄 처짐 — 가까우면 축 늘어지고 110px 에 가까우면 팽팽해진다 */
+/* 두 지점 거리에 따른 줄 처짐 — 가까우면 축 늘어지고 목줄 끝에 가까우면 팽팽해진다 */
 function leashSag(now, dist, moving, zoom) {
-  const t = clamp((dist - 45) / 65, 0, 1);
+  const mx = dogRange();
+  const t = clamp((dist - mx * 0.4) / Math.max(20, mx * 0.6), 0, 1);
   const sag = (27 - 22 * t) * zoom;
   const rhythm = moving ? Math.sin(now / 110) : 0;
   return { sag, rhythm, wob: rhythm * 2.2 * zoom, side: rhythm * 1.6 * zoom };
@@ -7130,6 +7354,20 @@ function leashSag(now, dist, moving, zoom) {
 function drawFieldDog(now) {
   const fd = S.fieldDog;
   if (!fd || !S.me || S.scene !== 'out') return;
+  /* v21 : 목줄 최대 길이 = 달구 탐지 반지름 — 주인 중심의 은은한 점선 원 */
+  if (dogRingOn()) {
+    const rg = dogRange();
+    const cx = sx(S.me.rx), cy = sy(S.me.ry);
+    const rx = rg * ZOOM, ry = rg * 0.55 * ZOOM;
+    const pulse = 0.5 + 0.5 * Math.sin(now / 900);
+    g2.save();
+    g2.strokeStyle = 'rgba(255,206,120,' + (0.22 + 0.14 * pulse).toFixed(3) + ')';
+    g2.lineWidth = 1.4;
+    g2.setLineDash([6, 7]);
+    g2.lineDashOffset = -(now / 55) % 13;
+    g2.beginPath(); g2.ellipse(cx, cy - 6 * ZOOM, rx, ry, 0, 0, 7); g2.stroke();
+    g2.restore();
+  }
   /* v20.1 : 그린 자리(rx,ry)를 그대로 줄 끝으로 — 줄이 허공에 뜨지 않는다 */
   const dd = Math.hypot(fd.rx - S.me.rx, fd.ry - S.me.ry);
   const x1 = sx(fd.rx), y1 = sy(fd.ry) - 14 * ZOOM;
@@ -7262,7 +7500,7 @@ function useFieldSkill(id) {
     const buf = S.moveBuf || { dir: 'down', t: 0 };
     const sinceMove = performance.now() - (buf.t || 0);
     const buffered = sinceMove < 450;
-    if (!S.me.walking && !buffered) { toast('⚡ 순간이동은 움직이는 중에만 쓸 수 있어요'); return; }
+    if (!S.me.walking && !buffered) { toast('⚡ 질풍은 움직이는 중에만 쓸 수 있어요'); return; }
     const dir = (S.me.walking ? S.me.dir : (buf.dir || S.me.dir)) || 'down';
     const v = dir === 'up' ? [0, -1] : dir === 'down' ? [0, 1] : dir === 'left' ? [-1, 0] : [1, 0];
     const far = 220;
@@ -7293,7 +7531,7 @@ function useFieldSkill(id) {
     send({ t: 'field_use', id: 'invis' });
   }
   if (id === 'gale') {
-    if (S.galeUntil && performance.now() < S.galeUntil) { toast('💨 이미 질풍을 타고 있어요'); return; }
+    if (S.galeUntil && performance.now() < S.galeUntil) { toast('💨 이미 축지법을 쓰고 있어요'); return; }
     send({ t: 'field_use', id: 'gale' });
   }
 }
@@ -7304,10 +7542,10 @@ function openFieldShop() {
 }
 function fieldSkillDefs() {
   return [
-    { id: 'teleport', icon: '⚡', name: '순간이동', desc: '조이스틱으로 움직이는 동안에만 쓸 수 있어요. 바라보는 방향으로 최대 220px를 순식간에 지나가고, 장애물 앞에서는 안전하게 멈춰요.' },
+    { id: 'teleport', icon: '⚡', name: '질풍', desc: '조이스틱으로 움직이는 동안에만 쓸 수 있어요. 바라보는 방향으로 최대 220px를 순식간에 지나가고, 장애물 앞에서는 안전하게 멈춰요. 지나온 길에는 잠상이 남아요.' },
     { id: 'return', icon: '🏮', name: '귀환', desc: '하쿠가 나타나 다실까지 안전하게 데려다 줍니다.' },
     { id: 'invis', icon: '👻', name: '투명', desc: '5초 동안 몸이 투명해져 몬스터가 나를 탐지하지 못해요.' },
-    { id: 'gale', icon: '💨', name: '질풍', desc: '5초 동안 바람을 타고 이동 속도가 1.8배가 돼요. 별을 모을 때, 요괴에게서 달아날 때 좋아요.' }
+    { id: 'gale', icon: '💨', name: '축지법', desc: '5초 동안 바람을 타고 이동 속도가 1.8배가 돼요. 별을 모을 때, 요괴에게서 달아날 때 좋아요.' }
   ];
 }
 /* v18 : 하쿠가 꺼 둔(OFF) 스킬은 상점·필드 버튼에서 숨긴다 */
@@ -7357,7 +7595,7 @@ function renderFieldShop() {
 /* ── 하쿠 [관리] → [🌉 필드] 설정 ── */
 const FIELD_INPUTS = ['roomView', 'outView', 'safeRx', 'safeRy', 'safeR', 'safeYokaiBuffer', 'starGap', 'monSpeed', 'monDetect',
   'monDetectRx', 'monDetectRy', 'monDetectOffX', 'monDetectOffY',
-  'bossDetectRx', 'bossDetectRy', 'bossDetectOffX', 'bossDetectOffY', 'bossChargeSec', 'monCount', 'monStar', 'monShow', 'monScale', 'bossSpeed', 'bossDetect', 'bossCount', 'bossStar', 'bossShow', 'bossScale', 'trainMin', 'trainStar', 'charSpeed', 'starMax', 'starCap', 'starRespawn'];
+  'bossDetectRx', 'bossDetectRy', 'bossDetectOffX', 'bossDetectOffY', 'bossChargeSec', 'monCount', 'monStar', 'monShow', 'monScale', 'bossSpeed', 'bossDetect', 'bossCount', 'bossStar', 'bossShow', 'bossScale', 'trainMin', 'trainStar', 'charSpeed', 'starMax', 'starCap', 'starRespawn', 'fieldBgmVol', 'dogRange', 'dogWalkSec'];
 const FIELD_COLOR_INPUTS = ['monEdge', 'monFill', 'bossEdge', 'bossFill'];
 const FIELD_MAP = {
   roomView: 'frRoomView', outView: 'frOutView', safeRx: 'frSafeRx', safeRy: 'frSafeRy', safeR: 'frSafeRx',
@@ -7368,11 +7606,12 @@ const FIELD_MAP = {
   monSpeed: 'frMonSpeed', monDetect: 'frMonDetect', monCount: 'frMonCount', monStar: 'frMonStar', monShow: 'frMonShow', monScale: 'frMonScale',
   bossSpeed: 'frBossSpeed', bossDetect: 'frBossDetect', bossCount: 'frBossCount', bossStar: 'frBossStar', bossShow: 'frBossShow', bossScale: 'frBossScale',
   trainMin: 'frTrainMin', trainStar: 'frTrainStar', charSpeed: 'frCharSpeed', starMax: 'frStarMax', starCap: 'frStarCap', starRespawn: 'frStarRespawn',
-  monEdge: 'frMonEdge', monFill: 'frMonFill', bossEdge: 'frBossEdge', bossFill: 'frBossFill'
+  monEdge: 'frMonEdge', monFill: 'frMonFill', bossEdge: 'frBossEdge', bossFill: 'frBossFill', fieldBgmVol: 'frBgmVol',
+  dogRange: 'frDogRange', dogWalkSec: 'frDogWalkSec'
 };
 const FSKILL_ROWS = [['teleport', 'Teleport'], ['return', 'Return'], ['invis', 'Invis'], ['gale', 'Gale']];
 const FIELD_DEF18 = { roomView: 860, outView: 1160, safeRx: 410, safeRy: 410, safeR: 410, safeYokaiBuffer: 60, starGap: 120, monScale: 100, bossScale: 100,
-  monDetectRx: 520, monDetectRy: 520, monDetectOffX: 0, monDetectOffY: 0, bossDetectRx: 560, bossDetectRy: 560, bossDetectOffX: 0, bossDetectOffY: 0, bossChargeSec: 2 };
+  monDetectRx: 520, monDetectRy: 520, monDetectOffX: 0, monDetectOffY: 0, bossDetectRx: 560, bossDetectRy: 560, bossDetectOffX: 0, bossDetectOffY: 0, bossChargeSec: 2, fieldBgmVol: 35, dogRange: 140, dogWalkSec: 120 };
 function renderFieldAdmin() {
   const R = S.field;
   if (!R) return;
@@ -7395,6 +7634,8 @@ function renderFieldAdmin() {
   });
   const so = $('#frStarOn');
   if (so) so.checked = !!R.starOn;
+  const dro = $('#frDogRingOn');
+  if (dro) dro.checked = R.dogRingOn === undefined ? true : !!R.dogRingOn;
   const sk = R.skills || {};
   FSKILL_ROWS.forEach(([id, cap]) => {
     const pi = $('#fsPrice' + cap), ci = $('#fsCount' + cap), si = $('#fsShow' + cap);
@@ -7438,6 +7679,12 @@ function collectFieldRules() {
     trainMin: num('frTrainMin', 5), trainStar: num('frTrainStar', 1), charSpeed: num('frCharSpeed', 78),
     starMax: num('frStarMax', 20), starCap: num('frStarCap', 20), starRespawn: num('frStarRespawn', 15),
     starOn: sw('frStarOn', 1),
+    /* v21 : 필드 배경음 기본 볼륨(%) */
+    fieldBgmVol: Math.max(0, Math.min(100, num('frBgmVol', 35))),
+    /* v21 : 달구 산책 — 목줄/탐지 반지름 · 지속 시간 · 테두리 */
+    dogRange: Math.max(60, Math.min(450, num('frDogRange', 140))),
+    dogWalkSec: Math.max(30, Math.min(600, num('frDogWalkSec', 120))),
+    dogRingOn: sw('frDogRingOn', 1),
     monEdge: col('frMonEdge', '#c6ccda'), monFill: col('frMonFill', '#8fa0bd'),
     bossEdge: col('frBossEdge', '#60a0ff'), bossFill: col('frBossFill', '#6a7cff'),
     skills: {
@@ -7474,9 +7721,32 @@ function fieldBgmStatus() {
   if (!el) return;
   el.textContent = S.fieldBgmVer
     ? '지금 필드 BGM 이 등록되어 있어요 — 밖에 나가면 이 음악이 나오고, 다실에서는 다실 BGM 이 나와요.'
-    : '필드 BGM 을 올리면 밖에 나갔을 때 이 음악이 나오고, 다실로 들어오면 다실 BGM 으로 돌아가요.';
+    : '지금은 기본 필드 음악이 나요 — 올린 곡이 없으면 이 기본 음악이 흘러요. 올리면 그 곡으로 바뀌여요.';
+  /* v21 : 기본 볼륨 입력칸도 현재 값으로 맞춘다 */
+  const vol = $('#frBgmVol');
+  if (vol && document.activeElement !== vol) vol.value = String(Math.round(fieldBgmDefaultPct()));
+  fieldBgmStatusPaint();
+}
+/* v21 : 설정이 바뀌면 필드 볼륨 버튼과 소리 크기를 바로 다시 맞춘다 */
+function fieldBgmStatusPaint() {
+  try { paintFieldVol(); } catch (e) {}
+  if (S.scene === 'out' && BGM.audio) BGM.fadeTo(fieldVolGain(), 160);
 }
 if ($('#fieldBgmUp')) $('#fieldBgmUp').addEventListener('click', () => $('#fieldBgmFile').click());
+/* v21 : [🌉 필드] 8개 카테고리 접기/펼치기 — 제목을 누르면 그 칸만 열린다 (input id·저장 로직 그대로) */
+(function initFieldAccordion() {
+  const tab = document.querySelector('#atab-field');
+  if (!tab) return;
+  const boxes = [...tab.querySelectorAll('.adminBox')].filter((b) => b.querySelector('h4.acc'));
+  boxes.forEach((box, i) => {
+    const h = box.querySelector('h4.acc');
+    /* 처음에는 첫 칸만 펼쳐 두고 나머지는 접어 둔다 (긴 스크롤 없이 항목을 바로 찾게) */
+    box.classList.toggle('fold', i !== 0);
+    h.addEventListener('click', () => {
+      box.classList.toggle('fold');
+    });
+  });
+})();
 if ($('#fieldBgmFile')) $('#fieldBgmFile').addEventListener('change', async (e) => {
   const f = e.target.files && e.target.files[0];
   if (!f) return;
@@ -7503,7 +7773,7 @@ if ($('#fieldBgmDel')) $('#fieldBgmDel').addEventListener('click', async () => {
     const j = await r.json();
     if (j && j.ok) {
       S.fieldBgmVer = 0;
-      if (msg) msg.textContent = '필드 BGM 을 지웠어요 · 밖에서도 다실 BGM 이 나와요';
+      if (msg) msg.textContent = '필드 BGM 을 지웠어요 · 다시 기본 필드 음악이 나와요';
       BGM.applyZone();
     }
   } catch (err) {}
