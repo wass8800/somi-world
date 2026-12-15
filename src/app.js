@@ -983,15 +983,17 @@ function mergeYokaiRules(rules) {
    (급격한 방향 전환에서 과도하게 외삽해 튀던 문제 방지) */
 function yokaiSmoothVel(old, y, span) {
   const dt = Math.max(0.15, span / 1000);
-  let nvx = (y.x - (old.px === undefined ? y.x : old.px)) / dt;
-  let nvy = (y.y - (old.py === undefined ? y.y : old.py)) / dt;
+  /* 직전 스냅샷(old.x/y)과의 차이로 속도를 잰다.
+     그 전 좌표(old.px/py)를 쓰면 두 구간 거리를 한 구간 시간으로 나눠 속도가 약 2배로 잡힌다. */
+  let nvx = (y.x - (old.x === undefined ? y.x : old.x)) / dt;
+  let nvy = (y.y - (old.y === undefined ? y.y : old.y)) / dt;
   const sp = Math.hypot(nvx, nvy), cap = 240;
   if (sp > cap) { nvx = nvx / sp * cap; nvy = nvy / sp * cap; }
+  if (Math.hypot(nvx, nvy) < 1) return [0, 0];   /* 멈춘 요괴는 외삽하지 않는다 */
   const ovx = old.vx || 0, ovy = old.vy || 0;
   const rev = (nvx * ovx + nvy * ovy) < 0;
-  const a = rev ? 1 : 0.45;
-  let vx = ovx + (nvx - ovx) * a, vy = ovy + (nvy - ovy) * a;
-  if (Math.hypot(nvx, nvy) < 1) { vx *= 0.35; vy *= 0.35; }   /* 멈춘 요괴는 외삽하지 않는다 */
+  const a = rev ? 1 : 0.65;
+  const vx = ovx + (nvx - ovx) * a, vy = ovy + (nvy - ovy) * a;
   return [vx, vy];
 }
 /* v16 : 서버가 보낸 몬스터 위치를 그대로 쓴다 (모든 화면이 같은 자리) */
@@ -5721,9 +5723,11 @@ function updateYokai(dt, now) {
   const tnow = performance.now();
   for (const y of all) {
     /* v20 : 0.8초 동기화 사이를 '다듬은 속도'로 이어 그려 60fps 로 매끄럽게 흐르게 한다.
-       - 외삽은 최대 0.45초까지만 (오래 늘리면 방향이 바뀔 때 튄다)
+       - 외삽은 직전 동기화 간격(dt0)에 약간의 여유를 더한 만큼까지 이어, 다음 위치가
+         오기 전에 멈췄다 다시 출발하는 끊김을 없앤다 (최대 1.25초).
        - 추적 시정수 0.18s + 한 프레임 이동 한계로 0.8초마다 움찔대던 끊김을 없앤다 */
-    const age = Math.min(0.45, Math.max(0, (tnow - (y.st0 || tnow)) / 1000));
+    const extrapMax = Math.min(1.25, Math.max(0.45, ((y.dt0 || 800) / 1000) + 0.25));
+    const age = Math.min(extrapMax, Math.max(0, (tnow - (y.st0 || tnow)) / 1000));
     const vx = y.vx || 0, vy = y.vy || 0;
     const ex = y.x + vx * age, ey = y.y + vy * age;
     const k = 1 - Math.exp(-dt / 0.18);
