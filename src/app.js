@@ -1021,6 +1021,9 @@ function applyYokai(m) {
       px: old.x, py: old.y,          /* 지난 좌표 (속도 추정용) */
       st0: now, dt0: span, vx: vel[0], vy: vel[1],
       seed: old.seed || 1 + Math.random() * 5,
+      step: old.step || 0,
+      /* v20.2 : 보조 천둥 트리거가 쓰는 직전 차오름 값을 새 스냅샷에 넘겨 준다(날아가면 트리거가 죽는다) */
+      _chPrev: old._chPrev,
       chAt: (y.ch || 0) > (old.ch || 0) ? now : (old.chAt || now),   /* v19 : 경고 원 차오름 보간용 */
       alert: alertPerf, at: alertPerf
     });
@@ -1036,6 +1039,7 @@ function applyYokai(m) {
     return Object.assign({}, y, {
       rx: old.rx, ry: old.ry, px: old.x, py: old.y, st0: now, dt0: span, vx: vel[0], vy: vel[1],
       seed: old.seed, step: old.step, alerted: old.alerted,
+      _chPrev: old._chPrev,   /* v20.2 : 스냅샷이 덮어써도 보조 트리거 값 유지 */
       chAt: (y.ch || 0) > (old.ch || 0) ? now : (old.chAt || now),
       alert: alertPerf, at: alertPerf
     });
@@ -3783,6 +3787,16 @@ const BGM = {
     const fb = this.ac.createGain(); fb.gain.value = 0.24;
     this.master.connect(lp); lp.connect(this.ac.destination);
     this.master.connect(delay); delay.connect(fb); fb.connect(delay); delay.connect(lp);
+    /* v20.2 : 효과음은 배경음과 따로 나간다.
+       배경음 갈래는 저역 통과(2400Hz)·딜레이·낮은 볼륨(0.18배)을 타서, 그 길로 효과음을 보내면
+       음소거·볼륨에 함께 묶이고 고음이 깎여 폰 스피커에서 거의 안 들린다.
+       → 효과음 전용 gain 을 destination 에 직결하고, 겹칠 때 찌그러지지 않게 리미터 하나만 둔다. */
+    this.sfx = this.ac.createGain();
+    this.sfx.gain.value = sfxGain();
+    const lim = this.ac.createDynamicsCompressor();
+    lim.threshold.value = -8; lim.knee.value = 6; lim.ratio.value = 8;
+    lim.attack.value = 0.003; lim.release.value = 0.14;
+    this.sfx.connect(lim); lim.connect(this.ac.destination);
   },
   unlock() {
     this.ensure();
@@ -3876,6 +3890,7 @@ const BGM = {
   setVolume(v) {
     S.vol = v;
     if (this.master) this.master.gain.value = volGain();
+    if (this.sfx) this.sfx.gain.value = sfxGain();
     if (this.audio) this.audio.volume = volAudio();
   },
   /* 업로드 BGM : <audio> 한 갈래로만 재생한다 (WebAudio 디코딩·앰비언트와 절대 겹치지 않게) */
@@ -3922,7 +3937,8 @@ const SFX = {
     try { localStorage.setItem('somi.sfx', this.on ? '1' : '0'); } catch (e) {}
     paintSfx();
   },
-  out() { return (BGM.master && BGM.ac) ? BGM.master : null; },
+  /* v20.2 : 효과음은 배경음 마스터(BGM.master)가 아니라 전용 출력(BGM.sfx)으로 보낸다 */
+  out() { return (BGM.sfx && BGM.ac) ? BGM.sfx : null; },
   ctx() {
     if (!this.on) return null;
     BGM.ensure();
@@ -4014,23 +4030,42 @@ const SFX = {
     this.blip(587, t + 0.14, 0.8, 0.035, 'triangle');
     this.noise(t, 0.7, 0.02, 900, 0.6);
   },
-  /* v20 : ⚡ 낙뢰 — 찌릿한 방전(크랙) + 묵직한 저음 천둥 + 굴러가는 여운 */
+  /* v20.2 : 음을 위에서 아래로 미끄러뜨린다 (번개 방전·천둥 울림) */
+  sweep(f0, f1, when, dur, gain, type) {
+    const ac = this.ctx();
+    if (!ac) return;
+    const t = when === undefined ? ac.currentTime + 0.01 : when;
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    o.type = type || 'sawtooth';
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain || 0.3, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(this.out() || ac.destination);
+    o.start(t); o.stop(t + dur + 0.02);
+  },
+  /* v20.2 : ⚡ 낙뢰 — 폰 스피커가 실제로 내는 300~2800Hz 대역으로 다시 짰다.
+     (46~130Hz 초저음은 스마트폰 스피커에서 거의 재생되지 않아 무음에 가까웠다) */
   thunder() {
     const ac = this.ctx();
     if (!ac) return;
     const t = ac.currentTime + 0.01;
-    /* 1) 찌릿 : 아주 짧고 센 고음 잡음 + 내려가는 지지직 */
-    this.noise(t, 0.09, 0.30, 4200, 0.5);
-    this.noise(t + 0.02, 0.18, 0.20, 2600, 0.7);
-    this.blip(2400, t, 0.10, 0.10, 'sawtooth');
-    this.blip(1500, t + 0.03, 0.12, 0.08, 'square');
-    /* 2) 묵직한 천둥 : 낮게 깔리는 저음 두 겹 */
-    this.blip(130, t + 0.015, 0.75, 0.22, 'sawtooth');
-    this.blip(64, t + 0.05, 1.05, 0.20, 'sine');
-    this.blip(46, t + 0.10, 1.20, 0.16, 'sine');
-    /* 3) 굴러가는 여운 */
-    this.noise(t + 0.10, 0.85, 0.11, 420, 0.45);
-    this.noise(t + 0.42, 0.90, 0.06, 260, 0.4);
+    /* 1) 날카로운 방전 크랙 : 1000~2600Hz 잡음 버스트 + 빠른 피치 하강 */
+    this.noise(t, 0.11, 0.55, 1600, 1.2);
+    this.noise(t + 0.012, 0.19, 0.44, 2400, 0.9);
+    this.noise(t + 0.05, 0.26, 0.26, 1050, 1.5);
+    this.sweep(2600, 900, t + 0.004, 0.10, 0.36, 'sawtooth');
+    this.sweep(1800, 350, t + 0.02, 0.24, 0.42, 'sawtooth');
+    this.sweep(1500, 300, t + 0.05, 0.20, 0.30, 'square');
+    /* 2) 묵직한 천둥 울림 : 320Hz → 140Hz 로 내려앉는 중저음 두 겹 */
+    this.sweep(320, 140, t + 0.03, 0.95, 0.50, 'sawtooth');
+    this.sweep(260, 110, t + 0.08, 1.05, 0.34, 'triangle');
+    /* 3) 450~700Hz 여운 0.8초 : 굴러가는 듯한 잔향 */
+    this.noise(t + 0.10, 0.80, 0.30, 620, 0.7);
+    this.noise(t + 0.34, 0.85, 0.18, 470, 0.6);
+    this.noise(t + 0.52, 0.72, 0.10, 700, 0.9);
   },
   /* v18 : 별을 잃었을 때 — 낮은 툭 */
   hit() {
@@ -4069,6 +4104,8 @@ function paintSfx() {
 
 /* ═══════════ 볼륨 팝업 : 10단계 좌우 버튼 (최대여도 크지 않게 상한을 낮춤) ═══════════ */
 function volGain() { return (S.muted ? 0 : S.volLv / 10) * 0.18; }
+/* v20.2 : 효과음 볼륨 — 배경음처럼 0.18배로 깎지 않고, 슬라이더를 따라가되 바닥을 둬서 폰 스피커에서 늘 들리게 */
+function sfxGain() { return 0.60 + 0.40 * (clamp(S.volLv || 4, 1, 10) / 10); }
 function volAudio() { return (S.muted ? 0 : S.volLv / 10) * 0.35; }
 function paintVolume() {
   const lv = S.muted ? 0 : S.volLv;
