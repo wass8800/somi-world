@@ -929,7 +929,8 @@ function onMsg(m) {
       } else if (S.scene === 'out') {
         S.shakeT0 = performance.now(); S.shakeDur = 240; S.shakeAmp = 5;
       }
-      SFX.thunder();
+      /* v20 : 번개가 터지면 천둥·방전음을 확실히 (오디오가 잠들어 있으면 깨워서) */
+      if (S.scene === 'out') SFX.thunder();
       break;
     }
     case 'train_soon': {
@@ -940,6 +941,11 @@ function onMsg(m) {
     case 'seat': {
       if (m.furn) S.seat[m.nick] = m.furn;
       else delete S.seat[m.nick];
+      break;
+    }
+    case 'dog_bark': {
+      SFX.bark();
+      if (S.fieldDog) S.fieldDog.barkT = performance.now();
       break;
     }
     case 'dog_state':
@@ -966,10 +972,27 @@ function mergeYokaiRules(rules) {
   if (!rules || typeof rules !== 'object') return;
   const keep = S.yokaiRules || {};
   const out = Object.assign({}, keep);
-  ['monDetect', 'bossDetect', 'monShow', 'bossShow', 'monScale', 'bossScale', 'monStar', 'bossStar', 'monSpeed', 'bossSpeed'].forEach((k) => {
+  ['monDetect', 'bossDetect', 'monShow', 'bossShow', 'monScale', 'bossScale', 'monStar', 'bossStar', 'monSpeed', 'bossSpeed',
+    'monDetectRx', 'monDetectRy', 'monDetectOffX', 'monDetectOffY',
+    'bossDetectRx', 'bossDetectRy', 'bossDetectOffX', 'bossDetectOffY', 'bossChargeSec'].forEach((k) => {
     if (rules[k] !== undefined) out[k] = rules[k];
   });
   S.yokaiRules = out;
+}
+/* v20 : 0.8초 스냅샷 두 장으로 요괴 속도를 재되, 방향이 뒤집히면 새 속도만 믿는다.
+   (급격한 방향 전환에서 과도하게 외삽해 튀던 문제 방지) */
+function yokaiSmoothVel(old, y, span) {
+  const dt = Math.max(0.15, span / 1000);
+  let nvx = (y.x - (old.px === undefined ? y.x : old.px)) / dt;
+  let nvy = (y.y - (old.py === undefined ? y.y : old.py)) / dt;
+  const sp = Math.hypot(nvx, nvy), cap = 240;
+  if (sp > cap) { nvx = nvx / sp * cap; nvy = nvy / sp * cap; }
+  const ovx = old.vx || 0, ovy = old.vy || 0;
+  const rev = (nvx * ovx + nvy * ovy) < 0;
+  const a = rev ? 1 : 0.45;
+  let vx = ovx + (nvx - ovx) * a, vy = ovy + (nvy - ovy) * a;
+  if (Math.hypot(nvx, nvy) < 1) { vx *= 0.35; vy *= 0.35; }   /* 멈춘 요괴는 외삽하지 않는다 */
+  return [vx, vy];
 }
 /* v16 : 서버가 보낸 몬스터 위치를 그대로 쓴다 (모든 화면이 같은 자리) */
 function applyYokai(m) {
@@ -990,12 +1013,13 @@ function applyYokai(m) {
   const sync = (y) => {
     const old = prev.get(y.id);
     const alertPerf = toPerf(y.at || y.alert || 0);
-    if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0, chAt: now, seed: 1 + Math.random() * 5, alert: alertPerf, at: alertPerf });
+    if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0, vx: 0, vy: 0, chAt: now, seed: 1 + Math.random() * 5, alert: alertPerf, at: alertPerf });
     const span = Math.max(60, now - (old.st0 || now));
+    const vel = yokaiSmoothVel(old, y, span);
     return Object.assign({}, y, {
       rx: old.rx, ry: old.ry,
       px: old.x, py: old.y,          /* 지난 좌표 (속도 추정용) */
-      st0: now, dt0: span,
+      st0: now, dt0: span, vx: vel[0], vy: vel[1],
       seed: old.seed || 1 + Math.random() * 5,
       chAt: (y.ch || 0) > (old.ch || 0) ? now : (old.chAt || now),   /* v19 : 경고 원 차오름 보간용 */
       alert: alertPerf, at: alertPerf
@@ -1006,10 +1030,11 @@ function applyYokai(m) {
   const syncE = (y) => {
     const old = prevElite.get(y.id);
     const alertPerf = toPerf(y.at || y.alert || 0);
-    if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0, seed: 1 + Math.random() * 5, chAt: now, alert: alertPerf, at: alertPerf });
+    if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0, vx: 0, vy: 0, seed: 1 + Math.random() * 5, chAt: now, alert: alertPerf, at: alertPerf });
     const span = Math.max(60, now - (old.st0 || now));
+    const vel = yokaiSmoothVel(old, y, span);
     return Object.assign({}, y, {
-      rx: old.rx, ry: old.ry, px: old.x, py: old.y, st0: now, dt0: span,
+      rx: old.rx, ry: old.ry, px: old.x, py: old.y, st0: now, dt0: span, vx: vel[0], vy: vel[1],
       seed: old.seed, step: old.step, alerted: old.alerted,
       chAt: (y.ch || 0) > (old.ch || 0) ? now : (old.chAt || now),
       alert: alertPerf, at: alertPerf
@@ -1018,6 +1043,18 @@ function applyYokai(m) {
   S.elite = (m.elite || (m.boss ? [m.boss] : [])).map(syncE);
   S.boss = S.elite[0] || null;
   S.yokaiRules = m.rules || S.yokaiRules;
+  /* v20 : 목줄을 맨 달구가 필드에 함께 나와 있으면 그 자리를 받아 둔다 */
+  const dg = m.dog;
+  if (!dg) S.fieldDog = null;
+  else {
+    const old = S.fieldDog && S.fieldDog.nick === dg.nick ? S.fieldDog : null;
+    S.fieldDog = {
+      id: dg.id || '', nick: dg.nick || '', ax: dg.x, ay: dg.y, a0: now,
+      rx: old ? old.rx : dg.x, ry: old ? old.ry : dg.y,
+      dir: dg.d || (old ? old.dir : 'down'), walking: !!dg.w, b: dg.b || 0, tg: dg.tg || '',
+      barkT: old ? old.barkT : 0
+    };
+  }
 }
 
 function addPlayer(p) {
@@ -1265,6 +1302,7 @@ function loop(t) {
   lastT = t;
   if (S.me) update(dt, t);
   draw(t);
+  paintBuffHud();
   requestAnimationFrame(loop);
 }
 
@@ -1675,16 +1713,17 @@ function draw(now) {
   /* 바깥 별 : 일반 +1 · 황금 +3 */
   if (S.scene === 'out') {
     for (const st of S.outStars) drawOutStar(st, now);
+    /* v20 : 목줄을 맨 달구가 함께 나와 있으면 사람과 줄로 이어 그린다 */
+    drawFieldDog(now);
     for (const y of S.yokai) drawYokai(y, now);
     for (const e of (S.elite || [])) drawYokai(e, now);
     drawBossSwing(now);
     drawStrikeFx(now);
     drawOutFx(now);
-    drawInvisCounter(now);
+    /* v20 : 은신·질풍 같은 지속 효과는 오른쪽 위 버프 HUD 한 곳에 모아 보여 준다 */
     drawSafeArrow(now);
     drawComboPop(now);
     drawGaleFx(now);
-    drawGaleCounter(now);
   }
   drawAbsorb(now);
   /* 기차가 떨어뜨린 별 */
@@ -3882,6 +3921,8 @@ const SFX = {
   ctx() {
     if (!this.on) return null;
     BGM.ensure();
+    /* v20 : 모바일 브라우저는 오디오가 잠들어 있으면 소리가 안 난다 — 낼 때마다 깨운다 */
+    if (BGM.ac && BGM.ac.state === 'suspended') { try { BGM.ac.resume(); } catch (e) {} }
     return BGM.ac;
   },
   blip(freq, when, dur, gain, type) {
@@ -3916,6 +3957,15 @@ const SFX = {
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     src.connect(bp); bp.connect(g); g.connect(this.out() || ac.destination);
     src.start(t); src.stop(t + dur + 0.02);
+  },
+  /* v20 : 달구가 요괴에게 짖는 짧은 소리 '멍멍!' */
+  bark() {
+    const ac = this.ctx();
+    if (!ac) return;
+    this.blip(640, undefined, 0.10, 0.075, 'square');
+    const t = ac.currentTime + 0.01;
+    this.blip(430, t + 0.14, 0.12, 0.07, 'square');
+    if (Math.random() < 0.6) this.blip(560, t + 0.30, 0.08, 0.05, 'square');
   },
   take() {
     const ac = this.ctx();
@@ -3959,15 +4009,23 @@ const SFX = {
     this.blip(587, t + 0.14, 0.8, 0.035, 'triangle');
     this.noise(t, 0.7, 0.02, 900, 0.6);
   },
-  /* v18 : ⚡ 낙뢰 — 찢어지는 잡음 + 낮게 깔리는 울림 */
+  /* v20 : ⚡ 낙뢰 — 찌릿한 방전(크랙) + 묵직한 저음 천둥 + 굴러가는 여운 */
   thunder() {
     const ac = this.ctx();
     if (!ac) return;
     const t = ac.currentTime + 0.01;
-    this.noise(t, 0.28, 0.13, 2600, 0.7);
-    this.blip(120, t, 0.55, 0.10, 'sawtooth');
-    this.blip(72, t + 0.05, 0.7, 0.09, 'sine');
-    this.noise(t + 0.08, 0.55, 0.05, 500, 0.5);
+    /* 1) 찌릿 : 아주 짧고 센 고음 잡음 + 내려가는 지지직 */
+    this.noise(t, 0.09, 0.30, 4200, 0.5);
+    this.noise(t + 0.02, 0.18, 0.20, 2600, 0.7);
+    this.blip(2400, t, 0.10, 0.10, 'sawtooth');
+    this.blip(1500, t + 0.03, 0.12, 0.08, 'square');
+    /* 2) 묵직한 천둥 : 낮게 깔리는 저음 두 겹 */
+    this.blip(130, t + 0.015, 0.75, 0.22, 'sawtooth');
+    this.blip(64, t + 0.05, 1.05, 0.20, 'sine');
+    this.blip(46, t + 0.10, 1.20, 0.16, 'sine');
+    /* 3) 굴러가는 여운 */
+    this.noise(t + 0.10, 0.85, 0.11, 420, 0.45);
+    this.noise(t + 0.42, 0.90, 0.06, 260, 0.4);
   },
   /* v18 : 별을 잃었을 때 — 낮은 툭 */
   hit() {
@@ -5620,28 +5678,35 @@ function updateYokai(dt, now) {
   const all = (S.yokai || []).concat(S.elite || []);
   const tnow = performance.now();
   for (const y of all) {
-    /* v19 : 0.8초 동기화 사이를 속도로 이어 흐르게 하고(60fps 보간),
-       새 좌표가 멀리 바뀌어도 한 프레임에 튀지 않게 이동량을 제한한다. */
-    const age = Math.min(1.6, Math.max(0, (tnow - (y.st0 || tnow)) / 1000));
-    let vx = 0, vy = 0;
-    if (y.dt0 > 0) {
-      vx = (y.x - (y.px === undefined ? y.x : y.px)) / (y.dt0 / 1000);
-      vy = (y.y - (y.py === undefined ? y.y : y.py)) / (y.dt0 / 1000);
-      const sp = Math.hypot(vx, vy), cap = 200;   /* 실제 이동 속도(5~120)보다 여유 있게 */
-      if (sp > cap) { vx = vx / sp * cap; vy = vy / sp * cap; }
-      else if (sp < 0.5) { vx = 0; vy = 0; }
-    }
-    /* 목표 : 받은 자리 + (지난 두 좌표로 잰) 속도 × 지난 시간 */
-    const ex = y.x + vx * Math.min(age, 1.2), ey = y.y + vy * Math.min(age, 1.2);
-    const k = 1 - Math.exp(-dt / 0.085);            /* 프레임률과 무관한 부드러운 추적 */
+    /* v20 : 0.8초 동기화 사이를 '다듬은 속도'로 이어 그려 60fps 로 매끄럽게 흐르게 한다.
+       - 외삽은 최대 0.45초까지만 (오래 늘리면 방향이 바뀔 때 튄다)
+       - 추적 시정수 0.18s + 한 프레임 이동 한계로 0.8초마다 움찔대던 끊김을 없앤다 */
+    const age = Math.min(0.45, Math.max(0, (tnow - (y.st0 || tnow)) / 1000));
+    const vx = y.vx || 0, vy = y.vy || 0;
+    const ex = y.x + vx * age, ey = y.y + vy * age;
+    const k = 1 - Math.exp(-dt / 0.18);
     let nx = y.rx + (ex - y.rx) * k;
     let ny = y.ry + (ey - y.ry) * k;
     /* 서버가 멀리 옮겼거나(재배치·밀치기) 해도 순간이동하지 않게 한 프레임 이동량 제한 */
     const mx = nx - y.rx, my = ny - y.ry, ml = Math.hypot(mx, my);
-    const stepMax = 520 * dt + 1.2;
+    const stepMax = Math.max(240 * dt, 1.2);
     if (ml > stepMax) { nx = y.rx + (mx / ml) * stepMax; ny = y.ry + (my / ml) * stepMax; }
     y.rx = nx; y.ry = ny;
     if (y.w) y.step += dt * 5.5;
+    /* v20 : 경고 원이 꽉 찬 뒤 0으로 돌아갔는데 strike 이벤트가 안 잡히면 화면에서라도 천둥을 울린다 */
+    const chNow = (y.kind === 'elite' || y.kind === 'boss') ? (y.ch || 0) : 0;
+    if (y._chPrev >= 0.85 && chNow < 0.10) {
+      const t0 = performance.now();
+      const already = (S.strikeFx || []).some((f) => t0 - f.t0 < 700 && Math.hypot(f.x - y.x, f.y - y.y) < 140);
+      if (!already) {
+        S.strikeFx = S.strikeFx || [];
+        S.strikeFx.push({ x: y.x, y: y.y, t0, seed: Math.random() * 6.28 });
+        while (S.strikeFx.length > 6) S.strikeFx.shift();
+        if (S.scene === 'out') SFX.thunder();
+        if (S.me && y.tg === S.me.nick) { S.shakeT0 = t0; S.shakeDur = 420; S.shakeAmp = 12; }
+      }
+    }
+    y._chPrev = chNow;
     /* 나를 발견했을 때 [!] + 소리 (서버가 알린 감지 시각 · 이 화면 시계로 옮겨 둔 값) */
     if (y.chase && y.alert && now < y.alert) {
       if (!y.alerted) { y.alerted = true; SFX.warn(); }
@@ -5650,6 +5715,17 @@ function updateYokai(dt, now) {
     const safe = inSafeZone(S.me.x, S.me.y);
     const invisible = S.invisUntil && performance.now() < S.invisUntil;
     if (S.role !== 'haku' && !invisible && now > S.outInv && !safe && Math.hypot(S.me.x - y.x, S.me.y - y.y) < 30) outHit(y);
+  }
+  /* v20 : 필드 달구도 서버 좌표로 부드럽게 이어 그린다 (순간이동 없이 일정 속도로 따라붙는다) */
+  const fdog = S.fieldDog;
+  if (fdog) {
+    const dd = Math.hypot(fdog.ax - fdog.rx, fdog.ay - fdog.ry);
+    if (dd > 0.4) {
+      const mv = Math.min(dd, 250 * dt);
+      fdog.rx += (fdog.ax - fdog.rx) / dd * mv;
+      fdog.ry += (fdog.ay - fdog.ry) / dd * mv;
+      fdog.walking = true;
+    }
   }
   /* 정예 근처 : 화면 위쪽 경고 */
   let near = false;
@@ -5695,21 +5771,31 @@ function drawYokai(y, now) {
   const showDetect = elite ? R.bossShow : R.monShow;
   const nearMe = S.me ? Math.hypot(S.me.x - y.x, S.me.y - y.y) < 1100 : false;
   if (showDetect && S.scene === 'out' && (elite || nearMe)) {
-    const rr = (elite ? (R.bossDetect || 560) : (R.monDetect || 520)) * ZOOM;
+    /* v20 : 가로 × 세로 타원 + 중심 오프셋 — 서버 판정 ((dx/rx)^2 + (dy/ry)^2 < 1) 과 똑같은 도형 */
+    const rxW = (elite ? (R.bossDetectRx || R.bossDetect || 560) : (R.monDetectRx || R.monDetect || 520));
+    const ryW = (elite ? (R.bossDetectRy || R.bossDetect || 560) : (R.monDetectRy || R.monDetect || 520));
+    const offX = (elite ? (R.bossDetectOffX || 0) : (R.monDetectOffX || 0));
+    const offY = (elite ? (R.bossDetectOffY || 0) : (R.monDetectOffY || 0));
+    const ex = px + offX * ZOOM, ey = py + offY * ZOOM;
+    const rx = Math.max(4, rxW * ZOOM), ry = Math.max(4, ryW * ZOOM);
     const edge = elite ? (FR.bossEdge || '#60a0ff') : (FR.monEdge || '#c6ccda');
     const fill = elite ? (FR.bossFill || '#6a7cff') : (FR.monFill || '#8fa0bd');
     g2.save();
-    /* 내부 : 바닥이 비쳐 보이게 아주 옅게 깐다 */
-    const grd = g2.createRadialGradient(px, py, rr * 0.15, px, py, rr);
+    /* 내부 : 타원 모양 그대로 옅게 깐다 (원근 왜곡 없이 같은 타원) */
+    g2.save();
+    g2.translate(ex, ey);
+    g2.scale(1, ry / rx);
+    const grd = g2.createRadialGradient(0, 0, rx * 0.15, 0, 0, rx);
     grd.addColorStop(0, hexA(fill, y.chase ? 0.16 : 0.10));
     grd.addColorStop(1, hexA(fill, 0.02));
     g2.fillStyle = grd;
-    g2.beginPath(); g2.arc(px, py, rr, 0, 7); g2.fill();
+    g2.beginPath(); g2.arc(0, 0, rx, 0, 7); g2.fill();
+    g2.restore();
     g2.setLineDash([7, 9]);
     g2.lineDashOffset = -(now / 90) % 16;
     g2.strokeStyle = y.chase ? (elite ? 'rgba(255,86,54,.55)' : 'rgba(255,120,96,.46)') : hexA(edge, elite ? 0.46 : 0.34);
     g2.lineWidth = elite ? 2 : 1.2;
-    g2.beginPath(); g2.arc(px, py, rr, 0, 7); g2.stroke();
+    g2.beginPath(); g2.ellipse(ex, ey, rx, ry, 0, 0, 7); g2.stroke();
     g2.restore();
   }
   /* 정예 : 내 발밑에 붉은 경고 원이 2초 동안 스르륵 차오른다 */
@@ -5958,6 +6044,18 @@ function drawYokai(y, now) {
   if (!S.photoMode) {
     const label = elite ? '⚡ 벼락 도깨비' : '그림자 요괴';
     tag(px, py - H - 12 * K, label, elite ? '#7db8ff' : '#c6cad6');
+  }
+  /* v20 : 달구에게 짖혀 겁먹은 요괴 — 머리 위에 💦 */
+  if ((y.f || 0) > 0) {
+    g2.save();
+    const bob2 = Math.sin(now / 180) * 2.2;
+    g2.textAlign = 'center';
+    g2.textBaseline = 'middle';
+    g2.font = '900 ' + (17 * K).toFixed(1) + 'px "Apple SD Gothic Neo","Noto Sans KR",sans-serif';
+    g2.shadowColor = 'rgba(0,0,0,.7)';
+    g2.shadowBlur = 6;
+    g2.fillText('💦', px + H * 0.30, py - H - 26 * K + bob2);
+    g2.restore();
   }
 }
 
@@ -6795,7 +6893,13 @@ function botAt(x, y) {
 }
 function botActions(b) {
   const art = b.char || b.art;
-  if (art === 'dalgu') return [{ icon: '🐕', label: '산책', act: 'walk' }, { icon: '🍚', label: '밥', act: 'feed' }];
+  if (art === 'dalgu') {
+    const d = S.dog[b.id];
+    const walking = !!(d && d.walk && d.walkUntil > Date.now());
+    return walking
+      ? [{ icon: '🔓', label: '목줄 해제', act: 'off' }, { icon: '🍚', label: '밥', act: 'feed' }]
+      : [{ icon: '🐕', label: '산책', act: 'walk' }, { icon: '🍚', label: '밥', act: 'feed' }];
+  }
   if (art === 'noface') return [{ icon: '⭐', label: '별 뿌리기', act: 'star' }];
   return [];
 }
@@ -6840,24 +6944,117 @@ function openBotMenu(b, acts, cx, cy) {
   el.appendChild(x);
 }
 
-/* ── 달구 산책 타이머 ── */
-function paintDogTimer() {
-  const el = $('#dogTimer');
-  if (!el) return;
-  if (S.scene !== 'in') { el.classList.add('hidden'); return; }
-  const now = Date.now();
-  let walk = null;
+/* ── v20 : 활성 효과(버프) 전용 HUD ──
+   산책 안내·은신(투명)·질풍·피격 보호를 오른쪽 위 한 곳에 '아이콘 + 이름 + 남은 시간 + 한 줄 설명' 으로 모은다.
+   달구 목줄은 여기서 바로 [목줄 해제] 할 수 있다. */
+function mmss(ms) {
+  const t = Math.max(0, Math.floor(ms / 1000));
+  return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+}
+function buffRows() {
+  const pn = performance.now(), dn = Date.now();
+  const rows = [];
+  /* 🐕 달구 목줄 (내가 쥔 목줄만) */
+  let dog = null;
   for (const k of Object.keys(S.dog || {})) {
     const d = S.dog[k];
-    if (d && d.walk && d.walkUntil > now) walk = d;
+    if (!d || !d.walk || !(d.walkUntil > dn)) continue;
+    if (S.me && d.nick && d.nick !== S.me.nick) continue;
+    dog = { id: k, d };
+    break;
   }
-  if (!walk) { el.classList.add('hidden'); return; }
-  const left = walk.walkUntil - now;
-  const mm = Math.floor(left / 60000), ss = Math.floor((left % 60000) / 1000);
-  el.classList.remove('hidden');
-  el.textContent = '🐕 달구 산책 중 · ' + mm + ':' + String(ss).padStart(2, '0') + ' 남음';
+  if (dog) {
+    rows.push({
+      cls: 'dog', icon: '🐕', name: '달구 목줄', time: mmss(dog.d.walkUntil - dn),
+      desc: S.scene === 'out' ? '곁에서 따라와요 · 가까운 요괴에게 멍멍 짖어 쫓아냄' : '곁에서 따라와요 · 밖에 나가면 함께 걸어요',
+      off: dog.id
+    });
+  }
+  if (S.invisUntil && pn < S.invisUntil) {
+    rows.push({ cls: 'invis', icon: '👻', name: '은신', time: Math.ceil((S.invisUntil - pn) / 1000) + '초', desc: '요괴에게 들키지 않음' });
+  }
+  if (S.galeUntil && pn < S.galeUntil) {
+    rows.push({ cls: 'gale', icon: '💨', name: '질풍', time: Math.ceil((S.galeUntil - pn) / 1000) + '초', desc: '이동 속도 증가' });
+  }
+  if (S.scene === 'out' && S.outInv && pn < S.outInv) {
+    rows.push({ cls: 'prot', icon: '🛡', name: '피격 보호', time: Math.ceil((S.outInv - pn) / 1000) + '초', desc: '잠시 요괴에게 다치지 않음' });
+  }
+  return rows;
 }
-/* 달구 산책 목줄 : 달구와 사람을 잇는 줄 */
+function paintBuffHud(force) {
+  const el = $('#buffHud');
+  if (!el) return;
+  const rows = buffRows();
+  el.classList.toggle('out', S.scene === 'out');
+  const sig = (S.scene || '') + '#' + rows.map((r) => r.cls + r.time + (r.off || '')).join('|');
+  if (!force && sig === S._buffSig) return;
+  S._buffSig = sig;
+  if (!rows.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  el.classList.remove('hidden');
+  el.innerHTML = rows.map((r) =>
+    '<div class="buff ' + r.cls + '"><div class="top"><i>' + r.icon + '</i><em>' + r.name + '</em><b>' + r.time + '</b>' +
+    (r.off ? '<button data-dogoff="' + r.off + '">목줄 해제</button>' : '') +
+    '</div><div class="desc">' + r.desc + '</div></div>').join('');
+  el.querySelectorAll('[data-dogoff]').forEach((b) => {
+    b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      send({ t: 'bot_act', id: b.dataset.dogoff, act: 'off' });
+      toast('🐕 달구 목줄을 풀었어요');
+    });
+  });
+}
+/* 옛 산책 타이머(#dogTimer)는 버프 HUD 로 합쳤다 */
+function paintDogTimer() {
+  const el = $('#dogTimer');
+  if (el) el.classList.add('hidden');
+  paintBuffHud(true);
+}
+/* v20 : 필드에 함께 나온 달구 — 사람과 목줄로 이어 그리고, 짖으면 '멍멍!' 말풍선 */
+function drawFieldDog(now) {
+  const fd = S.fieldDog;
+  if (!fd || !S.me || S.scene !== 'out') return;
+  const dx = fd.rx - S.me.rx, dy = fd.ry - S.me.ry, dd = Math.hypot(dx, dy) || 1;
+  /* 화면에서도 줄이 110px 을 넘지 않게 (서버도 같은 거리로 당겨 둔다) */
+  const rx2 = dd > 112 ? S.me.rx + dx / dd * 112 : fd.rx;
+  const ry2 = dd > 112 ? S.me.ry + dy / dd * 112 : fd.ry;
+  const x1 = sx(rx2), y1 = sy(ry2) - 14 * ZOOM;
+  const x2 = sx(S.me.rx), y2 = sy(S.me.ry) - 34 * ZOOM;
+  g2.save();
+  g2.strokeStyle = 'rgba(200,150,90,.95)';
+  g2.lineWidth = Math.max(1.6, 2.2 * ZOOM);
+  g2.setLineDash([5, 3]);
+  g2.lineDashOffset = -(now / 40) % 8;
+  g2.beginPath();
+  g2.moveTo(x1, y1);
+  g2.quadraticCurveTo((x1 + x2) / 2, Math.max(y1, y2) + 26 * ZOOM, x2, y2);
+  g2.stroke();
+  g2.restore();
+  drawChar({ id: 'fielddog', char: 'dalgu', name: '달구', rx: rx2, ry: ry2, dir: fd.dir, walking: !!fd.walking, sleeping: false }, true, now);
+  /* 멍멍! 말풍선 */
+  const age = now - (fd.barkT || 0);
+  if (age >= 0 && age < 1500) {
+    const spr = SPR['dalgu'];
+    const h = (spr && spr.h ? spr.h : 86) * ZOOM;
+    const bx = sx(rx2), by = sy(ry2) - h - 16 * ZOOM;
+    const a = age > 1150 ? 1 - (age - 1150) / 350 : 1;
+    g2.save();
+    g2.globalAlpha = Math.max(0, a);
+    g2.textAlign = 'center';
+    g2.textBaseline = 'middle';
+    g2.font = '900 ' + (12 * Math.max(0.9, ZOOM)).toFixed(1) + 'px "Apple SD Gothic Neo","Noto Sans KR",sans-serif';
+    const bw = 62 * Math.max(0.9, ZOOM), bh = 22 * Math.max(0.9, ZOOM);
+    g2.fillStyle = 'rgba(30,16,8,.88)';
+    roundRect(bx - bw / 2, by - bh, bw, bh, 10 * Math.max(0.9, ZOOM)); g2.fill();
+    g2.strokeStyle = 'rgba(255,220,160,.75)';
+    g2.lineWidth = 1.2;
+    roundRect(bx - bw / 2, by - bh, bw, bh, 10 * Math.max(0.9, ZOOM)); g2.stroke();
+    g2.fillStyle = '#ffeccb';
+    g2.fillText('멍멍!', bx, by - bh / 2);
+    g2.restore();
+  }
+}
+
+/* 달구 산책 목줄 : 달구와 사람을 잇는 줄 (v20 : 줄이 110px 넘게 늘어나지 않게 당겨 그린다) */
 function drawDogLeash(now) {
   if (S.scene !== 'in' || !S.me) return;
   for (const b of S.bots.values()) {
@@ -6867,7 +7064,11 @@ function drawDogLeash(now) {
     if (!d || !d.walk || d.walkUntil < Date.now()) continue;
     const who = (S.me && d.nick === S.me.nick) ? S.me : S.players.get(d.nick);
     if (!who) continue;
-    const x1 = sx(b.rx), y1 = sy(b.ry) - 18 * ZOOM;
+    /* v20 : 둘이 너무 벌어져 있으면 그린 자리만 110px 안으로 당긴다 (줄이 끝까지 늘어나지 않게) */
+    const ddx = b.rx - who.rx, ddy = b.ry - who.ry, ddl = Math.hypot(ddx, ddy) || 1;
+    const drx = ddl > 112 ? who.rx + ddx / ddl * 112 : b.rx;
+    const dry = ddl > 112 ? who.ry + ddy / ddl * 112 : b.ry;
+    const x1 = sx(drx), y1 = sy(dry) - 18 * ZOOM;
     const x2 = sx(who.rx), y2 = sy(who.ry) - 34 * ZOOM;
     g2.save();
     g2.strokeStyle = 'rgba(200,150,90,.95)';
@@ -7038,17 +7239,24 @@ function renderFieldShop() {
 }
 
 /* ── 하쿠 [관리] → [🌉 필드] 설정 ── */
-const FIELD_INPUTS = ['roomView', 'outView', 'safeRx', 'safeRy', 'safeR', 'starGap', 'monSpeed', 'monDetect', 'monCount', 'monStar', 'monShow', 'monScale', 'bossSpeed', 'bossDetect', 'bossCount', 'bossStar', 'bossShow', 'bossScale', 'trainMin', 'trainStar', 'charSpeed', 'starMax', 'starCap', 'starRespawn'];
+const FIELD_INPUTS = ['roomView', 'outView', 'safeRx', 'safeRy', 'safeR', 'safeYokaiBuffer', 'starGap', 'monSpeed', 'monDetect',
+  'monDetectRx', 'monDetectRy', 'monDetectOffX', 'monDetectOffY',
+  'bossDetectRx', 'bossDetectRy', 'bossDetectOffX', 'bossDetectOffY', 'bossChargeSec', 'monCount', 'monStar', 'monShow', 'monScale', 'bossSpeed', 'bossDetect', 'bossCount', 'bossStar', 'bossShow', 'bossScale', 'trainMin', 'trainStar', 'charSpeed', 'starMax', 'starCap', 'starRespawn'];
 const FIELD_COLOR_INPUTS = ['monEdge', 'monFill', 'bossEdge', 'bossFill'];
 const FIELD_MAP = {
-  roomView: 'frRoomView', outView: 'frOutView', safeRx: 'frSafeRx', safeRy: 'frSafeRy', safeR: 'frSafeRx', starGap: 'frStarGap',
+  roomView: 'frRoomView', outView: 'frOutView', safeRx: 'frSafeRx', safeRy: 'frSafeRy', safeR: 'frSafeRx',
+  safeYokaiBuffer: 'frSafeBuf', starGap: 'frStarGap',
+  monDetectRx: 'frMonDetectRx', monDetectRy: 'frMonDetectRy', monDetectOffX: 'frMonDetectOffX', monDetectOffY: 'frMonDetectOffY',
+  bossDetectRx: 'frBossDetectRx', bossDetectRy: 'frBossDetectRy', bossDetectOffX: 'frBossDetectOffX', bossDetectOffY: 'frBossDetectOffY',
+  bossChargeSec: 'frBossChargeSec',
   monSpeed: 'frMonSpeed', monDetect: 'frMonDetect', monCount: 'frMonCount', monStar: 'frMonStar', monShow: 'frMonShow', monScale: 'frMonScale',
   bossSpeed: 'frBossSpeed', bossDetect: 'frBossDetect', bossCount: 'frBossCount', bossStar: 'frBossStar', bossShow: 'frBossShow', bossScale: 'frBossScale',
   trainMin: 'frTrainMin', trainStar: 'frTrainStar', charSpeed: 'frCharSpeed', starMax: 'frStarMax', starCap: 'frStarCap', starRespawn: 'frStarRespawn',
   monEdge: 'frMonEdge', monFill: 'frMonFill', bossEdge: 'frBossEdge', bossFill: 'frBossFill'
 };
 const FSKILL_ROWS = [['teleport', 'Teleport'], ['return', 'Return'], ['invis', 'Invis'], ['gale', 'Gale']];
-const FIELD_DEF18 = { roomView: 860, outView: 1160, safeRx: 410, safeRy: 410, safeR: 410, starGap: 120, monScale: 100, bossScale: 100 };
+const FIELD_DEF18 = { roomView: 860, outView: 1160, safeRx: 410, safeRy: 410, safeR: 410, safeYokaiBuffer: 60, starGap: 120, monScale: 100, bossScale: 100,
+  monDetectRx: 520, monDetectRy: 520, monDetectOffX: 0, monDetectOffY: 0, bossDetectRx: 560, bossDetectRy: 560, bossDetectOffX: 0, bossDetectOffY: 0, bossChargeSec: 2 };
 function renderFieldAdmin() {
   const R = S.field;
   if (!R) return;
@@ -7058,6 +7266,11 @@ function renderFieldAdmin() {
     /* v19 : safeRx/safeRy 가 없는 예전 설정은 safeR 하나를 가로·세로에 함께 보여 준다 */
     let v = R[k];
     if (v === undefined && (k === 'safeRx' || k === 'safeRy')) v = R.safeR;
+    /* v20 : 예전 단일 탐지 반지름만 있으면 가로·세로에 그 값을 보여 준다 */
+    if (v === undefined && k === 'monDetectRx') v = R.monDetect;
+    if (v === undefined && k === 'monDetectRy') v = R.monDetect;
+    if (v === undefined && k === 'bossDetectRx') v = R.bossDetect;
+    if (v === undefined && k === 'bossDetectRy') v = R.bossDetect;
     el.value = String(v === undefined ? (FIELD_DEF18[k] === undefined ? 0 : FIELD_DEF18[k]) : v);
   });
   FIELD_COLOR_INPUTS.forEach((k) => {
@@ -7086,9 +7299,22 @@ function collectFieldRules() {
   };
   const sw = (id, d) => { const el = $('#' + id); return el ? (el.checked ? 1 : 0) : d; };
   const col = (id, d) => { const el = $('#' + id); return el && /^#[0-9a-fA-F]{6}$/.test(el.value) ? el.value : d; };
+  const dec1 = (id, d) => {
+    const el = $('#' + id);
+    const n = Math.round(Number(el ? el.value : d) * 10) / 10;
+    if (!Number.isFinite(n) || n <= 0) return d;
+    return Math.max(0.5, Math.min(10, n));
+  };
   return {
     roomView: num('frRoomView', 860), outView: num('frOutView', 1160),
     safeRx: num('frSafeRx', 410), safeRy: num('frSafeRy', 410), safeR: num('frSafeRx', 410), starGap: num('frStarGap', 120),
+    safeYokaiBuffer: num('frSafeBuf', 60),
+    monDetectRx: num('frMonDetectRx', 520), monDetectRy: num('frMonDetectRy', 520),
+    monDetectOffX: num('frMonDetectOffX', 0), monDetectOffY: num('frMonDetectOffY', 0),
+    bossDetectRx: num('frBossDetectRx', 560), bossDetectRy: num('frBossDetectRy', 560),
+    bossDetectOffX: num('frBossDetectOffX', 0), bossDetectOffY: num('frBossDetectOffY', 0),
+    /* v20 : 낙뢰 시간은 소수점 1자리까지 */
+    bossChargeSec: dec1('frBossChargeSec', 2),
     monSpeed: num('frMonSpeed', 42), monDetect: num('frMonDetect', 520), monCount: num('frMonCount', 6),
     monStar: num('frMonStar', 1), monShow: num('frMonShow', 1), monScale: num('frMonScale', 100),
     bossSpeed: num('frBossSpeed', 30), bossDetect: num('frBossDetect', 560), bossCount: num('frBossCount', 2),

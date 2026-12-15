@@ -143,11 +143,17 @@ const OUT_RULES = { gate: 3, dailyCap: 20, normal: 18, gold: 2, max: 20, respawn
 const FIELD_DEFAULT = {
   monSpeed: 42, monDetect: 520, monShow: 1, monCount: 6, monStar: 1, monScale: 100,
   bossSpeed: 30, bossDetect: 560, bossCount: 2, bossStar: 2, bossShow: 1, bossScale: 100,
+  /* v20 : 탐지 범위를 가로×세로 타원으로 · 중심 오프셋 · 벼락 차오름 시간 */
+  monDetectRx: 520, monDetectRy: 520, monDetectOffX: 0, monDetectOffY: 0,
+  bossDetectRx: 560, bossDetectRy: 560, bossDetectOffX: 0, bossDetectOffY: 0,
+  bossChargeSec: 2,
   trainMin: 5, trainStar: 1,
   charSpeed: 78,
   starMax: 20, starCap: 20, starRespawn: 15, starOn: 1,
   /* v18 : 다실·필드 가로 시야(px) · 안전지대 반지름 · 안전지대 밖 별 최소 거리 */
   roomView: 860, outView: 1160, safeR: 410, safeRx: 170, safeRy: 170, starGap: 120,
+  /* v20 : 안전지대 둘레로 요괴가 들어오지 못하는 여백(px) */
+  safeYokaiBuffer: 60,
   /* v18 : 몬스터 탐지 원 색 (테두리 hex · 내부 hex — 내부는 반투명으로 깐다) */
   monEdge: '#c6ccda', monFill: '#8fa0bd', bossEdge: '#60a0ff', bossFill: '#6a7cff',
   skills: {
@@ -161,13 +167,24 @@ const FIELD_DEFAULT = {
 const FIELD_BOUNDS = {
   monSpeed: [5, 120], monDetect: [80, 1600], monShow: [0, 1], monCount: [1, 24], monStar: [1, 10], monScale: [50, 200],
   bossSpeed: [5, 120], bossDetect: [80, 1600], bossCount: [0, 6], bossStar: [1, 10], bossShow: [0, 1], bossScale: [50, 200],
+  monDetectRx: [80, 1600], monDetectRy: [80, 1600], monDetectOffX: [-600, 600], monDetectOffY: [-600, 600],
+  bossDetectRx: [80, 1600], bossDetectRy: [80, 1600], bossDetectOffX: [-600, 600], bossDetectOffY: [-600, 600],
   trainMin: [1, 60], trainStar: [1, 20], charSpeed: [40, 200],
   starMax: [1, 80], starCap: [1, 200], starRespawn: [3, 600], starOn: [0, 1],
   roomView: [480, 1600], outView: [600, 2200], safeR: [120, 900], starGap: [0, 800],
-  safeRx: [40, 1200], safeRy: [40, 1200]
+  safeRx: [40, 1200], safeRy: [40, 1200], safeYokaiBuffer: [0, 600],
+  bossChargeSec: [0.5, 10]
 };
 /* v18 : 색 설정 키 (hex 검사) */
 const FIELD_COLORS = { monEdge: 1, monFill: 1, bossEdge: 1, bossFill: 1 };
+/* v20 : 소수점 1자리 설정값 (낙뢰 차오름 시간) */
+const dec1 = (v, d, lo, hi) => {
+  const n = Math.round(Number(v) * 10) / 10;
+  if (!Number.isFinite(n) || n <= 0) return d;
+  return Math.max(lo, Math.min(hi, n));
+};
+/* v20 : 달구 목줄 — 최대 줄 길이(px) · 따라오는 속도(px/s) */
+const DOG_LEASH_MAX = 110;
 const FIELD_SKILL_IDS = ['teleport', 'return', 'invis', 'gale'];
 const FSKILL_NAME = { teleport: '순간이동', return: '귀환', invis: '투명', gale: '질풍' };
 /* 외출 횟수 제한은 v13 에서 없어졌다 (별 3개 이상이면 언제든 재입장, 하루 무제한) */
@@ -1218,6 +1235,7 @@ export class AgitRoom {
 
   moveBots(furn) {
     const humans = this.liveHumans();
+    this._dogWalk = [];      /* v20 : 이번 틱에 목줄을 맨 달구 목록 */
     const list = this.botRows();
     const now = Date.now();
     /* 지난 틱과의 시간 차 — 서버도 클라이언트와 같은 속도로 걸어가기 위해 */
@@ -1294,13 +1312,31 @@ export class AgitRoom {
             continue;
           }
           const own = humans.find((h) => h.nick === st.follow.nick);
-          if (!own) { st.walking = false; continue; }
+          /* v20 : 목줄을 맨 달구는 필드에서도 함께 다닌다 — 어느 사람이 목줄을 쥐었는지 기억해 둔다 */
+          if (st.follow.leash && st.follow.until > nowT) {
+            if (!this._dogWalk) this._dogWalk = [];
+            this._dogWalk.push({ id: b.id, nick: st.follow.nick, until: st.follow.until });
+          }
+          /* 주인이 필드에 나가 있으면 방 안 달구는 제자리에서 기다린다 (필드 달구가 따로 따라간다) */
+          if (!own || this.outNicks().has(st.follow.nick)) { st.walking = false; continue; }
+          const leash = !!st.follow.leash;
           const dx2 = own.x - st.x, dy2 = own.y - st.y, d2 = Math.hypot(dx2, dy2);
-          const gap = st.follow.leash ? 48 : 64;
+          const gap = leash ? 72 : 64;
+          const spd = leash ? 178 : 100;    /* v20 : 목줄을 맸을 때는 사람 속도에 뒤처지지 않게 */
           if (d2 > gap + 10) {
-            const step = Math.min(d2 - gap, 100 * dt);
-            const nx = st.x + dx2 / d2 * step, ny = st.y + dy2 / d2 * step;
-            if (this.freeSpot(nx, ny, furn)) {
+            const step = Math.min(d2 - gap, spd * dt);
+            const ux = dx2 / d2, uy = dy2 / d2;
+            /* v20 : 가구 모서리에 걸리면 멈추지 말고 축 단위로 비켜 가며 따라온다 (슬라이딩) */
+            let nx = st.x, ny = st.y, moved = false;
+            for (const [tx, ty] of [[st.x + ux * step, st.y + uy * step], [st.x + ux * step, st.y], [st.x, st.y + uy * step]]) {
+              if (this.freeSpot(tx, ty, furn)) { nx = tx; ny = ty; moved = true; break; }
+            }
+            /* 그래도 막혔는데 줄이 최대 길이를 넘었으면 줄에 끌려 조금씩 당겨진다 */
+            if (!moved && leash && d2 > DOG_LEASH_MAX) {
+              const pull = Math.min(d2 - DOG_LEASH_MAX, 5);
+              nx = st.x + ux * pull; ny = st.y + uy * pull; moved = true;
+            }
+            if (moved) {
               st.dir = Math.abs(dx2) > Math.abs(dy2) ? (dx2 < 0 ? "left" : "right") : (dy2 < 0 ? "up" : "down");
               st.x = nx; st.y = ny; st.walking = true;
               this.sendBot(b.id, { t: "bot_move", id: b.id, x: nx, y: ny, d: st.dir, w: 1 });
@@ -1397,6 +1433,13 @@ export class AgitRoom {
     if (base.safeRx === undefined && base.safeRy === undefined && base.safeR !== undefined) {
       out.safeRx = out.safeR; out.safeRy = out.safeR;
     }
+    /* v20 : 예전 단일 탐지 반지름(monDetect·bossDetect)만 저장돼 있으면 가로·세로가 그 값을 이어받는다 */
+    if (base.monDetectRx === undefined) out.monDetectRx = out.monDetect;
+    if (base.monDetectRy === undefined) out.monDetectRy = out.monDetect;
+    if (base.bossDetectRx === undefined) out.bossDetectRx = out.bossDetect;
+    if (base.bossDetectRy === undefined) out.bossDetectRy = out.bossDetect;
+    /* v20 : 낙뢰 차오름 시간은 소수점 1자리까지 (0.5 ~ 10.0초) */
+    out.bossChargeSec = dec1(base.bossChargeSec, D.bossChargeSec, 0.5, 10);
     /* 판정·요괴 진입·별 생성이 모두 이 타원을 본다 */
     applySafeGeom(out.safeRx, out.safeRy);
     this._frCache = out;
@@ -1424,6 +1467,7 @@ export class AgitRoom {
     next.skills = { teleport: one('teleport'), return: one('return'), invis: one('invis'), gale: one('gale') };
     const col = (v, d) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : d);
     for (const k of Object.keys(FIELD_COLORS)) next[k] = col(src[k], R[k]);
+    next.bossChargeSec = dec1(src.bossChargeSec, R.bossChargeSec, 0.5, 10);
     this.sql().exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('field_rules', ?)", JSON.stringify(next));
     /* 메모리 사본을 버리고, 몬스터 수·탐지 범위가 바뀌었을 수 있으니 다시 배치한다 */
     this._frCache = null;
@@ -1459,6 +1503,25 @@ export class AgitRoom {
     const nx = (x - S.cx) / rx, ny = (y - S.cy) / ry;
     return nx * nx + ny * ny < 1;
   }
+  /* v20 : 안전지대 요괴 접근 금지 여백 — 요괴 쪽 판정은 항상 이 여백을 더한 타원을 쓴다 */
+  yokaiPad(extra) {
+    const b = Number(this.fieldRules().safeYokaiBuffer) || 0;
+    return Math.max(b, extra || 0);
+  }
+  /* v20 : 어쩌다 타원 안으로 들어온 요괴는 경계 밖으로 밀어낸다 (여백 0이면 결계 경계까지) */
+  yokaiPushOut(y) {
+    const S = OUT_SAFE;
+    const b = Number(this.fieldRules().safeYokaiBuffer) || 0;
+    const rx = (S.rx || S.r) + b, ry = (S.ry || S.r) + b;
+    if (rx <= 0 || ry <= 0) return false;
+    const nx = (y.x - S.cx) / rx, ny = (y.y - S.cy) / ry;
+    const d = Math.hypot(nx, ny);
+    if (d >= 1) return false;
+    if (d < 1e-4) { y.x = S.cx; y.y = S.cy + ry * 1.02; return true; }
+    y.x = S.cx + (nx / d) * rx * 1.02;
+    y.y = S.cy + (ny / d) * ry * 1.02;
+    return true;
+  }
   outHumans() {
     /* v17 : 필드 인원·좌표를 메모리에서 바로 (DB 읽기 없음) */
     const out = [];
@@ -1481,7 +1544,7 @@ export class AgitRoom {
     const arr = [];
     for (let x = z.x0; x <= z.x1; x += 64) {
       for (let y = z.y0; y <= z.y1; y += 64) {
-        if (this.fieldFree(x, y, 15) && !this.inFieldSafe(x, y, 30)) arr.push([x, y]);
+        if (this.fieldFree(x, y, 15) && !this.inFieldSafe(x, y, this.yokaiPad(30))) arr.push([x, y]);
       }
     }
     this._fzSpots[zi] = arr;
@@ -1524,7 +1587,7 @@ export class AgitRoom {
     for (let i = this.elites.length; i < wantE; i++) {
       const off = ring[i % ring.length];
       let hx = OUT_BOSS.x + off[0], hy = OUT_BOSS.y + off[1];
-      if (!this.fieldFree(hx, hy, 26) || this.inFieldSafe(hx, hy, 60)) { hx = OUT_BOSS.x; hy = OUT_BOSS.y; }
+      if (!this.fieldFree(hx, hy, 26) || this.inFieldSafe(hx, hy, this.yokaiPad(60))) { hx = OUT_BOSS.x; hy = OUT_BOSS.y; }
       this.elites.push({
         id: 'e' + i, kind: 'elite', x: hx, y: hy, tx: hx, ty: hy, dir: 'down', walking: false,
         chase: false, alert: 0, next: 0, home: { x: hx, y: hy }, step: Math.random() * 6,
@@ -1539,7 +1602,7 @@ export class AgitRoom {
       const home = y.home || OUT_BOSS;
       const a = Math.random() * Math.PI * 2, d = 30 + Math.random() * 90;
       const c = { x: home.x + Math.cos(a) * d, y: home.y + Math.sin(a) * d * 0.7 };
-      if (this.fieldFree(c.x, c.y, 18) && !this.inFieldSafe(c.x, c.y, 40)) { y.tx = c.x; y.ty = c.y; }
+      if (this.fieldFree(c.x, c.y, 18) && !this.inFieldSafe(c.x, c.y, this.yokaiPad(40))) { y.tx = c.x; y.ty = c.y; }
       y.next = Date.now() + 3200 + Math.random() * 4200;
       return;
     }
@@ -1569,12 +1632,40 @@ export class AgitRoom {
     const spotted = new Set();
     for (const y of all) {
       const elite = y.kind === 'boss' || y.kind === 'elite';
-      const detect = elite ? R.bossDetect : R.monDetect;
+      /* v20 : 달구에게 짖혀 겁먹은 요괴는 💦 를 띄우고 달구·사람 반대 방향으로 도망간다 (추격·공격 중단) */
+      if (y.fleeUntil && now < y.fleeUntil) {
+        const src = this.fieldDog || y.fleeFrom || { x: y.x - 1, y: y.y };
+        let ax = y.x - src.x, ay = y.y - src.y;
+        let ad = Math.hypot(ax, ay);
+        if (ad < 1) { ax = -1; ay = 0; ad = 1; }
+        const sp = (elite ? R.bossSpeed : R.monSpeed) * 1.7;
+        const step = Math.min(sp * Math.max(0.05, dt), 420);
+        const nx0 = y.x + ax / ad * step, ny0 = y.y + ay / ad * step;
+        if (this.fieldFree(nx0, ny0, 14) && !this.inFieldSafe(nx0, ny0, this.yokaiPad(10))) { y.x = nx0; y.y = ny0; }
+        else {
+          const px = -ay / ad, py = ax / ad;
+          const nx1 = y.x + px * step, ny1 = y.y + py * step;
+          const nx2 = y.x - px * step, ny2 = y.y - py * step;
+          if (this.fieldFree(nx1, ny1, 14) && !this.inFieldSafe(nx1, ny1, this.yokaiPad(10))) { y.x = nx1; y.y = ny1; }
+          else if (this.fieldFree(nx2, ny2, 14) && !this.inFieldSafe(nx2, ny2, this.yokaiPad(10))) { y.x = nx2; y.y = ny2; }
+        }
+        y.dir = Math.abs(ax) > Math.abs(ay) ? (ax < 0 ? 'left' : 'right') : (ay < 0 ? 'up' : 'down');
+        y.walking = true; y.step += dt * 7;
+        y.chase = false; y.charge = 0; y.target = '';
+        continue;
+      }
+      /* v20 : 탐지 범위 = 가로 × 세로 타원 (중심 오프셋 적용) — 클라이언트가 그리는 타원과 같은 공식 */
+      const rx = Math.max(8, (elite ? R.bossDetectRx : R.monDetectRx) || (elite ? R.bossDetect : R.monDetect));
+      const ry = Math.max(8, (elite ? R.bossDetectRy : R.monDetectRy) || (elite ? R.bossDetect : R.monDetect));
+      const ex = y.x + (elite ? (R.bossDetectOffX || 0) : (R.monDetectOffX || 0));
+      const ey = y.y + (elite ? (R.bossDetectOffY || 0) : (R.monDetectOffY || 0));
       let target = null, td = 1e9;
       for (const h of visible) {
         if (this.inFieldSafe(h.x, h.y, 0)) continue;
-        const d = Math.hypot(h.x - y.x, h.y - y.y);
-        if (d < Math.min(detect, td)) { td = d; target = h; }
+        const hx = h.x - ex, hy = h.y - ey;
+        if ((hx * hx) / (rx * rx) + (hy * hy) / (ry * ry) >= 1) continue;
+        const d = Math.hypot(hx, hy);
+        if (d < td) { td = d; target = h; }
       }
       if (target) spotted.add(target.nick);
       if (target && !y.chase) { y.chase = true; y.alert = now + 1600; }
@@ -1592,12 +1683,12 @@ export class AgitRoom {
         const step = Math.min(dd, sp * dt);
         const ux = dx / dd, uy = dy / dd;
         let nx = y.x + ux * step, ny = y.y + uy * step;
-        if (!this.fieldFree(nx, ny, rad) || this.inFieldSafe(nx, ny, 10)) {
+        if (!this.fieldFree(nx, ny, rad) || this.inFieldSafe(nx, ny, this.yokaiPad(10))) {
           const px = -uy, py = ux;
           const opts = [[nx, y.y], [y.x, ny], [y.x + px * step * (y.side || 1), y.y + py * step * (y.side || 1)], [y.x - px * step * (y.side || 1), y.y - py * step * (y.side || 1)]];
           let moved = false;
           for (const [ox, oy] of opts) {
-            if (this.fieldFree(ox, oy, 14) && !this.inFieldSafe(ox, oy, 10)) { nx = ox; ny = oy; moved = true; break; }
+            if (this.fieldFree(ox, oy, 14) && !this.inFieldSafe(ox, oy, this.yokaiPad(10))) { nx = ox; ny = oy; moved = true; break; }
           }
           if (!moved) {
             y.stuck = (y.stuck || 0) + 1;
@@ -1614,7 +1705,8 @@ export class AgitRoom {
       if (elite) {
         if (target) {
           y.target = target.nick;
-          y.charge = Math.min(1, (y.charge || 0) + dt / 2.0);   /* v18 : 정확히 2초 동안 차오른다 */
+          /* v20 : 하쿠가 정한 '낙뢰 시간(초)' 동안 정확히 0% → 100% 로 차오른다 */
+          y.charge = Math.min(1, (y.charge || 0) + dt / Math.max(0.5, R.bossChargeSec || 2));
           if (y.charge >= 1) {
             y.charge = 0;
             y.strikeAt = now;
@@ -1628,6 +1720,10 @@ export class AgitRoom {
       }
     }
     this._spotted = spotted;
+    /* v20 : 달구 목줄 — 필드 동행 · 가까운 요괴에게 짖어 쫓는다 */
+    this.tickFieldDog(dt, now, humans);
+    /* v20 : 안전지대 + 여백 안으로는 어떤 요괴도 들어오지 못한다 (들어왔으면 밀어낸다) */
+    for (const y of all) this.yokaiPushOut(y);
     /* 몬스터끼리 90px 간격 유지 (한 점에 뭉치지 않게) */
     const list = this.yokai;
     for (let i = 0; i < list.length; i++) {
@@ -1640,8 +1736,69 @@ export class AgitRoom {
         const ux = ox / od, uy = oy / od;
         const ax = a.x - ux * push, ay = a.y - uy * push;
         const bx = b.x + ux * push, by = b.y + uy * push;
-        if (this.fieldFree(ax, ay, 14) && !this.inFieldSafe(ax, ay, 8)) { a.x = ax; a.y = ay; }
-        if (this.fieldFree(bx, by, 14) && !this.inFieldSafe(bx, by, 8)) { b.x = bx; b.y = by; }
+        if (this.fieldFree(ax, ay, 14) && !this.inFieldSafe(ax, ay, this.yokaiPad(8))) { a.x = ax; a.y = ay; }
+        if (this.fieldFree(bx, by, 14) && !this.inFieldSafe(bx, by, this.yokaiPad(8))) { b.x = bx; b.y = by; }
+      }
+    }
+  }
+  /* v20 : 달구 목줄 — 필드에서도 함께 다니며, 사람 곁에 가까이 온 요괴에게 멍멍 짖어 쫓는다 */
+  tickFieldDog(dt, now, humans) {
+    const walkers = this._dogWalk || [];
+    let w = null;
+    for (const d of walkers) { if (d.until > now) { w = d; break; } }
+    const me = w ? humans.find((h) => h.nick === w.nick) : null;
+    if (!w || !me) { this.fieldDog = null; return; }
+    const R = this.fieldRules();
+    let fd = this.fieldDog;
+    if (!fd || fd.nick !== w.nick) {
+      let sx = me.x - 34, sy = me.y + 26;
+      if (!this.fieldFree(sx, sy, 14)) { sx = me.x; sy = me.y + 6; }
+      fd = this.fieldDog = { id: w.id, nick: w.nick, x: sx, y: sy, dir: 'down', walking: false, barkSeq: 0, barkAt: 0, tg: '' };
+    }
+    fd.id = w.id;
+    /* 사람 곁 260px 안에서 가장 가까운 요괴 한 마리를 노린다 */
+    let tg = null, td = 1e9;
+    for (const y of (this.yokai || []).concat(this.elites || [])) {
+      const d = Math.hypot(y.x - me.x, y.y - me.y);
+      if (d < 260 && d < td) { td = d; tg = y; }
+    }
+    /* 목표 : 요괴가 줄 닿는 거리 안에 있으면 그쪽으로, 아니면 사람 곁으로 */
+    let gx = me.x, gy = me.y;
+    if (tg && Math.hypot(tg.x - me.x, tg.y - me.y) < 115) { gx = tg.x; gy = tg.y; }
+    const dx = gx - fd.x, dy = gy - fd.y, dd = Math.hypot(dx, dy);
+    /* v20 : 사람 속도(장갑)에 뒤처지지 않는 속도로 따라온다 */
+    const spd = Math.max(175, Math.min(185, (Number(R.charSpeed) || 78) * 1.15));
+    if (dd > 26) {
+      const step = Math.min(dd, spd * dt);
+      const ux = dx / dd, uy = dy / dd;
+      let nx = fd.x + ux * step, ny = fd.y + uy * step;
+      if (!this.fieldFree(nx, ny, 14) || this.inFieldSafe(nx, ny, 8)) {
+        if (this.fieldFree(fd.x + ux * step, fd.y, 14)) ny = fd.y;
+        else if (this.fieldFree(fd.x, fd.y + uy * step, 14)) nx = fd.x;
+        else { nx = fd.x; ny = fd.y; }
+      }
+      if (nx !== fd.x || ny !== fd.y) {
+        fd.dir = Math.abs(nx - fd.x) > Math.abs(ny - fd.y) ? (nx < fd.x ? 'left' : 'right') : (ny < fd.y ? 'up' : 'down');
+        fd.x = nx; fd.y = ny; fd.walking = true;
+      } else fd.walking = false;
+    } else fd.walking = false;
+    /* 목줄 최대 길이 : 아무리 멀어도 사람 곁 110px 안으로 당겨 둔다 */
+    const bx = fd.x - me.x, by = fd.y - me.y, bd = Math.hypot(bx, by);
+    if (bd > DOG_LEASH_MAX) {
+      fd.x = me.x + (bx / bd) * DOG_LEASH_MAX;
+      fd.y = me.y + (by / bd) * DOG_LEASH_MAX;
+    }
+    fd.tg = tg ? tg.id : '';
+    /* 짖기 : 목표 요괴가 줄 닿는 거리에 들어오면 멍멍! (2.2초에 한 번) */
+    if (tg) {
+      const dT = Math.hypot(tg.x - fd.x, tg.y - fd.y);
+      if (dT < 108 && now - (fd.barkAt || 0) > 2200) {
+        fd.barkAt = now;
+        fd.barkSeq = (fd.barkSeq || 0) + 1;
+        tg.fleeUntil = now + 3500;
+        tg.fleeFrom = { x: fd.x, y: fd.y };
+        tg.chase = false; tg.charge = 0; tg.target = '';
+        this.outBroadcast({ t: 'dog_bark', id: w.id, nick: w.nick, x: Math.round(fd.x), y: Math.round(fd.y) });
       }
     }
   }
@@ -1651,7 +1808,10 @@ export class AgitRoom {
       id: y.id, kind: y.kind === 'mon' ? 'mon' : 'elite', x: Math.round(y.x * 10) / 10, y: Math.round(y.y * 10) / 10,
       tx: Math.round(y.tx * 10) / 10, ty: Math.round(y.ty * 10) / 10,
       d: y.dir, w: y.walking ? 1 : 0, chase: y.chase ? 1 : 0, at: Math.max(0, y.alert || 0), step: y.step,
-      ch: Math.round((y.charge || 0) * 100) / 100, chv: (y.charge || 0) > 0 ? 0.5 : 0, tg: y.target || ''
+      ch: Math.round((y.charge || 0) * 100) / 100,
+      chv: Math.round(100 / Math.max(0.5, R.bossChargeSec || 2)) / 100,   /* v20 : 초당 차오름 */
+      tg: y.target || '',
+      f: y.fleeUntil && y.fleeUntil > Date.now() ? Math.round(y.fleeUntil - Date.now()) : 0
     });
     const elites = (this.elites || []).map(pack);
     return {
@@ -1660,7 +1820,18 @@ export class AgitRoom {
       elite: elites,
       boss: elites[0] || null,
       seen: [...(this._spotted || [])],
-      rules: { monSpeed: R.monSpeed, bossSpeed: R.bossSpeed, monDetect: R.monDetect, bossDetect: R.bossDetect, monShow: R.monShow, bossShow: R.bossShow, bossStar: R.bossStar, monStar: R.monStar, boss: OUT_BOSS, serverNow: Date.now() }
+      rules: {
+        monSpeed: R.monSpeed, bossSpeed: R.bossSpeed, monDetect: R.monDetect, bossDetect: R.bossDetect,
+        monDetectRx: R.monDetectRx, monDetectRy: R.monDetectRy, monDetectOffX: R.monDetectOffX, monDetectOffY: R.monDetectOffY,
+        bossDetectRx: R.bossDetectRx, bossDetectRy: R.bossDetectRy, bossDetectOffX: R.bossDetectOffX, bossDetectOffY: R.bossDetectOffY,
+        bossChargeSec: R.bossChargeSec,
+        monShow: R.monShow, bossShow: R.bossShow, bossStar: R.bossStar, monStar: R.monStar, boss: OUT_BOSS, serverNow: Date.now()
+      },
+      dog: this.fieldDog ? {
+        x: Math.round(this.fieldDog.x * 10) / 10, y: Math.round(this.fieldDog.y * 10) / 10,
+        d: this.fieldDog.dir || 'down', w: this.fieldDog.walking ? 1 : 0,
+        nick: this.fieldDog.nick || '', b: this.fieldDog.barkSeq || 0, tg: this.fieldDog.tg || ''
+      } : null
     };
   }
   pushYokai() {
@@ -2436,6 +2607,15 @@ export class AgitRoom {
           this.botLive.set(id, st);
           this.sendBot(id, { t: "bot_say", id, txt: "멍멍! (목줄을 물고 따라갈게!)" });
           this.outBroadcastDog(id, { t: "dog_state", id, walk: 1, walkUntil: st.follow.until, nick });
+          return;
+        }
+        if (act === "off") {
+          /* v20 : 목줄 해제 — 실내·필드 어디서든 바로 풀린다 */
+          st.follow = null; st.walking = false;
+          this.botLive.set(id, st);
+          this.sendBot(id, { t: "bot_say", id, txt: "멍… (목줄이 풀렸다!)" });
+          this.outBroadcastDog(id, { t: "dog_state", id, walk: 0, nick });
+          this.outBroadcast({ t: "dog_state", id, walk: 0, nick });
           return;
         }
         if (act === "feed") {

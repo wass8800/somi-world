@@ -581,6 +581,32 @@
   .swWrap input:checked{background:#4faa63;border-color:#2f7a44}
   .swWrap input::after{content:'';position:absolute;left:2px;top:1.5px;width:15px;height:15px;border-radius:50%;background:#fff8e8;transition:left .15s;box-shadow:0 1px 2px rgba(0,0,0,.35)}
   .swWrap input:checked::after{left:19px}
+  /* v20 : 활성 효과(버프) 전용 HUD — 화면 오른쪽 위 한 곳에 모아 보여 준다 */
+  #buffHud{position:absolute;right:6px;top:6px;z-index:8;display:flex;flex-direction:column;gap:4px;
+      align-items:flex-end;pointer-events:none;max-width:56vw}
+  #buffHud.out{top:34px}
+  #buffHud .buff{display:flex;flex-direction:column;gap:1px;padding:4px 8px 5px;border-radius:10px;
+      background:linear-gradient(rgba(14,24,30,.86),rgba(8,14,18,.88));
+      border:1.4px solid rgba(150,220,240,.42);box-shadow:0 4px 12px rgba(0,0,0,.5);
+      max-width:100%;animation:bufIn .18s ease-out}
+  #buffHud .buff .top{display:flex;align-items:center;gap:4px;font-size:11px;font-weight:900;color:#eafbff;white-space:nowrap}
+  #buffHud .buff .top i{font-style:normal;font-size:13px;line-height:1}
+  #buffHud .buff .top em{font-style:normal;color:#ffe9a8;letter-spacing:-.2px}
+  #buffHud .buff .top b{font-variant-numeric:tabular-nums;color:#bfefff;font-size:10.5px}
+  #buffHud .buff .desc{font-size:9px;font-weight:700;color:rgba(214,240,255,.8);white-space:nowrap;
+      letter-spacing:-.2px;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  #buffHud .buff.dog{background:linear-gradient(rgba(18,26,14,.88),rgba(10,16,8,.9));border-color:rgba(180,235,140,.55)}
+  #buffHud .buff.dog .top em{color:#e6ffc4}
+  #buffHud .buff.dog .desc{color:rgba(216,255,196,.82)}
+  #buffHud .buff.invis{border-color:rgba(150,240,255,.55)}
+  #buffHud .buff.gale{border-color:rgba(150,240,215,.55)}
+  #buffHud .buff.prot{border-color:rgba(255,205,150,.6)}
+  #buffHud .buff.prot .top em{color:#ffdfb0}
+  #buffHud .buff button{pointer-events:auto;margin-left:3px;border:1px solid #e8c070;
+      background:linear-gradient(#4a2f16,#201207);color:#ffe9c4;font-family:inherit;font-size:9px;
+      font-weight:900;border-radius:7px;padding:2px 6px;cursor:pointer;white-space:nowrap}
+  #buffHud .buff button:active{transform:scale(.94)}
+  @keyframes bufIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 </style>
 </head>
 <body>
@@ -616,6 +642,7 @@
     </div>
     <div id="aiCount" class="hidden"></div>
     <div id="dogTimer" class="hidden"></div>
+    <div id="buffHud" class="hidden"></div>
     <div id="botMenu"></div>
     <div id="trainMsg" class="hidden">🚂 기차가 지나가요!<span>창밖 기차를 터치하면 별을 받을 수 있어요 ⭐</span></div>
     <div id="decoBar" class="hidden">
@@ -1197,13 +1224,19 @@
         <div class="adminRow"><label>안전지대 가로 (px)</label><input id="frSafeRx" type="number" min="40" max="1200" step="10" value="410"></div>
         <div class="adminRow"><label>안전지대 세로 (px)</label><input id="frSafeRy" type="number" min="40" max="1200" step="10" value="410"></div>
         <div class="adminRow"><label>안전지대 밖 별 최소 거리 (px)</label><input id="frStarGap" type="number" min="0" max="800" step="10" value="120"></div>
+        <div class="adminRow"><label>요괴 접근 금지 여백 (px)</label><input id="frSafeBuf" type="number" min="0" max="600" step="10" value="60"></div>
+        <div class="tiny" style="text-align:left;line-height:1.5">여백을 두면 요괴가 안전지대 둘레 이 거리만큼은 다가오지 못해요. 0이면 결계 경계까지만 막아요.</div>
         <p class="tiny" style="text-align:left;line-height:1.5">가로·세로를 따로 정하면 타원 결계가 돼요. 크기를 키워도 다실 입구 문턱에 붙어 있고, 위·양옆으로만 넓어져요. 안전 판정·요괴 진입 차단·별 생성 제외가 한 번에 따라와요.</p>
       </div>
 
       <div class="adminBox">
         <h4>👹 일반 몬스터 (그림자 요괴)</h4>
         <div class="adminRow"><label>이동 속도</label><input id="frMonSpeed" type="number" min="5" max="120" value="42"><button id="frSave1">저장</button></div>
-        <div class="adminRow"><label>탐지 범위</label><input id="frMonDetect" type="number" min="80" max="1600" value="520"></div>
+        <div class="adminRow"><label>탐지 가로 (px)</label><input id="frMonDetectRx" type="number" min="80" max="1600" step="10" value="520"></div>
+        <div class="adminRow"><label>탐지 세로 (px)</label><input id="frMonDetectRy" type="number" min="80" max="1600" step="10" value="520"></div>
+        <div class="adminRow"><label>탐지 중심 좌우 (px)</label><input id="frMonDetectOffX" type="number" min="-600" max="600" step="10" value="0"></div>
+        <div class="adminRow"><label>탐지 중심 상하 (px)</label><input id="frMonDetectOffY" type="number" min="-600" max="600" step="10" value="0"></div>
+        <div class="adminRow"><label>탐지 범위(옛 단일 값)</label><input id="frMonDetect" type="number" min="80" max="1600" value="520" style="width:70px"></div>
         <div class="adminRow"><label>마릿수 (필드에 자동 배치)</label><input id="frMonCount" type="number" min="1" max="24" value="6"></div>
         <div class="adminRow"><label>공격력 (닿으면 깎이는 별)</label><input id="frMonStar" type="number" min="1" max="10" value="1"></div>
         <div class="adminRow"><label>탐지 범위 표시 (원)</label><input id="frMonShow" type="number" min="0" max="1" value="1" style="width:40px"></div>
@@ -1215,7 +1248,11 @@
       <div class="adminBox">
         <h4>👺 정예 ⚡ 벼락 도깨비</h4>
         <div class="adminRow"><label>이동 속도</label><input id="frBossSpeed" type="number" min="5" max="120" value="30"></div>
-        <div class="adminRow"><label>탐지 범위</label><input id="frBossDetect" type="number" min="80" max="1600" value="560"></div>
+        <div class="adminRow"><label>탐지 가로 (px)</label><input id="frBossDetectRx" type="number" min="80" max="1600" step="10" value="560"></div>
+        <div class="adminRow"><label>탐지 세로 (px)</label><input id="frBossDetectRy" type="number" min="80" max="1600" step="10" value="560"></div>
+        <div class="adminRow"><label>탐지 중심 좌우 (px)</label><input id="frBossDetectOffX" type="number" min="-600" max="600" step="10" value="0"></div>
+        <div class="adminRow"><label>탐지 중심 상하 (px)</label><input id="frBossDetectOffY" type="number" min="-600" max="600" step="10" value="0"></div>
+        <div class="adminRow"><label>낙뢰 시간 (초)</label><input id="frBossChargeSec" type="number" min="0.5" max="10" step="0.1" value="2"></div>
         <div class="adminRow"><label>마릿수 (필드에 자동 배치)</label><input id="frBossCount" type="number" min="0" max="6" value="2"></div>
         <div class="adminRow"><label>공격력 (번개에 맞으면 깎이는 별)</label><input id="frBossStar" type="number" min="1" max="10" value="2"></div>
         <div class="adminRow"><label>탐지 범위 표시 (원)</label><input id="frBossShow" type="number" min="0" max="1" value="1" style="width:40px"></div>
