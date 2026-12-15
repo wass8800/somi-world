@@ -14,3 +14,7 @@ t_v17_*.mjs
 t_payloads.json
 t_v17_page.html
 .wrangler/
+
+# v18 : 검증용 임시 파일
+t_v18_*.py
+.backup-before-v18/

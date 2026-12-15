@@ -510,7 +510,10 @@
   #bossWarn{position:absolute;left:50%;top:44px;transform:translateX(-50%);z-index:8;pointer-events:none;
       width:max-content;max-width:94%;text-align:center;padding:8px 16px;border-radius:10px;
       background:rgba(58,10,6,.92);border:2px solid #ff9a6a;color:#ffe6da;font-size:12.5px;font-weight:900;
-      text-shadow:0 0 10px rgba(255,120,80,.8);box-shadow:0 8px 22px rgba(0,0,0,.6);animation:bwPulse 1.4s ease-in-out infinite}
+      text-shadow:0 0 10px rgba(255,120,80,.8);box-shadow:0 8px 22px rgba(0,0,0,.6);animation:bwPulse 1.4s ease-in-out infinite;
+      line-height:1.5;word-break:keep-all}
+  #bossWarn b{display:block;font-size:13px;color:#fff3ea}
+  #bossWarn span{display:block;font-size:11.5px;color:#ffd6c4;font-weight:800;margin-top:1px}
   @keyframes bwPulse{0%,100%{box-shadow:0 8px 22px rgba(0,0,0,.6),0 0 0 rgba(255,120,80,0)}
       50%{box-shadow:0 8px 22px rgba(0,0,0,.6),0 0 24px rgba(255,120,80,.85)}}
   /* 필드 전용 둥근 스킬 버튼 */
@@ -569,6 +572,13 @@
   #outGuide #outGuideSay{font-size:15px;line-height:1.62;font-weight:800;color:#4a2a14;text-align:center;margin:0 0 12px;word-break:keep-all}
   #outGuide .tiny{font-size:10.5px;line-height:1.55;margin-top:8px}
   #inGuide #inGuideSay{font-size:13.5px;line-height:1.55}
+  /* v18 : 하쿠 필드 설정의 색 선택·켜기/끄기 */
+  .clrIn{width:46px;height:28px;padding:0;border:1.6px solid #b89466;border-radius:6px;background:#fff;box-shadow:inset 0 -2px 0 #d8c39c}
+  .swWrap{display:inline-flex;align-items:center;gap:4px;font-size:9.5px;color:#6b4a30;font-weight:900}
+  .swWrap input{appearance:none;width:38px;height:20px;border-radius:999px;background:#c9b48c;position:relative;transition:background .15s;border:1px solid #a98e63;margin:0}
+  .swWrap input:checked{background:#4faa63;border-color:#2f7a44}
+  .swWrap input::after{content:'';position:absolute;left:2px;top:1.5px;width:15px;height:15px;border-radius:50%;background:#fff8e8;transition:left .15s;box-shadow:0 1px 2px rgba(0,0,0,.35)}
+  .swWrap input:checked::after{left:19px}
 </style>
 </head>
 <body>
@@ -595,11 +605,12 @@
     <div id="starNotice" class="hidden">✨ 다실에 반짝이는 별이 나타났어요!</div>
     <div id="outBar" class="hidden"><span>⭐ <b id="outStars">0</b></span><span>💥 <b id="outHits">0</b></span><span id="outHint">🏮 입구 문으로 들어가요</span></div>
     <div id="zoneBadge" class="hidden">안전구역</div>
-    <div id="bossWarn" class="hidden">⚠ ⚡ 벼락 도깨비의 구역이에요 — 붉은 경고 원이 꽉 차기 전에 빠져나와!</div>
+    <div id="bossWarn" class="hidden"><b>⚠️ ⚡ 벼락 도깨비의 구역이에요</b><span>붉은 경고 원이 꽉 차기 전에 빠져나와!</span></div>
     <div id="fieldBar" class="hidden">
       <button class="fskill" data-fs="teleport" title="순간이동"><i>⚡</i><b>순간이동</b><u id="fsTeleport">0</u></button>
       <button class="fskill" data-fs="return" title="귀환"><i>🏮</i><b>귀환</b><u id="fsReturn">0</u></button>
       <button class="fskill" data-fs="invis" title="투명"><i>👻</i><b>투명</b><u id="fsInvis">0</u></button>
+      <button class="fskill" data-fs="gale" title="질풍"><i>💨</i><b>질풍</b><u id="fsGale">0</u></button>
     </div>
     <div id="aiCount" class="hidden"></div>
     <div id="dogTimer" class="hidden"></div>
@@ -987,6 +998,13 @@
         <button id="volMute">🔇 음소거</button>
       </div>
     </div>
+    <div id="volCard" style="margin-top:8px">
+      <h3>🔔 게임 효과음</h3>
+      <p>별 획득·기차·요괴 경고·낙뢰·질풍 소리를 켜고 끄세요</p>
+      <div id="volQuick">
+        <button id="sfxToggle">🔔 효과음 켜짐</button>
+      </div>
+    </div>
     <button class="btn ghost" id="settingsClose" style="margin-top:8px">닫기</button>
   </div>
 </div>
@@ -1163,15 +1181,34 @@
       <div class="tiny" id="tutMsg"></div>
     </div>
     <div id="atab-field" class="hidden">
-      <p class="modalSub" style="margin-bottom:6px">필드의 몬스터·기차·별·이동 속도와 필드스킬 가격을 여기서 정해요. 저장하면 바로 적용되고 새로 들어온 화면에도 적용돼요.</p>
+      <p class="modalSub" style="margin-bottom:6px">필드의 몬스터·기차·별·시야·안전지대와 필드스킬을 여기서 정해요. 저장하면 접속 중인 모든 화면에 바로 적용돼요.</p>
+
       <div class="adminBox" style="margin-top:0;border-top:0;padding-top:0">
+        <h4>🖼 시야 (가로로 보이는 넓이)</h4>
+        <div class="adminRow"><label>다실 가로 시야</label><input id="frRoomView" type="number" min="480" max="1600" step="10" value="860"></div>
+        <div class="adminRow"><label>필드 가로 시야</label><input id="frOutView" type="number" min="600" max="2200" step="10" value="1160"></div>
+        <p class="tiny" style="text-align:left;line-height:1.5">작을수록 확대(가까이), 클수록 넓게 보여요. 세로는 화면 비율에 맞춰 자동으로 따라가요.</p>
+      </div>
+
+      <div class="adminBox">
+        <h4>🛡 안전지대 (입구 결계)</h4>
+        <div class="adminRow"><label>안전지대 반지름 (px)</label><input id="frSafeR" type="number" min="120" max="900" step="10" value="410"></div>
+        <div class="adminRow"><label>안전지대 밖 별 최소 거리 (px)</label><input id="frStarGap" type="number" min="0" max="800" step="10" value="120"></div>
+        <p class="tiny" style="text-align:left;line-height:1.5">반지름을 바꾸면 황금 결계 원·안전 판정·요괴 진입 차단·별 생성 제외가 한 번에 따라와요.</p>
+      </div>
+
+      <div class="adminBox">
         <h4>👹 일반 몬스터 (그림자 요괴)</h4>
         <div class="adminRow"><label>이동 속도</label><input id="frMonSpeed" type="number" min="5" max="120" value="42"><button id="frSave1">저장</button></div>
         <div class="adminRow"><label>탐지 범위</label><input id="frMonDetect" type="number" min="80" max="1600" value="520"></div>
         <div class="adminRow"><label>마릿수 (필드에 자동 배치)</label><input id="frMonCount" type="number" min="1" max="24" value="6"></div>
         <div class="adminRow"><label>공격력 (닿으면 깎이는 별)</label><input id="frMonStar" type="number" min="1" max="10" value="1"></div>
         <div class="adminRow"><label>탐지 범위 표시 (원)</label><input id="frMonShow" type="number" min="0" max="1" value="1" style="width:40px"></div>
+        <div class="adminRow"><label>크기 배율 (%)</label><input id="frMonScale" type="number" min="50" max="200" step="5" value="100"></div>
+        <div class="adminRow"><label>탐지 테두리 색</label><input id="frMonEdge" type="color" value="#c6ccda" class="clrIn"></div>
+        <div class="adminRow"><label>탐지 내부 색</label><input id="frMonFill" type="color" value="#8fa0bd" class="clrIn"></div>
       </div>
+
       <div class="adminBox">
         <h4>👺 정예 ⚡ 벼락 도깨비</h4>
         <div class="adminRow"><label>이동 속도</label><input id="frBossSpeed" type="number" min="5" max="120" value="30"></div>
@@ -1179,7 +1216,11 @@
         <div class="adminRow"><label>마릿수 (필드에 자동 배치)</label><input id="frBossCount" type="number" min="0" max="6" value="2"></div>
         <div class="adminRow"><label>공격력 (번개에 맞으면 깎이는 별)</label><input id="frBossStar" type="number" min="1" max="10" value="2"></div>
         <div class="adminRow"><label>탐지 범위 표시 (원)</label><input id="frBossShow" type="number" min="0" max="1" value="1" style="width:40px"></div>
+        <div class="adminRow"><label>크기 배율 (%)</label><input id="frBossScale" type="number" min="50" max="200" step="5" value="100"></div>
+        <div class="adminRow"><label>탐지 테두리 색</label><input id="frBossEdge" type="color" value="#60a0ff" class="clrIn"></div>
+        <div class="adminRow"><label>탐지 내부 색</label><input id="frBossFill" type="color" value="#6a7cff" class="clrIn"></div>
       </div>
+
       <div class="adminBox">
         <h4>🚂 기차 · 별 · 이동</h4>
         <div class="adminRow"><label>기차 간격 (분)</label><input id="frTrainMin" type="number" min="1" max="60" value="5"></div>
@@ -1188,14 +1229,38 @@
         <div class="adminRow"><label>필드 동시 별 최대</label><input id="frStarMax" type="number" min="1" max="80" value="20"></div>
         <div class="adminRow"><label>하루 획득 한도 (별)</label><input id="frStarCap" type="number" min="1" max="200" value="20"></div>
         <div class="adminRow"><label>리스폰 간격 (초)</label><input id="frStarRespawn" type="number" min="3" max="600" value="15"></div>
+        <div class="adminRow"><label>필드 별 자동 생성</label><label class="swWrap"><input id="frStarOn" type="checkbox" checked><span>ON / OFF</span></label></div>
       </div>
+
       <div class="adminBox">
-        <h4>🛒 필드스킬 상품 (가격 별 · 횟수)</h4>
-        <div class="adminRow"><label>⚡ 순간이동</label><input id="fsPriceTeleport" type="number" min="0" max="99" value="1"><input id="fsCountTeleport" type="number" min="1" max="99" value="3"></div>
-        <div class="adminRow"><label>🏮 귀환</label><input id="fsPriceReturn" type="number" min="0" max="99" value="1"><input id="fsCountReturn" type="number" min="1" max="99" value="1"></div>
-        <div class="adminRow"><label>👻 투명 (5초)</label><input id="fsPriceInvis" type="number" min="0" max="99" value="2"><input id="fsCountInvis" type="number" min="1" max="99" value="1"></div>
-        <p class="tiny" style="text-align:left;line-height:1.5">왼쪽 칸 = 가격(별), 오른쪽 칸 = 한 번에 주는 횟수</p>
+        <h4>✨ 필드 별 관리</h4>
+        <div class="adminRow"><label>뿌릴 개수</label><input id="frRainN" type="number" min="1" max="80" value="10"></div>
+        <div class="row2" style="margin-top:6px">
+          <button class="btn ghost" id="frStarRain">✨ 지금 별 뿌리기</button>
+          <button class="btn ghost" id="frStarClear">🧺 필드 별 비우기</button>
+        </div>
+        <div class="tiny" id="frStarMsg"></div>
       </div>
+
+      <div class="adminBox">
+        <h4>🎵 필드 배경음악</h4>
+        <input type="file" id="fieldBgmFile" accept="audio/*" hidden>
+        <div class="row2" style="margin-top:0">
+          <button class="btn ghost" id="fieldBgmUp">🎵 필드 BGM 올리기</button>
+          <button class="btn ghost" id="fieldBgmDel">🗑 필드 BGM 삭제</button>
+        </div>
+        <p class="tiny" style="text-align:left;line-height:1.5" id="fieldBgmMsg">필드 BGM 을 올리면 밖에 나갔을 때 이 음악이 나오고, 다실로 들어오면 다실 BGM 으로 돌아가요.</p>
+      </div>
+
+      <div class="adminBox">
+        <h4>🛒 필드스킬 상품 (가격 별 · 횟수 · 노출)</h4>
+        <div class="adminRow"><label>⚡ 순간이동</label><input id="fsPriceTeleport" type="number" min="0" max="99" value="1"><input id="fsCountTeleport" type="number" min="1" max="99" value="3"><span class="swWrap"><input id="fsShowTeleport" type="checkbox" checked></span></div>
+        <div class="adminRow"><label>🏮 귀환</label><input id="fsPriceReturn" type="number" min="0" max="99" value="1"><input id="fsCountReturn" type="number" min="1" max="99" value="1"><span class="swWrap"><input id="fsShowReturn" type="checkbox" checked></span></div>
+        <div class="adminRow"><label>👻 투명 (5초)</label><input id="fsPriceInvis" type="number" min="0" max="99" value="2"><input id="fsCountInvis" type="number" min="1" max="99" value="1"><span class="swWrap"><input id="fsShowInvis" type="checkbox" checked></span></div>
+        <div class="adminRow"><label>💨 질풍 (5초 1.8배)</label><input id="fsPriceGale" type="number" min="0" max="99" value="2"><input id="fsCountGale" type="number" min="1" max="99" value="1"><span class="swWrap"><input id="fsShowGale" type="checkbox" checked></span></div>
+        <p class="tiny" style="text-align:left;line-height:1.5">왼쪽 칸 = 가격(별), 가운데 칸 = 한 번에 주는 횟수, 오른쪽 체크 = 상점·스킬 버튼 노출</p>
+      </div>
+
       <button class="btn" id="frSaveAll" style="margin-top:6px">💾 필드 설정 모두 저장</button>
       <div class="tiny" id="frMsg"></div>
     </div>

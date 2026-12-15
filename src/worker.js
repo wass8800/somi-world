@@ -129,32 +129,41 @@ const OUT_SOLIDS = (() => {
 /* 바깥 별 · 몬스터 기본값 (하쿠가 [관리] → [🌉 필드] 에서 바꾼다) */
 const OUT_RULES = { gate: 3, dailyCap: 20, normal: 18, gold: 2, max: 20, respawnMs: 15000 };
 const FIELD_DEFAULT = {
-  monSpeed: 42, monDetect: 520, monShow: 1, monCount: 6, monStar: 1,
-  bossSpeed: 30, bossDetect: 560, bossCount: 2, bossStar: 2, bossShow: 1,
+  monSpeed: 42, monDetect: 520, monShow: 1, monCount: 6, monStar: 1, monScale: 100,
+  bossSpeed: 30, bossDetect: 560, bossCount: 2, bossStar: 2, bossShow: 1, bossScale: 100,
   trainMin: 5, trainStar: 1,
   charSpeed: 78,
-  starMax: 20, starCap: 20, starRespawn: 15,
+  starMax: 20, starCap: 20, starRespawn: 15, starOn: 1,
+  /* v18 : 다실·필드 가로 시야(px) · 안전지대 반지름 · 안전지대 밖 별 최소 거리 */
+  roomView: 860, outView: 1160, safeR: 410, starGap: 120,
+  /* v18 : 몬스터 탐지 원 색 (테두리 hex · 내부 hex — 내부는 반투명으로 깐다) */
+  monEdge: '#c6ccda', monFill: '#8fa0bd', bossEdge: '#60a0ff', bossFill: '#6a7cff',
   skills: {
-    teleport: { price: 1, count: 3 },
-    return: { price: 1, count: 1 },
-    invis: { price: 2, count: 1 }
+    teleport: { price: 1, count: 3, show: 1 },
+    return: { price: 1, count: 1, show: 1 },
+    invis: { price: 2, count: 1, show: 1 },
+    gale: { price: 2, count: 1, show: 1 }
   }
 };
 /* 각 설정값의 허용 범위 [최소, 최대] */
 const FIELD_BOUNDS = {
-  monSpeed: [5, 120], monDetect: [80, 1600], monShow: [0, 1], monCount: [1, 24], monStar: [1, 10],
-  bossSpeed: [5, 120], bossDetect: [80, 1600], bossCount: [0, 6], bossStar: [1, 10], bossShow: [0, 1],
+  monSpeed: [5, 120], monDetect: [80, 1600], monShow: [0, 1], monCount: [1, 24], monStar: [1, 10], monScale: [50, 200],
+  bossSpeed: [5, 120], bossDetect: [80, 1600], bossCount: [0, 6], bossStar: [1, 10], bossShow: [0, 1], bossScale: [50, 200],
   trainMin: [1, 60], trainStar: [1, 20], charSpeed: [40, 200],
-  starMax: [1, 80], starCap: [1, 200], starRespawn: [3, 600]
+  starMax: [1, 80], starCap: [1, 200], starRespawn: [3, 600], starOn: [0, 1],
+  roomView: [480, 1600], outView: [600, 2200], safeR: [120, 900], starGap: [0, 800]
 };
-const FSKILL_NAME = { teleport: '순간이동', return: '귀환', invis: '투명' };
+/* v18 : 색 설정 키 (hex 검사) */
+const FIELD_COLORS = { monEdge: 1, monFill: 1, bossEdge: 1, bossFill: 1 };
+const FIELD_SKILL_IDS = ['teleport', 'return', 'invis', 'gale'];
+const FSKILL_NAME = { teleport: '순간이동', return: '귀환', invis: '투명', gale: '질풍' };
 /* 외출 횟수 제한은 v13 에서 없어졌다 (별 3개 이상이면 언제든 재입장, 하루 무제한) */
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     /* /bgm.mp3 : 배경 음악 정적 자산 경로 (Durable Object 가 Range 요청까지 처리해 준다) */
-    if (url.pathname === "/ws" || url.pathname.startsWith("/api/") || url.pathname === "/bgm.mp3") {
+    if (url.pathname === "/ws" || url.pathname.startsWith("/api/") || url.pathname === "/bgm.mp3" || url.pathname === "/field-bgm.mp3") {
       const id = env.AGIT_ROOM.idFromName("sen-chihiro-agit-main");
       return env.AGIT_ROOM.get(id).fetch(request);
     }
@@ -327,6 +336,12 @@ export class AgitRoom {
       if (request.method === "POST") return this.putBgm(request);
       return this.getBgm(request);
     }
+    /* v18 : 필드 전용 배경 음악 (다실 BGM 과 따로 올리고 지운다) */
+    if (url.pathname === "/api/field-bgm" || url.pathname === "/field-bgm.mp3") {
+      if (request.method === "POST") return this.putBgm(request, "field");
+      if (request.method === "DELETE") return this.delBgm("field");
+      return this.getBgm(request, "field");
+    }
     if (url.pathname === "/api/status") return this.json(this.worldStatus());
     if (url.pathname === "/api/invite-check") return this.json(this.inviteCheck(url.searchParams.get("code") || ""));
     if (url.pathname === "/api/ai-invites") return this.json({ ok: true, list: this.aiPending() });
@@ -340,30 +355,80 @@ export class AgitRoom {
   }
 
   /* ── 배경 음악 : Range 요청까지 지원해야 iOS·사파리 <audio> 가 재생한다 ── */
-  async putBgm(request) {
+  async putBgm(request, which) {
     const buf = await request.arrayBuffer();
     if (!buf.byteLength || buf.byteLength > 12 * 1024 * 1024) {
       return new Response(JSON.stringify({ ok: false, error: "size" }), { status: 400, headers: { "content-type": "application/json" } });
     }
     const sql = this.sql();
+    const field = which === "field";
+    const TM = field ? "field_bgm_meta" : "bgm_meta";
+    const TC = field ? "field_bgm_chunk" : "bgm_chunk";
+    if (field) {
+      /* v18 : 필드 BGM 표는 처음 올릴 때 만든다 (콜드 스타트마다 쓰지 않게) */
+      try {
+        sql.exec("CREATE TABLE IF NOT EXISTS field_bgm_meta (id INTEGER PRIMARY KEY, mime TEXT, size INTEGER, ver INTEGER)");
+        sql.exec("CREATE TABLE IF NOT EXISTS field_bgm_chunk (idx INTEGER PRIMARY KEY, data BLOB)");
+      } catch (e) {}
+    }
     const mime = request.headers.get("content-type") || "audio/mpeg";
-    sql.exec("DELETE FROM bgm_chunk");
+    sql.exec("DELETE FROM " + TC);
     const CH = 400 * 1024;
     let idx = 0;
     for (let off = 0; off < buf.byteLength; off += CH) {
       const piece = buf.slice(off, Math.min(buf.byteLength, off + CH));
-      sql.exec("INSERT INTO bgm_chunk (idx, data) VALUES (?, ?)", idx++, piece);
+      sql.exec("INSERT INTO " + TC + " (idx, data) VALUES (?, ?)", idx++, piece);
     }
     const ver = Date.now();
-    sql.exec("INSERT OR REPLACE INTO bgm_meta (id, mime, size, ver) VALUES (1, ?, ?, ?)", mime, buf.byteLength, ver);
-    this.broadcast({ t: "bgm", v: ver });
+    sql.exec("INSERT OR REPLACE INTO " + TM + " (id, mime, size, ver) VALUES (1, ?, ?, ?)", mime, buf.byteLength, ver);
+    if (field) {
+      this._fbgmVer = ver;
+      this.broadcast({ t: "field_bgm", v: ver });
+    } else this.broadcast({ t: "bgm", v: ver });
     return new Response(JSON.stringify({ ok: true, size: buf.byteLength, ver }), { headers: { "content-type": "application/json" } });
   }
 
-  bgmBytes() {
-    const meta = this.sql().exec("SELECT mime, size, ver FROM bgm_meta WHERE id = 1").toArray()[0];
-    if (!meta) return null;
-    const chunks = this.sql().exec("SELECT data FROM bgm_chunk ORDER BY idx ASC").toArray();
+  /* v18 : 필드 BGM 지우기 (다시 다실 BGM 을 쓴다) */
+  delBgm(which) {
+    const field = which === "field";
+    try {
+      if (field) {
+        this.sql().exec("DELETE FROM field_bgm_chunk");
+        this.sql().exec("DELETE FROM field_bgm_meta");
+      } else {
+        this.sql().exec("DELETE FROM bgm_chunk");
+        this.sql().exec("DELETE FROM bgm_meta");
+      }
+    } catch (e) {}
+    if (field) {
+      this._fbgmVer = 0;
+      this.broadcast({ t: "field_bgm", v: 0 });
+    } else this.broadcast({ t: "bgm", v: 0 });
+    return new Response(JSON.stringify({ ok: true, ver: 0 }), { headers: { "content-type": "application/json" } });
+  }
+
+  /* v18 : 지금 등록된 필드 BGM 버전 (0 = 없음) */
+  fieldBgmVer() {
+    if (this._fbgmVer !== undefined) return this._fbgmVer;
+    let v = 0;
+    try {
+      const m = this.sql().exec("SELECT ver FROM field_bgm_meta WHERE id = 1").toArray()[0];
+      if (m) v = Number(m.ver) || 0;
+    } catch (e) { v = 0; }
+    this._fbgmVer = v;
+    return v;
+  }
+
+  bgmBytes(which) {
+    const field = which === "field";
+    const TM = field ? "field_bgm_meta" : "bgm_meta";
+    const TC = field ? "field_bgm_chunk" : "bgm_chunk";
+    let meta = null, chunks = [];
+    try {
+      meta = this.sql().exec("SELECT mime, size, ver FROM " + TM + " WHERE id = 1").toArray()[0];
+      if (!meta) return null;
+      chunks = this.sql().exec("SELECT data FROM " + TC + " ORDER BY idx ASC").toArray();
+    } catch (e) { return null; }
     let total = 0;
     for (const c of chunks) total += c.data.byteLength;
     const out = new Uint8Array(total);
@@ -375,8 +440,8 @@ export class AgitRoom {
     return { meta, out };
   }
 
-  getBgm(request) {
-    const b = this.bgmBytes();
+  getBgm(request, which) {
+    const b = this.bgmBytes(which);
     if (!b) return new Response("no bgm", { status: 404, headers: { "cache-control": "no-store" } });
     const { meta, out } = b;
     const mime = meta.mime || "audio/mpeg";
@@ -584,6 +649,9 @@ export class AgitRoom {
     else this.outNicks().delete(nick);
   }
   outSpawn(gold) {
+    /* v18 : 안전지대(결계) 밖 최소 거리(starGap) 안에는 별을 만들지 않는다 */
+    const R = this.fieldRules();
+    const gap = Math.max(0, R.starGap || 0);
     let x = 0, y = 0, ok = false;
     for (let i = 0; i < 60 && !ok; i++) {
       if (gold) {
@@ -593,14 +661,21 @@ export class AgitRoom {
         x = 140 + Math.random() * 4360;
         y = OUT_RIVER.y1 + 80 + Math.random() * 820;
       }
-      ok = this.fieldFree(x, y, 12);
+      ok = this.fieldFree(x, y, 12) && !this.inFieldSafe(x, y, gap);
     }
-    if (!ok) { x = OUT_ENTRY.x + (Math.random() * 300 - 150); y = OUT_ENTRY.y - 260; }
+    if (!ok) {
+      /* 마지막 후보 : 입구 앞 (결계 밖일 때만) */
+      x = OUT_ENTRY.x + (Math.random() * 300 - 150); y = OUT_ENTRY.y - 260;
+      if (!this.fieldFree(x, y, 12) || this.inFieldSafe(x, y, gap)) return false;
+    }
     this.sql().exec("INSERT INTO stars (x, y, born, taken, by, taken_ts, src) VALUES (?,?,?,0,'',0,?)", x, y, Date.now(), gold ? "gold" : "out");
     this.starBorn(Date.now(), gold ? "gold" : "out");
+    return true;
   }
   ensureOutStars() {
     const R = this.fieldRules();
+    /* v18 : 하쿠가 필드 별 자동 생성을 껐으면(starOn=0) 새로 깔지 않는다 */
+    if (!R.starOn) return this.outList();
     const list = this.outList();
     const norm = list.filter((s) => !s.gold && !s.boss).length;
     const gold = list.filter((s) => s.gold).length;
@@ -612,6 +687,8 @@ export class AgitRoom {
   }
   /* 중간 보스 주변에는 별이 넉넉히 깔린다 (보스를 피해 모으는 맛) */
   ensureBossStars() {
+    const R = this.fieldRules();
+    const gap = Math.max(20, R.starGap || 0);
     const near = this.sql().exec("SELECT x, y FROM stars WHERE taken = 0 AND taken_ts = 0 AND COALESCE(src,'') IN ('out','gold')").toArray()
       .filter((s) => Math.hypot(s.x - OUT_BOSS.x, s.y - OUT_BOSS.y) < 300).length;
     const want = 7;
@@ -621,7 +698,7 @@ export class AgitRoom {
         const a = Math.random() * Math.PI * 2, d = 90 + Math.random() * 210;
         x = OUT_BOSS.x + Math.cos(a) * d;
         y = OUT_BOSS.y + Math.sin(a) * d * 0.7;
-        ok = this.fieldFree(x, y, 12) && !this.inFieldSafe(x, y, 20);
+        ok = this.fieldFree(x, y, 12) && !this.inFieldSafe(x, y, gap);
       }
       if (!ok) continue;
       this.sql().exec("INSERT INTO stars (x, y, born, taken, by, taken_ts, src) VALUES (?,?,?,0,'',0,'out')", x, y, Date.now());
@@ -676,6 +753,7 @@ export class AgitRoom {
   outTick() {
     const now = Date.now();
     const R = this.fieldRules();
+    if (!R.starOn) return;   /* v18 : 필드 별 자동 생성 OFF */
     if (now - (this.outNext || 0) < R.starRespawn * 1000) return;
     const live = this.starLiveOut();
     if (live >= R.starMax) return;
@@ -992,7 +1070,7 @@ export class AgitRoom {
       field: this.fieldRules(),
       fieldSkills: this.fieldSkillsOf(nick),
       seated: row ? (row.seated || "") : "",
-      meta: { somi: isSomi, bgm: this.bgmVer(), starRules: { ...this.starRules(), out: OUT_RULES, outGate: OUT_RULES.gate }, field: this.fieldRules(), aiChars: AI_CHARS, out: { W: OUT.W, H: OUT.H, safe: OUT_SAFE, entry: OUT_ENTRY, boss: OUT_BOSS } }
+      meta: { somi: isSomi, bgm: this.bgmVer(), fieldBgm: this.fieldBgmVer(), starRules: { ...this.starRules(), out: OUT_RULES, outGate: OUT_RULES.gate }, field: this.fieldRules(), aiChars: AI_CHARS, out: { W: OUT.W, H: OUT.H, safe: OUT_SAFE, entry: OUT_ENTRY, boss: OUT_BOSS } }
     };
   }
 
@@ -1288,17 +1366,22 @@ export class AgitRoom {
     const sk = base.skills && typeof base.skills === 'object' ? base.skills : {};
     const one = (id, d) => {
       const o = sk[id] && typeof sk[id] === 'object' ? sk[id] : {};
-      return { price: num(o.price, d.price, 0, 99), count: num(o.count, d.count, 1, 99) };
+      return { price: num(o.price, d.price, 0, 99), count: num(o.count, d.count, 1, 99), show: num(o.show, d.show === undefined ? 1 : d.show, 0, 1) };
     };
+    const col = (v, d) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : d);
     const out = { skills: {
       teleport: one('teleport', D.skills.teleport),
       return: one('return', D.skills.return),
-      invis: one('invis', D.skills.invis)
+      invis: one('invis', D.skills.invis),
+      gale: one('gale', D.skills.gale)
     } };
     for (const k of Object.keys(FIELD_BOUNDS)) {
       const [lo, hi] = FIELD_BOUNDS[k];
       out[k] = num(base[k], D[k], lo, hi);
     }
+    for (const k of Object.keys(FIELD_COLORS)) out[k] = col(base[k], D[k]);
+    /* v18 : 안전지대 반지름은 설정값을 따른다 (판정·요괴 진입·별 생성이 모두 이 값을 본다) */
+    OUT_SAFE.r = out.safeR;
     this._frCache = out;
     return out;
   }
@@ -1318,13 +1401,18 @@ export class AgitRoom {
     const sk = src.skills && typeof src.skills === 'object' ? src.skills : {};
     const one = (id) => {
       const o = sk[id] && typeof sk[id] === 'object' ? sk[id] : {};
-      return { price: num(o.price, R.skills[id].price, 0, 99), count: num(o.count, R.skills[id].count, 1, 99) };
+      const d = R.skills[id] || { price: 0, count: 1, show: 1 };
+      return { price: num(o.price, d.price, 0, 99), count: num(o.count, d.count, 1, 99), show: num(o.show, d.show === undefined ? 1 : d.show, 0, 1) };
     };
-    next.skills = { teleport: one('teleport'), return: one('return'), invis: one('invis') };
+    next.skills = { teleport: one('teleport'), return: one('return'), invis: one('invis'), gale: one('gale') };
+    const col = (v, d) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : d);
+    for (const k of Object.keys(FIELD_COLORS)) next[k] = col(src[k], R[k]);
     this.sql().exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('field_rules', ?)", JSON.stringify(next));
     /* 메모리 사본을 버리고, 몬스터 수·탐지 범위가 바뀌었을 수 있으니 다시 배치한다 */
     this._frCache = null;
     this.yokai = null; this.elites = null;
+    /* v18 : 안전지대·시야가 바뀌면 몬스터 자리 후보(권역)도 다시 계산한다 */
+    this._fzSpots = null;
     return this.fieldRules();
   }
   fieldPayload() {
@@ -1506,7 +1594,7 @@ export class AgitRoom {
       if (elite) {
         if (target) {
           y.target = target.nick;
-          y.charge = Math.min(1, (y.charge || 0) + dt / 1.6);
+          y.charge = Math.min(1, (y.charge || 0) + dt / 2.0);   /* v18 : 정확히 2초 동안 차오른다 */
           if (y.charge >= 1) {
             y.charge = 0;
             y.strikeAt = now;
@@ -1566,7 +1654,7 @@ export class AgitRoom {
       const r = this.sql().exec("SELECT COALESCE(field_skills,'') AS f FROM players WHERE nick = ?", nick).toArray()[0];
       if (r && r.f) o = JSON.parse(r.f) || {};
     } catch (e) { o = {}; }
-    return { teleport: Math.max(0, Number(o.teleport) || 0), return: Math.max(0, Number(o.return) || 0), invis: Math.max(0, Number(o.invis) || 0) };
+    return { teleport: Math.max(0, Number(o.teleport) || 0), return: Math.max(0, Number(o.return) || 0), invis: Math.max(0, Number(o.invis) || 0), gale: Math.max(0, Number(o.gale) || 0) };
   }
   fieldSkillsSet(nick, o) {
     try { this.sql().exec("UPDATE players SET field_skills = ? WHERE nick = ?", JSON.stringify(o), nick); } catch (e) {}
@@ -2129,6 +2217,7 @@ export class AgitRoom {
       sql.exec("UPDATE players SET zone = '' WHERE nick = ?", nick);
       this.outDel(nick);
       if (this.invis) delete this.invis[nick];
+      if (this.gale) delete this.gale[nick];
       this.zoneAnnounce(nick, "", null, ws);
       this.send(ws, { t: "out_state", zone: "in", list: this.outList(), stars: row.stars || 0, players: this.roster(), chat: this.recentChat("") });
       return;
@@ -2215,6 +2304,26 @@ export class AgitRoom {
       if (this.outHumans().length) { this.ensureYokai(); this.pushYokai(); }
       return;
     }
+    /* ── v18 : 하쿠 필드 별 관리 (지금 뿌리기 · 모두 비우기) ── */
+    if (m.t === "field_star_rain") {
+      if (role !== "haku") return this.send(ws, { t: "err", code: "protect" });
+      const n = Math.max(1, Math.min(80, Math.floor(Number(m.n) || 10)));
+      let made = 0;
+      for (let i = 0; i < n; i++) if (this.outSpawn(false)) made++;
+      const list = this.outList();
+      this.outBroadcast({ t: "out_stars", list });
+      this.send(ws, { t: "field_star_done", what: "rain", n: made, live: list.length });
+      return;
+    }
+    if (m.t === "field_star_clear") {
+      if (role !== "haku") return this.send(ws, { t: "err", code: "protect" });
+      try { this.sql().exec("DELETE FROM stars WHERE taken = 0 AND taken_ts = 0 AND COALESCE(src,'') IN ('out','gold')"); } catch (e) {}
+      this._star = { live: null, last: (this._star && this._star.last) || 0, born: (this._star && this._star.born) || [], src: {} };
+      const list = this.outList();
+      this.outBroadcast({ t: "out_stars", list });
+      this.send(ws, { t: "field_star_done", what: "clear", n: 0, live: list.length });
+      return;
+    }
     /* ── v16 : 필드스킬 구매 · 사용 ── */
     if (m.t === "field_buy") {
       const id = String(m.id || "");
@@ -2257,9 +2366,18 @@ export class AgitRoom {
         this.send(ws, { t: "field_use_ok", id, until: this.invis[nick], list: have });
         return;
       }
+      if (id === "gale") {
+        /* v18 : 💨 질풍 — 5초 동안 이동 속도 1.8배 (이동은 화면이 계산하고 서버는 지속 시간만 정한다) */
+        have[id]--; this.fieldSkillsSet(nick, have);
+        if (!this.gale) this.gale = {};
+        this.gale[nick] = Date.now() + 5000;
+        this.send(ws, { t: "field_use_ok", id, until: this.gale[nick], list: have });
+        return;
+      }
       if (id === "return") {
         have[id]--; this.fieldSkillsSet(nick, have);
         if (this.invis) delete this.invis[nick];
+        if (this.gale) delete this.gale[nick];
         sql.exec("UPDATE players SET zone = '' WHERE nick = ?", nick);
         this.outDel(nick);
         this.zoneAnnounce(nick, "", null, ws);

@@ -12,7 +12,29 @@ const MAP = buildMap(WORLD.W, WORLD.H, WORLD.FLOOR);
 /* 바깥 맵 (밤의 온천 거리 · 붉은 다리) : 다실의 2배 크기 */
 /* 바깥 필드 : v16 에서 2배로 넓혔다 (4640×2520) — 다실의 4배 넓이 */
 const OUTWORLD = { W: 4640, H: 2520, FLOOR: 900, minX: 70, maxX: 4570, minY: 924, maxY: 2436 };
-const OMAP = buildOutside(OUTWORLD.W, OUTWORLD.H, OUTWORLD.FLOOR);
+let OMAP = buildOutside(OUTWORLD.W, OUTWORLD.H, OUTWORLD.FLOOR);
+window.__somiOut = () => OMAP;   /* 검증·디버깅용 (바깥 지도 사본을 다시 만들 수 있으므로 함수로 준다) */
+/* v18 : 안전지대 반지름이 바뀌면 결계 원을 다시 그린다 (한 번만 다시 만든다) */
+function applySafeRadius(r) {
+  const want = Math.max(120, Math.min(900, Math.floor(Number(r) || 410)));
+  if (OMAP.safe && OMAP.safe.r === want) return;
+  OUT2.SAFE.r = want;
+  OMAP = buildOutside(OUTWORLD.W, OUTWORLD.H, OUTWORLD.FLOOR);
+  if (S.scene === 'out') zoneKind = '';
+}
+/* v18 : 다실·필드 가로 시야 분리 — 화면 폭이 달라도 논리 시야는 설정값(px)으로 고정 */
+function viewWidth() {
+  const R = S.field || {};
+  const n = S.scene === 'out' ? (Number(R.outView) || 1160) : (Number(R.roomView) || 860);
+  return clamp(n, 480, 2200);
+}
+function applyViewZoom() {
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  canvas.width = Math.floor(VW * dpr);
+  canvas.height = Math.floor(VH * dpr);
+  g2.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ZOOM = clamp(VW / viewWidth(), 0.3, 1.35);
+}
 const OUT_SPAWN = { x: 2320, y: 2280 };      /* 바깥 입구 문 앞 (원형 안전 구역 안) */
 const curWorld = () => (S.scene === 'out' ? OUTWORLD : WORLD);
 const curMap = () => (S.scene === 'out' ? OMAP : MAP);
@@ -50,7 +72,8 @@ const S = {
   /* v16 */
   field: null, fieldSkills: { teleport: 0, return: 0, invis: 0 }, seat: {}, absorb: [], invisUntil: 0,
   bossSwing: [], bossNear: 0, dog: {}, botMenu: null, fieldShopMsg: '', yokaiRules: null,
-  /* v17 */ elite: [], yokaiSeen: false, strikeFx: [], moveBuf: { dir: 'down', t: 0 }, retRise: null, landedAt: 0
+  /* v17 */ elite: [], yokaiSeen: false, strikeFx: [], moveBuf: { dir: 'down', t: 0 }, retRise: null, landedAt: 0,
+  /* v18 */ fieldBgmVer: 0, galeUntil: 0, comboPop: null
 };
 window.__somi = S;
 window.__spriteFor = (e, isBot) => spriteFor(e, !!isBot);
@@ -66,13 +89,8 @@ function resize() {
   const r = stage.getBoundingClientRect();
   VW = Math.max(240, Math.floor(r.width));
   VH = Math.max(240, Math.floor(r.height));
-  const dpr = Math.min(3, window.devicePixelRatio || 1);
-  canvas.width = Math.floor(VW * dpr);
-  canvas.height = Math.floor(VH * dpr);
-  g2.setTransform(dpr, 0, 0, dpr, 0, 0);
-  /* v17 : 기기 화면 폭이 달라도 '논리적 가로 시야'를 860px 로 고정한다.
-     (예전 넓은 화면 기준 — 모든 폰이 같은 넓이를 같은 비율로 본다) */
-  ZOOM = clamp(VW / 860, 0.3, 1.35);
+  /* v18 : 다실 860px · 필드 1160px — 하쿠가 [🌉 필드] 에서 각각 바꿀 수 있다 */
+  applyViewZoom();
 }
 window.addEventListener('resize', resize);
 
@@ -273,8 +291,10 @@ function onMsg(m) {
       S.role = m.you.role || (m.you.prof && m.you.prof.role) || '';
       S.meta = m.meta || { somi: true };
       S.bgmVer = (m.meta && m.meta.bgm) || 0;
+      S.fieldBgmVer = (m.meta && m.meta.fieldBgm) || 0;
       S.myStars = m.you.stars || 0;
       S.field = m.field || (m.meta && m.meta.field) || S.field;
+      if (m.meta && m.meta.out && m.meta.out.safe) applySafeRadius(m.meta.out.safe.r);
       S.fieldSkills = m.fieldSkills || { teleport: 0, return: 0, invis: 0 };
       S.seat = {};
       if (m.seated) S.seat[m.you.nick] = m.seated;
@@ -331,6 +351,7 @@ function onMsg(m) {
       S.scene = 'in';
       S.outStars = [];
       S.yokai = [];
+      applyViewZoom();
       setSceneUI();
       if (S.role !== 'haku' && m.you.nick !== '하쿠') sys(m.you.nick + '님이 다실에 들어왔어요');
       if (S.tut === 0) maybeTutorial();
@@ -340,7 +361,7 @@ function onMsg(m) {
         sys(S.aiMode.name + '이(가) 10분 방문을 시작했어요');
       } else {
         BGM.start();
-        if (S.bgmVer) BGM.loadCustom(S.bgmVer);
+        BGM.applyZone();
       }
       if (m.newUser) showShare();
       break;
@@ -561,6 +582,15 @@ function onMsg(m) {
       S.bgmVer = m.v;
       BGM.loadCustom(m.v);
       break;
+    /* v18 : 필드 전용 BGM 등록·삭제 */
+    case 'field_bgm':
+      S.fieldBgmVer = m.v || 0;
+      BGM.applyZone();
+      fieldBgmStatus();
+      break;
+    case 'field_star_done':
+      if ($('#frStarMsg')) $('#frStarMsg').textContent = m.what === 'rain' ? ('별 ' + m.n + '개를 뿌렸어요 · 지금 필드 별 ' + m.live + '개') : ('필드 별을 모두 비웠어요 · 지금 ' + m.live + '개');
+      break;
     case 'stars': {
       const before = S.starMap;
       S.starMap = new Map();
@@ -601,6 +631,8 @@ function onMsg(m) {
       if (typeof m.total === 'number') setStars(m.total);
       else if (typeof m.n === 'number' && m.why !== 'pick') setStars(Math.max(0, (Number(S.myStars) || 0) + m.n));
       else paintStars();
+      /* v18 : 별 연속 획득 콤보 (4.5초 안에 이어 먹으면 단수가 올라간다) */
+      if (m.why === 'out') bumpCombo();
       if (m.why === 'invite_revoke' || m.why === 'invite_expired') toast('초대장 별 ' + m.n + '개를 돌려받았어요');
       else if (m.why === 'ai_invite_cancel') toast('AI 초대 별 ' + m.n + '개를 돌려받았어요');
       break;
@@ -609,6 +641,7 @@ function onMsg(m) {
       if (S.scene !== 'in') { S.train = null; break; }
       S.train = { id: m.id, wi: m.wi, t0: performance.now() - Math.max(0, Date.now() - m.t0), dur: m.dur || 12000, tapped: false };
       showTrainMsg();
+      SFX.train();
       break;
     }
     case 'train_ok': {
@@ -746,6 +779,7 @@ function onMsg(m) {
     case 'out_hit_ok':
       if (typeof m.total === 'number') setStars(m.total, true);
       paintOutHud();
+      SFX.hit();
       break;
     case 'out_rescue':
       if (typeof m.total === 'number') setStars(m.total, true);
@@ -799,12 +833,19 @@ function onMsg(m) {
     case 'field_rules':
       S.field = m.rules || S.field;
       if (m.stats) S.fieldStats = m.stats;
+      applySafeRadius(S.field.safeR);
+      applyViewZoom();
+      paintFieldSkills();
       renderFieldAdmin();
+      renderFieldShop();
       if (S.meta) S.meta.field = S.field;
       break;
     case 'field_rules_saved':
       S.field = m.rules || S.field;
       S.fieldStats = m.stats || S.fieldStats;
+      applySafeRadius(S.field.safeR);
+      applyViewZoom();
+      paintFieldSkills();
       renderFieldAdmin();
       if ($('#frMsg')) $('#frMsg').textContent = '저장했어요 · 다음 틱부터 바로 적용돼요';
       toast('🌉 필드 설정을 저장했어요');
@@ -819,8 +860,13 @@ function onMsg(m) {
     case 'field_use_ok':
       if (m.list) S.fieldSkills = m.list;
       if (m.id === 'return') {
-        /* v17 : 다실 전환은 상승 연출(1초)이 끝난 뒤 update() 에서 한다 */
-        SFX.chime();
+        /* v18 : 하쿠가 옆에 나타나 함께 하늘로 솟은 뒤(1.5초) 다실로 넘어간다 */
+        if (!S.retRise) S.retRise = { t0: performance.now(), dur: 1500 };
+        SFX.ret();
+      } else if (m.id === 'gale') {
+        S.galeUntil = performance.now() + 5000;
+        toast('💨 5초 동안 이동 속도 1.8배!');
+        SFX.gale();
       } else if (m.id === 'invis') {
         S.invisUntil = performance.now() + 5000;
         toast('👻 5초 동안 몸이 투명해져요');
@@ -861,11 +907,12 @@ function onMsg(m) {
       while (S.strikeFx.length > 6) S.strikeFx.shift();
       if (S.me && m.nick === S.me.nick) {
         S.shakeT0 = performance.now(); S.shakeDur = 420; S.shakeAmp = 12;
-        toast('⚡ 벼락에 맞았어! 별을 잃었어요');
+        /* 하쿠는 별이 깎이지 않으니 잃었다는 안내를 띄우지 않는다 */
+        if (S.role !== 'haku') toast('⚡ 벼락에 맞았어! 별을 잃었어요');
       } else if (S.scene === 'out') {
         S.shakeT0 = performance.now(); S.shakeDur = 240; S.shakeAmp = 5;
       }
-      SFX.pop();
+      SFX.thunder();
       break;
     }
     case 'train_soon': {
@@ -911,14 +958,15 @@ function applyYokai(m) {
     return Object.assign({}, y, {
       rx: old.rx, ry: old.ry,
       px: old.x, py: old.y,          /* 지난 좌표 (속도 추정용) */
-      st0: now, dt0: span
+      st0: now, dt0: span,
+      chAt: (y.ch || 0) > (old.ch || 0) ? now : (old.chAt || now)   /* v18 : 경고 원 차오름 보간용 */
     });
   };
   S.yokai = (m.list || []).map(sync);
   const prevElite = new Map(((S.elite || []).length ? S.elite : (S.boss ? [S.boss] : [])).map((y) => [y.id, y]));
   const syncE = (y) => {
     const old = prevElite.get(y.id);
-    if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0, seed: 1 + Math.random() * 5 });
+    if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0, seed: 1 + Math.random() * 5, chAt: now });
     const span = Math.max(60, now - (old.st0 || now));
     return Object.assign({}, y, {
       rx: old.rx, ry: old.ry, px: old.x, py: old.y, st0: now, dt0: span,
@@ -1202,7 +1250,7 @@ function update(dt, now) {
       S.retRise = null;
       leaveOutScene(true);
       S.landedAt = performance.now();
-      toast('🏮 다실로 돌아왔어요');
+      toast('🏮 하쿠가 다실까지 데려다줬어요');
       SFX.chime();
       return;
     }
@@ -1227,7 +1275,9 @@ function update(dt, now) {
     if (S.held.has('up') || S.keys.has('ArrowUp')) vy -= 1;
     if (S.held.has('down') || S.keys.has('ArrowDown')) vy += 1;
   }
-  const speed = (S.field && S.field.charSpeed) || 78;
+  /* v18 : 💨 질풍 — 5초 동안 이동 속도 1.8배 */
+  const galeOn = !!(S.galeUntil && performance.now() < S.galeUntil);
+  const speed = ((S.field && S.field.charSpeed) || 78) * (galeOn ? 1.8 : 1);
   if (vx || vy) {
     S.target = null;
     const len = Math.hypot(vx, vy) || 1;
@@ -1326,8 +1376,9 @@ function update(dt, now) {
     paintZone();
     /* 순간이동 버튼 활성(움직임 0.45초 버퍼)과 투명 버튼(탐지 여부)이 바뀔 때만 다시 칠한다 */
     const tpOn = !!(me.walking || (now - ((S.moveBuf && S.moveBuf.t) || 0) < 450));
-    if (S._tpOn !== tpOn || S._seenDraw !== !!S.yokaiSeen) {
-      S._tpOn = tpOn; S._seenDraw = !!S.yokaiSeen;
+    const gOn = !!(S.galeUntil && performance.now() < S.galeUntil);
+    if (S._tpOn !== tpOn || S._seenDraw !== !!S.yokaiSeen || S._galeOn !== gOn) {
+      S._tpOn = tpOn; S._seenDraw = !!S.yokaiSeen; S._galeOn = gOn;
       paintFieldSkills();
     }
   }
@@ -1588,6 +1639,10 @@ function draw(now) {
     drawStrikeFx(now);
     drawOutFx(now);
     drawInvisCounter(now);
+    drawSafeArrow(now);
+    drawComboPop(now);
+    drawGaleFx(now);
+    drawGaleCounter(now);
   }
   drawAbsorb(now);
   /* 기차가 떨어뜨린 별 */
@@ -1903,18 +1958,20 @@ function drawChar(e, isBot, now) {
       jump -= Math.pow(1 - p, 2) * 230 * ZOOM;
     }
   }
-  /* v17 : 귀환 빛기둥 (하늘로 솟는 동안) */
+  /* v18 : 🏮 귀환 — 하쿠가 빛·바람 입자와 함께 옆에 나타나 함께 하늘로 솟는다 */
   if (!isBot && S.me && e === S.me && S.retRise) {
     const pn = performance.now();
     const p = clamp((pn - S.retRise.t0) / S.retRise.dur, 0, 1);
-    const top = py0 - VH * 1.1;
+    const top = py0 - VH * 1.15;
+    const rise = Math.pow(p, 1.7) * 720 * ZOOM;    /* 둘이 같이 떠오르는 높이 (내 점프와 같은 곡선) */
+    /* 빛기둥 */
     const grad = g2.createLinearGradient(0, py0, 0, top);
-    grad.addColorStop(0, 'rgba(255,240,190,' + (0.62 * (1 - p)).toFixed(3) + ')');
-    grad.addColorStop(0.45, 'rgba(255,216,124,' + (0.30 * (1 - p)).toFixed(3) + ')');
+    grad.addColorStop(0, 'rgba(255,240,190,' + (0.58 * (1 - p)).toFixed(3) + ')');
+    grad.addColorStop(0.45, 'rgba(255,216,124,' + (0.28 * (1 - p)).toFixed(3) + ')');
     grad.addColorStop(1, 'rgba(255,200,90,0)');
     g2.save();
     g2.fillStyle = grad;
-    const w0 = 30 * ZOOM, w1 = 9 * ZOOM;
+    const w0 = 42 * ZOOM, w1 = 12 * ZOOM;
     g2.beginPath();
     g2.moveTo(px - w0, py0);
     g2.lineTo(px - w1, top);
@@ -1922,13 +1979,62 @@ function drawChar(e, isBot, now) {
     g2.lineTo(px + w0, py0);
     g2.closePath();
     g2.fill();
-    g2.fillStyle = 'rgba(255,250,222,' + (0.75 * (1 - p)).toFixed(3) + ')';
-    for (let i = 0; i < 12; i++) {
-      const ph = ((pn / 360) + i * 0.37) % 1;
-      const yy = py0 - ph * VH * 0.9;
-      const xx = px + Math.sin(i * 2.1 + pn / 300) * (16 * ZOOM);
-      g2.beginPath(); g2.arc(xx, yy, Math.max(1, 2.2 * ZOOM), 0, 7); g2.fill();
+    g2.restore();
+    /* 하쿠 : 플레이어 오른쪽에 나란히 떠오른다 (부드럽게 따라붙는 느낌) */
+    const hs = SPR['haku'];
+    /* 내가 하쿠 계정이면 나와 똑같은 하쿠를 또 그리지 않는다 (빛·바람 연출만) */
+    const iAmHaku = S.role === 'haku' || (S.me.prof && S.me.prof.spr === 'haku');
+    if (hs && hs.cv && !iAmHaku) {
+      const hx = px + 34 * ZOOM;
+      const hy = py0 - rise * 0.94;
+      const appear = clamp((pn - S.retRise.t0) / 320, 0, 1);
+      g2.save();
+      g2.globalAlpha = 0.25 + 0.75 * appear;
+      /* 하쿠 주변 푸른 빛 */
+      const hg = g2.createRadialGradient(hx, hy - 40 * ZOOM, 4, hx, hy - 40 * ZOOM, 60 * ZOOM);
+      hg.addColorStop(0, 'rgba(190,240,255,.46)');
+      hg.addColorStop(1, 'rgba(150,210,255,0)');
+      g2.fillStyle = hg;
+      g2.beginPath(); g2.arc(hx, hy - 40 * ZOOM, 60 * ZOOM, 0, 7); g2.fill();
+      const hw = hs.w * ZOOM * 1.18, hh2 = hs.h * ZOOM * 1.18;
+      g2.drawImage(hs.cv, Math.round(hx - hw / 2), Math.round(hy - hh2 + 4 * ZOOM), Math.round(hw), Math.round(hh2));
+      g2.restore();
+      /* '같이 가자' 말풍선은 과하지 않게 한 줄만 */
+      if (appear > 0.55 && p < 0.88) {
+        g2.save();
+        g2.globalAlpha = (1 - p) * 0.95;
+        g2.textAlign = 'center';
+        g2.font = '900 ' + (11 * Math.max(0.9, ZOOM)).toFixed(1) + 'px "Apple SD Gothic Neo","Noto Sans KR",sans-serif';
+        g2.fillStyle = 'rgba(8,16,24,.72)';
+        const bw2 = 84 * ZOOM, bh2 = 19 * ZOOM;
+        const by2 = py0 - rise * 0.94 - (spr && spr.h ? spr.h : 196) * ZOOM - 40 * ZOOM;
+        const bx2 = px + 30 * ZOOM;
+        roundRect(bx2 - bw2 / 2, by2 - bh2, bw2, bh2, 9 * ZOOM); g2.fill();
+        g2.fillStyle = '#e8fbff';
+        g2.fillText('같이 가자!', bx2, by2 - bh2 / 2);
+        g2.restore();
+      }
     }
+    /* 빛·바람 입자 : 위로 솟으며 감기는 가닥 */
+    g2.save();
+    g2.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 22; i++) {
+      const ph = ((pn / 520) + i * 0.13) % 1;
+      const yy = py0 - ph * 260 * ZOOM - rise * 0.85;
+      const aa = i * 1.7 + pn / 260;
+      const rr = (10 + 26 * ph) * ZOOM;
+      const xx = px + Math.cos(aa) * rr * 0.9;
+      const a2 = (0.55 * (1 - ph) * (1 - p * 0.6)).toFixed(3);
+      g2.fillStyle = i % 3 === 0 ? 'rgba(200,244,255,' + a2 + ')' : 'rgba(255,246,206,' + a2 + ')';
+      g2.beginPath(); g2.arc(xx, yy, Math.max(1, (1.6 + ph * 2.2) * ZOOM), 0, 7); g2.fill();
+    }
+    /* 하늘로 이어지는 빛줄기 */
+    g2.strokeStyle = 'rgba(255,246,214,' + (0.5 * (1 - p)).toFixed(3) + ')';
+    g2.lineWidth = 2.4 * ZOOM;
+    g2.beginPath();
+    g2.moveTo(px + Math.sin(pn / 120) * 6 * ZOOM, py0);
+    g2.quadraticCurveTo(px + 18 * ZOOM, py0 - rise * 0.6, px + 34 * ZOOM, py0 - rise * 0.94);
+    g2.stroke();
     g2.restore();
   }
   /* 그림자 */
@@ -3601,7 +3707,17 @@ const BGM = {
     if (!this.ac) return;
     this.want = true;
     if (this.ac.state === 'suspended') this.ac.resume();
-    if (this.custom || S.bgmVer) { this.playFile(S.bgmVer); return; }
+    this.applyZone();
+  },
+  /* v18 : 다실 · 필드마다 다른 배경 음악 (필드 BGM 이 없으면 다실 BGM 을 그대로 쓴다) */
+  applyZone() {
+    this.ensure();
+    const fieldOn = S.scene === 'out' && S.fieldBgmVer;
+    if (fieldOn) { this.playFile(S.fieldBgmVer, 'field'); return; }
+    if (S.bgmVer) { this.playFile(S.bgmVer, 'in'); return; }
+    /* 올린 음악이 하나도 없으면 내장 앰비언트 */
+    this.custom = false;
+    if (this.audio) { try { this.audio.pause(); } catch (e) {} }
     this.startAmbient();
   },
   /* 앰비언트 : 타이머와 살아 있는 오디오 노드를 즉시 모두 끊는다 */
@@ -3678,9 +3794,10 @@ const BGM = {
   async loadCustom(ver) {
     this.custom = true;
     this.stopAmbient();
-    this.playFile(ver);
+    this.applyZone();
   },
-  playFile(ver) {
+  playFile(ver, which) {
+    const field = which === 'field';
     this.custom = true;
     this.stopAmbient();
     if (!this.audio) {
@@ -3689,10 +3806,10 @@ const BGM = {
       this.audio.preload = 'auto';
       this.audio.setAttribute('playsinline', '');
     }
-    const v = String(ver || S.bgmVer || 0);
+    const v = (field ? 'f' : 'r') + String(ver || (field ? S.fieldBgmVer : S.bgmVer) || 0);
     if (this.audio.dataset.v !== v) {
       this.audio.dataset.v = v;
-      this.audio.src = '/bgm.mp3?v=' + v;
+      this.audio.src = (field ? '/field-bgm.mp3?v=' : '/bgm.mp3?v=') + String(ver || (field ? S.fieldBgmVer : S.bgmVer) || 0);
       this.audio.load();
     }
     this.audio.volume = volAudio();
@@ -3704,8 +3821,25 @@ const BGM = {
   fallbackAudio(ver) { this.playFile(ver); }
 };
 window.__bgm = BGM;
+
+/* ═══════════ v18 : 내장 게임 효과음 (Web Audio 신시사이저 · ON/OFF) ═══════════
+   외부 파일 없이 그 자리에서 소리를 만든다. 설정에서 끄면 아무 소리도 내지 않는다. */
 const SFX = {
-  ctx() { BGM.ensure(); return BGM.ac; },
+  on: true,
+  load() {
+    try { const v = localStorage.getItem('somi.sfx'); if (v === '0') this.on = false; } catch (e) {}
+  },
+  setOn(v) {
+    this.on = !!v;
+    try { localStorage.setItem('somi.sfx', this.on ? '1' : '0'); } catch (e) {}
+    paintSfx();
+  },
+  out() { return (BGM.master && BGM.ac) ? BGM.master : null; },
+  ctx() {
+    if (!this.on) return null;
+    BGM.ensure();
+    return BGM.ac;
+  },
   blip(freq, when, dur, gain, type) {
     const ac = this.ctx();
     if (!ac) return;
@@ -3717,8 +3851,27 @@ const SFX = {
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(gain || 0.08, t + 0.01);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g); g.connect(ac.destination);
+    o.connect(g); g.connect(this.out() || ac.destination);
     o.start(t); o.stop(t + dur + 0.02);
+  },
+  /* 쉭- 하는 바람·번개용 잡음 한 덩이 */
+  noise(when, dur, gain, freq, q) {
+    const ac = this.ctx();
+    if (!ac) return;
+    const t = when === undefined ? ac.currentTime + 0.01 : when;
+    const n = Math.max(1, Math.floor(ac.sampleRate * Math.min(1.2, dur)));
+    const buf = ac.createBuffer(1, n, ac.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    const bp = ac.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = freq || 1200; bp.Q.value = q || 0.8;
+    const g = ac.createGain();
+    g.gain.setValueAtTime(gain || 0.06, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(bp); bp.connect(g); g.connect(this.out() || ac.destination);
+    src.start(t); src.stop(t + dur + 0.02);
   },
   take() {
     const ac = this.ctx();
@@ -3727,14 +3880,85 @@ const SFX = {
     [880, 1174, 1568].forEach((f, i) => this.blip(f, t + i * 0.07, 0.22, 0.07, 'triangle'));
     this.blip(2349, t + 0.21, 0.3, 0.05, 'sine');
   },
+  /* v18 : 별 연속 획득 — 단수가 올라갈수록 음이 올라간다 */
+  combo(n) {
+    const ac = this.ctx();
+    if (!ac) return;
+    const t = ac.currentTime + 0.01;
+    const k = Math.min(6, Math.max(2, Number(n) || 2)) - 2;
+    const base = 1046 * Math.pow(2, k / 12);
+    [0, 4, 7].forEach((d, i) => this.blip(base * Math.pow(2, d / 12), t + i * 0.055, 0.20, 0.075, 'triangle'));
+    this.blip(base * 2, t + 0.19, 0.28, 0.05, 'sine');
+  },
   pop() { this.blip(520, undefined, 0.12, 0.06, 'sine'); this.blip(780, undefined, 0.1, 0.04, 'sine'); },
   chime() {
     const ac = this.ctx();
     if (!ac) return;
     const t = ac.currentTime + 0.01;
     [659, 988, 1318].forEach((f, i) => this.blip(f, t + i * 0.09, 0.4, 0.06, 'sine'));
+  },
+  /* v18 : 요괴가 나를 발견했을 때 — 짧게 내려가는 경고 두 마디 */
+  warn() {
+    const ac = this.ctx();
+    if (!ac) return;
+    const t = ac.currentTime + 0.01;
+    this.blip(392, t, 0.16, 0.06, 'square');
+    this.blip(311, t + 0.15, 0.20, 0.05, 'square');
+  },
+  /* v18 : 창밖 기차 — 나지막한 기적 소리 */
+  train() {
+    const ac = this.ctx();
+    if (!ac) return;
+    const t = ac.currentTime + 0.01;
+    this.blip(392, t, 0.55, 0.05, 'sine');
+    this.blip(494, t + 0.06, 0.7, 0.045, 'sine');
+    this.blip(587, t + 0.14, 0.8, 0.035, 'triangle');
+    this.noise(t, 0.7, 0.02, 900, 0.6);
+  },
+  /* v18 : ⚡ 낙뢰 — 찢어지는 잡음 + 낮게 깔리는 울림 */
+  thunder() {
+    const ac = this.ctx();
+    if (!ac) return;
+    const t = ac.currentTime + 0.01;
+    this.noise(t, 0.28, 0.13, 2600, 0.7);
+    this.blip(120, t, 0.55, 0.10, 'sawtooth');
+    this.blip(72, t + 0.05, 0.7, 0.09, 'sine');
+    this.noise(t + 0.08, 0.55, 0.05, 500, 0.5);
+  },
+  /* v18 : 별을 잃었을 때 — 낮은 툭 */
+  hit() {
+    const ac = this.ctx();
+    if (!ac) return;
+    const t = ac.currentTime + 0.01;
+    this.blip(196, t, 0.18, 0.09, 'sawtooth');
+    this.blip(147, t + 0.04, 0.22, 0.06, 'sine');
+  },
+  /* v18 : 🏮 하쿠와 함께 귀환 — 위로 솟는 반짝임 */
+  ret() {
+    const ac = this.ctx();
+    if (!ac) return;
+    const t = ac.currentTime + 0.01;
+    [523, 659, 784, 1046, 1318].forEach((f, i) => this.blip(f, t + i * 0.075, 0.3, 0.055, 'sine'));
+    this.noise(t + 0.05, 0.6, 0.03, 3200, 0.9);
+  },
+  /* v18 : 💨 질풍 — 바람 소리 */
+  gale() {
+    const ac = this.ctx();
+    if (!ac) return;
+    const t = ac.currentTime + 0.01;
+    this.noise(t, 0.55, 0.075, 1700, 0.7);
+    this.noise(t + 0.12, 0.5, 0.05, 2600, 1.1);
+    this.blip(880, t + 0.02, 0.2, 0.03, 'sine');
+    this.blip(1174, t + 0.14, 0.22, 0.025, 'sine');
   }
 };
+SFX.load();
+function paintSfx() {
+  const b = $('#sfxToggle');
+  if (!b) return;
+  b.textContent = SFX.on ? '🔔 효과음 켜짐' : '🔕 효과음 꺼짐';
+  b.style.opacity = SFX.on ? '1' : '.62';
+}
 
 /* ═══════════ 볼륨 팝업 : 10단계 좌우 버튼 (최대여도 크지 않게 상한을 낮춤) ═══════════ */
 function volGain() { return (S.muted ? 0 : S.volLv / 10) * 0.18; }
@@ -3789,6 +4013,8 @@ $('#settingsClose').addEventListener('click', () => $('#settings').classList.add
 if ($('#volDown')) $('#volDown').addEventListener('click', () => setVolume(S.muted ? 1 : S.volLv - 1, false));
 if ($('#volUp')) $('#volUp').addEventListener('click', () => setVolume(S.muted ? 1 : S.volLv + 1, false));
 if ($('#volMute')) $('#volMute').addEventListener('click', () => setVolume(S.volLv, !S.muted));
+if ($('#sfxToggle')) $('#sfxToggle').addEventListener('click', () => { SFX.setOn(!SFX.on); if (SFX.on) SFX.take(); });
+paintSfx();
 
 /* ═══════════ BGM 업로드 (하쿠) ═══════════ */
 $('#bgmFile').addEventListener('change', async (e) => {
@@ -4990,17 +5216,24 @@ function paintZone() {
 
 /* ── v16 : 필드스킬 둥근 버튼 (남은 횟수 · 활성 조건) ── */
 function paintFieldSkills() {
-  const fs = S.fieldSkills || { teleport: 0, return: 0, invis: 0 };
+  const fs = S.fieldSkills || { teleport: 0, return: 0, invis: 0, gale: 0 };
   const setN = (id, n) => {
+    const key = String(id).toLowerCase();
     const el = $('#fs' + id);
-    if (!el) return;
-    el.textContent = String(n || 0);
-    const btn = document.querySelector('.fskill[data-fs="' + id.toLowerCase() + '"]');
-    if (btn) btn.classList.toggle('off', !(n > 0));
+    if (el) el.textContent = String(n || 0);
+    const btn = document.querySelector('.fskill[data-fs="' + key + '"]');
+    if (btn) {
+      btn.classList.toggle('off', !(n > 0));
+      /* v18 : 하쿠가 꺼 둔 스킬은 버튼 자체를 숨긴다 */
+      btn.classList.toggle('hidden', !fieldSkillShown(key));
+    }
   };
   setN('Teleport', fs.teleport);
   setN('Return', fs.return);
   setN('Invis', fs.invis);
+  setN('Gale', fs.gale);
+  const gl = document.querySelector('.fskill[data-fs="gale"]');
+  if (gl) gl.classList.toggle('on', !!(S.galeUntil && performance.now() < S.galeUntil));
   const tp = document.querySelector('.fskill[data-fs="teleport"]');
   if (tp) {
     /* 순간이동 : 움직이는 중이거나, 조이스틱에서 손을 뗀 직후 0.45초까지 쓸 수 있다 */
@@ -5086,8 +5319,10 @@ function enterOutScene() {
   zoneKind = '';
   S.cam.x = clamp(S.me.rx - VW / ZOOM / 2, 0, OUTWORLD.W - VW / ZOOM);
   S.cam.y = clamp(S.me.ry - VH / ZOOM * 0.6, 0, OUTWORLD.H - VH / ZOOM);
+  applyViewZoom();
   setSceneUI();
   buildSkills();
+  BGM.applyZone();
   toast('🌉 밤의 온천 거리에 나왔어요 — 별을 모아 보자!');
 }
 function leaveOutScene(silent) {
@@ -5097,6 +5332,7 @@ function leaveOutScene(silent) {
   S.scene = 'in';
   S.yokai = [];
   S.elite = []; S.boss = null; S.bossSwing = []; S.strikeFx = []; S.invisUntil = 0; S.bossNear = 0; S.yokaiSeen = false;
+  S.galeUntil = 0; S.comboPop = null; S.outArrow = null;
   const bw = $('#bossWarn'); if (bw) bw.classList.add('hidden');
   S.outHits = 0;
   const p = S.posIn || { x: 520, y: 760 };
@@ -5107,7 +5343,9 @@ function leaveOutScene(silent) {
     S.target = null;
     send({ t: 'move', x: Math.round(spot.x), y: Math.round(spot.y), d: S.me.dir || 'down', w: 0 });
   }
+  applyViewZoom();
   setSceneUI();
+  BGM.applyZone();
   if (!silent) toast('🏮 다실로 돌아왔어요');
 }
 function outRescued() {
@@ -5339,7 +5577,7 @@ function updateYokai(dt, now) {
     if (y.w) y.step += dt * 5.5;
     /* 나를 발견했을 때 [!] + 소리 (서버가 알린 감지 시각) */
     if (y.chase && y.at && Date.now() < y.at) {
-      if (!y.alerted) { y.alerted = true; SFX.pop(); }
+      if (!y.alerted) { y.alerted = true; SFX.warn(); }
     } else if (y.alerted && (!y.at || Date.now() > y.at + 400)) y.alerted = false;
     /* 닿으면 별이 깎인다 (하쿠는 예외 · 안전 구역 안에서는 안전 · 투명 중에는 안 닿는다) */
     const safe = inSafeZone(S.me.x, S.me.y);
@@ -5358,29 +5596,52 @@ function updateYokai(dt, now) {
   }
 }
 
+/* v18 : '#rrggbb' + 알파 → rgba() 문자열 */
+function hexA(hex, a) {
+  const h = /^#[0-9a-fA-F]{6}$/.test(String(hex || '')) ? String(hex) : '#c6ccda';
+  const r = parseInt(h.slice(1, 3), 16), g = parseInt(h.slice(3, 5), 16), b = parseInt(h.slice(5, 7), 16);
+  return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
+}
+/* v18 : 정예 경고 원의 차오름을 서버 값에서 이어서 부드럽게 (2초) */
+function yokaiCharge(y, now) {
+  const base = clamp(y.ch || 0, 0, 1);
+  if (base <= 0.001 || base >= 0.999) return base;
+  const age = Math.max(0, performance.now() - (y.chAt || performance.now()));
+  return clamp(base + age / 2000, 0, 1);
+}
 function drawYokai(y, now) {
   const px = sx(y.rx), py = sy(y.ry);
   /* v17 : 일반 = 그림자 요괴(회색) · 정예 = ⚡ 벼락 도깨비(파란 이름표) */
   const elite = y.kind === 'elite' || y.kind === 'boss';
   if (px < -260 || px > VW + 260 || py < -360 || py > VH + 260) return;
   const K = Math.max(0.85, ZOOM);
-  const H = (elite ? 208 : 118) * K;        /* 정예는 덩치가 크다 */
-  /* 탐지 범위(점선 원) — 일반은 회색, 정예는 파란색 (차오르면 붉게) */
   const R = S.yokaiRules || {};
+  const FR = S.field || {};
+  /* v18 : 하쿠가 정한 크기 배율(%) */
+  const scale = clamp((elite ? (Number(FR.bossScale) || 100) : (Number(FR.monScale) || 100)) / 100, 0.5, 2);
+  const H = (elite ? 208 : 118) * K * scale;        /* 정예는 덩치가 크다 */
+  /* 탐지 범위(점선 원) — 하쿠가 정한 테두리·내부 색 (차오르면 붉게) */
   const showDetect = elite ? R.bossShow : R.monShow;
   const nearMe = S.me ? Math.hypot(S.me.x - y.x, S.me.y - y.y) < 1100 : false;
   if (showDetect && S.scene === 'out' && (elite || nearMe)) {
     const rr = (elite ? (R.bossDetect || 560) : (R.monDetect || 520)) * ZOOM;
+    const edge = elite ? (FR.bossEdge || '#60a0ff') : (FR.monEdge || '#c6ccda');
+    const fill = elite ? (FR.bossFill || '#6a7cff') : (FR.monFill || '#8fa0bd');
     g2.save();
+    /* 내부 : 바닥이 비쳐 보이게 아주 옅게 깐다 */
+    const grd = g2.createRadialGradient(px, py - H * 0.45, rr * 0.15, px, py - H * 0.45, rr);
+    grd.addColorStop(0, hexA(fill, y.chase ? 0.16 : 0.10));
+    grd.addColorStop(1, hexA(fill, 0.02));
+    g2.fillStyle = grd;
+    g2.beginPath(); g2.ellipse(px, py - H * 0.45, rr, rr * 0.62, 0, 0, 7); g2.fill();
     g2.setLineDash([7, 9]);
     g2.lineDashOffset = -(now / 90) % 16;
-    if (elite) g2.strokeStyle = y.chase ? 'rgba(255,86,54,.50)' : 'rgba(96,160,255,.40)';
-    else g2.strokeStyle = y.chase ? 'rgba(255,120,96,.40)' : 'rgba(198,204,218,.30)';
+    g2.strokeStyle = y.chase ? (elite ? 'rgba(255,86,54,.55)' : 'rgba(255,120,96,.46)') : hexA(edge, elite ? 0.46 : 0.34);
     g2.lineWidth = elite ? 2 : 1.2;
     g2.beginPath(); g2.ellipse(px, py - H * 0.45, rr, rr * 0.62, 0, 0, 7); g2.stroke();
     g2.restore();
   }
-  /* 정예 : 내 발밑에 붉은 경고 원이 스르륵 차오른다 */
+  /* 정예 : 내 발밑에 붉은 경고 원이 2초 동안 스르륵 차오른다 */
   if (elite && (y.ch || 0) > 0.005) drawEliteCharge(y, now);
   const bob = y.walking ? Math.abs(Math.sin(y.step * 0.9)) * 2.2 : Math.sin(now / 1100) * 1.4;
   const ph = y.walking ? y.step * 1.4 : now / 620;
@@ -5619,6 +5880,184 @@ function drawInvisCounter(now) {
   g2.restore();
 }
 
+/* ═══════════ v18 : 안전지대 방향 화살표(나침반) · 별 콤보 · 질풍 ═══════════ */
+
+/* 안전지대가 화면 밖이면 가장자리에 황금 화살표 + 거리 */
+function drawSafeArrow(now) {
+  if (S.scene !== 'out' || !S.me || !OMAP.safe) return;
+  const SZ = OMAP.safe;
+  const cx = sx(SZ.cx), cy = sy(SZ.cy);
+  /* 결계 원의 일부라도 화면에 걸치면 굳이 화살표를 띄우지 않는다 */
+  const rr = SZ.r * ZOOM;
+  if (cx + rr > 0 && cx - rr < VW && cy + rr > 0 && cy - rr < VH) return;
+  const dx0 = cx - VW / 2, dy0 = cy - VH / 2;
+  const d = Math.hypot(dx0, dy0) || 1;
+  const ux = dx0 / d, uy = dy0 / d;
+  const hw = VW / 2 - 62, hh = VH / 2 - 110;
+  const t = Math.min(Math.abs(hw / (ux || 1e-6)), Math.abs(hh / (uy || 1e-6)));
+  /* 오른쪽은 스킬 버튼(폭 60+여백) 자리를 비워 둔다 */
+  const ax = clamp(VW / 2 + ux * t, 46, VW - 92);
+  const ay = clamp(VH / 2 + uy * t, 84, VH - 132);
+  const dist = Math.hypot(SZ.cx - S.me.x, SZ.cy - S.me.y);
+  const m = Math.max(1, Math.round(dist / 10));
+  const K = Math.max(0.85, Math.min(1.25, VW / 430));
+  const pulse = 0.72 + 0.28 * Math.sin(now / 320);
+  g2.save();
+  g2.translate(ax, ay);
+  /* 둥근 판 */
+  g2.fillStyle = 'rgba(26,16,6,.72)';
+  g2.strokeStyle = 'rgba(255,214,130,' + (0.55 + 0.3 * pulse).toFixed(2) + ')';
+  g2.lineWidth = 1.8 * K;
+  g2.shadowColor = 'rgba(255,198,96,.85)';
+  g2.shadowBlur = 14 * K;
+  g2.beginPath(); g2.arc(0, 0, 20 * K, 0, 7); g2.fill(); g2.stroke();
+  g2.shadowBlur = 0;
+  /* 방향 화살표 */
+  g2.rotate(Math.atan2(uy, ux));
+  g2.fillStyle = 'rgba(255,228,150,' + pulse.toFixed(2) + ')';
+  g2.beginPath();
+  g2.moveTo(13 * K, 0);
+  g2.lineTo(1 * K, -8.5 * K);
+  g2.lineTo(4 * K, 0);
+  g2.lineTo(1 * K, 8.5 * K);
+  g2.closePath();
+  g2.fill();
+  g2.restore();
+  /* 글자 : 안전지대 · 거리 */
+  g2.save();
+  g2.textAlign = 'center';
+  g2.textBaseline = 'middle';
+  g2.font = '900 ' + (11 * K).toFixed(1) + 'px "Apple SD Gothic Neo","Noto Sans KR",sans-serif';
+  const ty = ay + 32 * K;
+  g2.fillStyle = 'rgba(8,10,16,.66)';
+  const tw = 92 * K, th = 17 * K;
+  roundRect(ax - tw / 2, ty - th / 2, tw, th, 8 * K); g2.fill();
+  g2.fillStyle = 'rgba(255,238,186,.96)';
+  g2.fillText('🛡 안전지대 ' + m + 'm', ax, ty + 0.5);
+  g2.restore();
+}
+
+/* 별 연속 획득 : 4.5초 안에 이어 먹으면 단수가 올라간다 */
+let comboN = 0, comboAt = 0;
+function bumpCombo() {
+  const now = performance.now();
+  if (now - comboAt <= 4500) comboN += 1; else comboN = 1;
+  comboAt = now;
+  if (comboN >= 2) {
+    S.comboPop = { n: comboN, t0: now };
+    SFX.combo(comboN);
+  }
+}
+function drawComboPop(now) {
+  const c = S.comboPop;
+  if (!c) return;
+  const t = (now - c.t0) / 1150;
+  if (t >= 1 || !S.me) { S.comboPop = null; return; }
+  const K = Math.max(0.85, Math.min(1.3, VW / 430));
+  const px = sx(S.me.rx), py = sy(S.me.ry) - 150 * K;   /* 머리 위 (화면 기준 높이) */
+  const rise = 40 * t * K;
+  const sc = t < 0.18 ? 0.6 + t / 0.18 * 0.55 : 1.15 - (t - 0.18) * 0.12;
+  g2.save();
+  g2.globalAlpha = t < 0.75 ? 1 : (1 - (t - 0.75) / 0.25);
+  g2.translate(px, py - rise);
+  g2.scale(sc, sc);
+  g2.textAlign = 'center';
+  g2.textBaseline = 'middle';
+  g2.font = '900 ' + (24 * K).toFixed(1) + 'px "Arial Black","Noto Sans KR",sans-serif';
+  g2.shadowColor = 'rgba(255,214,96,.95)';
+  g2.shadowBlur = 18;
+  g2.lineWidth = 4 * K;
+  g2.strokeStyle = 'rgba(46,20,4,.85)';
+  g2.strokeText('✨ ' + c.n + '연속!', 0, 0);
+  g2.fillStyle = '#fff6d2';
+  g2.fillText('✨ ' + c.n + '연속!', 0, 0);
+  g2.shadowBlur = 0;
+  g2.font = '900 ' + (10.5 * K).toFixed(1) + 'px "Noto Sans KR",sans-serif';
+  g2.lineWidth = 3 * K;
+  g2.strokeStyle = 'rgba(46,20,4,.8)';
+  g2.strokeText(c.n >= 5 ? '손이 엄청 빠르다!' : '좋아, 이대로!', 0, 19 * K);
+  g2.fillStyle = 'rgba(255,238,186,.98)';
+  g2.fillText(c.n >= 5 ? '손이 엄청 빠르다!' : '좋아, 이대로!', 0, 19 * K);
+  g2.restore();
+  /* 반짝이 */
+  for (let i = 0; i < 10; i++) {
+    const a = i / 10 * Math.PI * 2 + now / 420;
+    const dd = (18 + 54 * t) * K;
+    const xx = px + Math.cos(a) * dd, yy = py - rise + Math.sin(a) * dd * 0.7;
+    const tw = 0.35 + 0.65 * Math.abs(Math.sin(now / 190 + i));
+    g2.fillStyle = 'rgba(255,244,196,' + (tw * (1 - t)).toFixed(2) + ')';
+    g2.beginPath(); g2.arc(xx, yy, 2.2 * K * tw, 0, 7); g2.fill();
+  }
+}
+
+/* 💨 질풍 : 발밑 바람 소용돌이 + 잔상 */
+function drawGaleFx(now) {
+  if (S.scene !== 'out' || !S.me) return;
+  if (!S.galeUntil || performance.now() >= S.galeUntil) return;
+  const left = S.galeUntil - performance.now();
+  const px = sx(S.me.rx), py = sy(S.me.ry);
+  const K = Math.max(0.85, ZOOM);
+  g2.save();
+  g2.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 3; i++) {
+    const ph = ((now / 260) + i * 0.33) % 1;
+    const rr = (16 + 26 * ph) * K;
+    const a = (0.34 * (1 - ph)).toFixed(3);
+    g2.strokeStyle = 'rgba(186,240,255,' + a + ')';
+    g2.lineWidth = 2.2 * K * (1 - ph * 0.6);
+    g2.beginPath(); g2.ellipse(px, py - 4 * K, rr, rr * 0.42, 0, 0, 7); g2.stroke();
+  }
+  /* 뒤로 흐르는 바람줄 */
+  const back = S.me.dir === 'left' ? 1 : S.me.dir === 'right' ? -1 : 0;
+  for (let i = 0; i < 6; i++) {
+    const ph = ((now / 420) + i * 0.17) % 1;
+    const yy = py - (8 + i * 7) * K;
+    const xx = px + back * (18 + 52 * ph) * K + Math.sin(now / 200 + i) * 4 * K;
+    g2.strokeStyle = 'rgba(214,250,255,' + (0.26 * (1 - ph)).toFixed(3) + ')';
+    g2.lineWidth = 1.6 * K;
+    g2.beginPath();
+    g2.moveTo(xx, yy);
+    g2.lineTo(xx + back * 16 * K, yy);
+    g2.stroke();
+  }
+  g2.restore();
+}
+/* 💨 질풍 지속 카운터 (투명 카운터와 같은 자리·같은 모양) */
+function drawGaleCounter(now) {
+  if (S.scene !== 'out' || !S.galeUntil) return;
+  const left = S.galeUntil - performance.now();
+  if (left <= 0) return;
+  const sec = Math.max(1, Math.ceil(left / 1000));
+  const p = clamp(left / 5000, 0, 1);
+  const K = Math.max(0.9, Math.min(1.3, VW / 430));
+  const invisOn = !!(S.invisUntil && performance.now() < S.invisUntil);
+  const cx = VW / 2, cy = invisOn ? 254 : 178;
+  g2.save();
+  g2.textAlign = 'center';
+  g2.textBaseline = 'middle';
+  const w = 172 * K, hh = 64 * K;
+  g2.fillStyle = 'rgba(8,22,30,.66)';
+  roundRect(cx - w / 2, cy - hh / 2, w, hh, 16 * K); g2.fill();
+  g2.strokeStyle = 'rgba(150,240,215,.58)';
+  g2.lineWidth = 1.6;
+  roundRect(cx - w / 2, cy - hh / 2, w, hh, 16 * K); g2.stroke();
+  g2.shadowColor = 'rgba(130,255,220,.9)';
+  g2.shadowBlur = 16 * K;
+  g2.fillStyle = '#e6fff6';
+  g2.font = '900 ' + (28 * K).toFixed(1) + 'px "Arial Black","Noto Sans KR",sans-serif';
+  g2.fillText('💨 ' + sec + '초', cx, cy - 14 * K);
+  g2.shadowBlur = 0;
+  g2.font = '900 ' + (10 * K).toFixed(1) + 'px "Noto Sans KR",sans-serif';
+  g2.fillStyle = 'rgba(206,255,240,.9)';
+  g2.fillText('이동 속도 1.8배', cx, cy + 6 * K);
+  const bw = w - 26 * K, bx = cx - bw / 2, by = cy + 19 * K;
+  g2.fillStyle = 'rgba(255,255,255,.16)';
+  roundRect(bx, by, bw, 5 * K, 3 * K); g2.fill();
+  g2.fillStyle = 'rgba(130,255,220,.92)';
+  roundRect(bx, by, Math.max(2, bw * p), 5 * K, 3 * K); g2.fill();
+  g2.restore();
+}
+
 /* ── 정예 ⚡ 벼락 도깨비 : 대상 발밑에 붉은 경고 원이 차오른다 ── */
 function drawEliteCharge(y, now) {
   let tx = null, ty = null;
@@ -5630,7 +6069,7 @@ function drawEliteCharge(y, now) {
   if (tx == null) return;
   const cx = sx(tx), cy = sy(ty);
   const K = Math.max(0.85, ZOOM);
-  const ch = clamp(y.ch || 0, 0, 1);
+  const ch = yokaiCharge(y, now);
   const R0 = 46 * K;
   g2.save();
   /* 바닥 고리 */
@@ -6330,7 +6769,7 @@ function useFieldSkill(id) {
   if (id === 'return') {
     if (S.retRise) return;
     /* v17 : 필드에서 빛기둥과 함께 하늘로 1초 동안 솟아오른 뒤 다실로 넘어간다 */
-    S.retRise = { t0: performance.now(), dur: 1000 };
+    S.retRise = { t0: performance.now(), dur: 1500 };   /* v18 : 하쿠와 함께 솟는 시간 */
     S.outFx = S.outFx || [];
     for (let i = 0; i < 26; i++) {
       S.outFx.push({ x: S.me.rx + (Math.random() * 70 - 35), y: S.me.ry - 10 - Math.random() * 90, vx: (Math.random() * 50 - 25), vy: -170 - Math.random() * 210, t0: performance.now() + i * 12, life: 820, c: '255,226,150' });
@@ -6343,6 +6782,10 @@ function useFieldSkill(id) {
     if (S.invisUntil && performance.now() < S.invisUntil) { toast('👻 이미 투명 상태예요'); return; }
     send({ t: 'field_use', id: 'invis' });
   }
+  if (id === 'gale') {
+    if (S.galeUntil && performance.now() < S.galeUntil) { toast('💨 이미 질풍을 타고 있어요'); return; }
+    send({ t: 'field_use', id: 'gale' });
+  }
 }
 function openFieldShop() {
   renderFieldShop();
@@ -6352,17 +6795,24 @@ function openFieldShop() {
 function fieldSkillDefs() {
   return [
     { id: 'teleport', icon: '⚡', name: '순간이동', desc: '조이스틱으로 움직이는 동안에만 쓸 수 있어요. 바라보는 방향으로 최대 220px를 순식간에 지나가고, 장애물 앞에서는 안전하게 멈춰요.' },
-    { id: 'return', icon: '🏮', name: '귀환', desc: '누르면 하늘로 슉 떠올라 곧바로 다실로 돌아가요. 모은 별은 그대로예요.' },
-    { id: 'invis', icon: '👻', name: '투명', desc: '5초 동안 몸이 투명해져 몬스터가 나를 탐지하지 못해요.' }
+    { id: 'return', icon: '🏮', name: '귀환', desc: '하쿠가 나타나 다실까지 안전하게 데려다 줍니다.' },
+    { id: 'invis', icon: '👻', name: '투명', desc: '5초 동안 몸이 투명해져 몬스터가 나를 탐지하지 못해요.' },
+    { id: 'gale', icon: '💨', name: '질풍', desc: '5초 동안 바람을 타고 이동 속도가 1.8배가 돼요. 별을 모을 때, 요괴에게서 달아날 때 좋아요.' }
   ];
+}
+/* v18 : 하쿠가 꺼 둔(OFF) 스킬은 상점·필드 버튼에서 숨긴다 */
+function fieldSkillShown(id) {
+  const sk = (S.field && S.field.skills) || {};
+  const o = sk[id];
+  return !o || o.show === undefined ? true : !!o.show;
 }
 function renderFieldShop() {
   const box = $('#fieldShopList');
   if (!box) return;
   box.innerHTML = '';
-  const R = (S.field && S.field.skills) || { teleport: { price: 1, count: 3 }, return: { price: 1, count: 1 }, invis: { price: 2, count: 1 } };
+  const R = (S.field && S.field.skills) || { teleport: { price: 1, count: 3 }, return: { price: 1, count: 1 }, invis: { price: 2, count: 1 }, gale: { price: 2, count: 1 } };
   const have = S.fieldSkills || {};
-  fieldSkillDefs().forEach((d) => {
+  fieldSkillDefs().filter((d) => fieldSkillShown(d.id)).forEach((d) => {
     const r = R[d.id] || { price: 0, count: 1 };
     const card = document.createElement('div');
     card.className = 'shopCard';
@@ -6395,23 +6845,42 @@ function renderFieldShop() {
 }
 
 /* ── 하쿠 [관리] → [🌉 필드] 설정 ── */
-const FIELD_INPUTS = ['monSpeed', 'monDetect', 'monCount', 'monStar', 'monShow', 'bossSpeed', 'bossDetect', 'bossCount', 'bossStar', 'bossShow', 'trainMin', 'trainStar', 'charSpeed', 'starMax', 'starCap', 'starRespawn'];
+const FIELD_INPUTS = ['roomView', 'outView', 'safeR', 'starGap', 'monSpeed', 'monDetect', 'monCount', 'monStar', 'monShow', 'monScale', 'bossSpeed', 'bossDetect', 'bossCount', 'bossStar', 'bossShow', 'bossScale', 'trainMin', 'trainStar', 'charSpeed', 'starMax', 'starCap', 'starRespawn'];
+const FIELD_COLOR_INPUTS = ['monEdge', 'monFill', 'bossEdge', 'bossFill'];
+const FIELD_MAP = {
+  roomView: 'frRoomView', outView: 'frOutView', safeR: 'frSafeR', starGap: 'frStarGap',
+  monSpeed: 'frMonSpeed', monDetect: 'frMonDetect', monCount: 'frMonCount', monStar: 'frMonStar', monShow: 'frMonShow', monScale: 'frMonScale',
+  bossSpeed: 'frBossSpeed', bossDetect: 'frBossDetect', bossCount: 'frBossCount', bossStar: 'frBossStar', bossShow: 'frBossShow', bossScale: 'frBossScale',
+  trainMin: 'frTrainMin', trainStar: 'frTrainStar', charSpeed: 'frCharSpeed', starMax: 'frStarMax', starCap: 'frStarCap', starRespawn: 'frStarRespawn',
+  monEdge: 'frMonEdge', monFill: 'frMonFill', bossEdge: 'frBossEdge', bossFill: 'frBossFill'
+};
+const FSKILL_ROWS = [['teleport', 'Teleport'], ['return', 'Return'], ['invis', 'Invis'], ['gale', 'Gale']];
+const FIELD_DEF18 = { roomView: 860, outView: 1160, safeR: 410, starGap: 120, monScale: 100, bossScale: 100 };
 function renderFieldAdmin() {
   const R = S.field;
   if (!R) return;
-  const map = { monSpeed: 'frMonSpeed', monDetect: 'frMonDetect', monCount: 'frMonCount', monStar: 'frMonStar', monShow: 'frMonShow', bossSpeed: 'frBossSpeed', bossDetect: 'frBossDetect', bossCount: 'frBossCount', bossStar: 'frBossStar', bossShow: 'frBossShow', trainMin: 'frTrainMin', trainStar: 'frTrainStar', charSpeed: 'frCharSpeed', starMax: 'frStarMax', starCap: 'frStarCap', starRespawn: 'frStarRespawn' };
   FIELD_INPUTS.forEach((k) => {
-    const el = $('#' + map[k]);
-    if (el && document.activeElement !== el) el.value = String(R[k]);
+    const el = $('#' + FIELD_MAP[k]);
+    if (!el || document.activeElement === el) return;
+    el.value = String(R[k] === undefined ? (FIELD_DEF18[k] === undefined ? 0 : FIELD_DEF18[k]) : R[k]);
   });
+  FIELD_COLOR_INPUTS.forEach((k) => {
+    const el = $('#' + FIELD_MAP[k]);
+    if (el && R[k]) el.value = R[k];
+  });
+  const so = $('#frStarOn');
+  if (so) so.checked = !!R.starOn;
   const sk = R.skills || {};
-  [['teleport', 'Teleport'], ['return', 'Return'], ['invis', 'Invis']].forEach(([id, cap]) => {
-    const pi = $('#fsPrice' + cap), ci = $('#fsCount' + cap);
-    if (pi && document.activeElement !== pi) pi.value = String((sk[id] || {}).price || 0);
-    if (ci && document.activeElement !== ci) ci.value = String((sk[id] || {}).count || 1);
+  FSKILL_ROWS.forEach(([id, cap]) => {
+    const pi = $('#fsPrice' + cap), ci = $('#fsCount' + cap), si = $('#fsShow' + cap);
+    const o = sk[id] || {};
+    if (pi && document.activeElement !== pi) pi.value = String(o.price || 0);
+    if (ci && document.activeElement !== ci) ci.value = String(o.count || 1);
+    if (si) si.checked = o.show === undefined ? true : !!o.show;
   });
   const msg = $('#frMsg');
   if (msg && S.fieldStats) msg.textContent = '지금 일반 ' + S.fieldStats.mon + '마리 · 정예 ' + (S.fieldStats.elite || 0) + '마리 · 필드 별 ' + S.fieldStats.live + '개';
+  fieldBgmStatus();
 }
 function collectFieldRules() {
   const num = (id, d) => {
@@ -6419,17 +6888,24 @@ function collectFieldRules() {
     const n = Math.floor(Number(el ? el.value : d));
     return Number.isFinite(n) ? n : d;
   };
+  const sw = (id, d) => { const el = $('#' + id); return el ? (el.checked ? 1 : 0) : d; };
+  const col = (id, d) => { const el = $('#' + id); return el && /^#[0-9a-fA-F]{6}$/.test(el.value) ? el.value : d; };
   return {
+    roomView: num('frRoomView', 860), outView: num('frOutView', 1160), safeR: num('frSafeR', 410), starGap: num('frStarGap', 120),
     monSpeed: num('frMonSpeed', 42), monDetect: num('frMonDetect', 520), monCount: num('frMonCount', 6),
-    monStar: num('frMonStar', 1), monShow: num('frMonShow', 1),
+    monStar: num('frMonStar', 1), monShow: num('frMonShow', 1), monScale: num('frMonScale', 100),
     bossSpeed: num('frBossSpeed', 30), bossDetect: num('frBossDetect', 560), bossCount: num('frBossCount', 2),
-    bossStar: num('frBossStar', 2), bossShow: num('frBossShow', 1),
+    bossStar: num('frBossStar', 2), bossShow: num('frBossShow', 1), bossScale: num('frBossScale', 100),
     trainMin: num('frTrainMin', 5), trainStar: num('frTrainStar', 1), charSpeed: num('frCharSpeed', 78),
     starMax: num('frStarMax', 20), starCap: num('frStarCap', 20), starRespawn: num('frStarRespawn', 15),
+    starOn: sw('frStarOn', 1),
+    monEdge: col('frMonEdge', '#c6ccda'), monFill: col('frMonFill', '#8fa0bd'),
+    bossEdge: col('frBossEdge', '#60a0ff'), bossFill: col('frBossFill', '#6a7cff'),
     skills: {
-      teleport: { price: num('fsPriceTeleport', 1), count: num('fsCountTeleport', 3) },
-      return: { price: num('fsPriceReturn', 1), count: num('fsCountReturn', 1) },
-      invis: { price: num('fsPriceInvis', 2), count: num('fsCountInvis', 1) }
+      teleport: { price: num('fsPriceTeleport', 1), count: num('fsCountTeleport', 3), show: sw('fsShowTeleport', 1) },
+      return: { price: num('fsPriceReturn', 1), count: num('fsCountReturn', 1), show: sw('fsShowReturn', 1) },
+      invis: { price: num('fsPriceInvis', 2), count: num('fsCountInvis', 1), show: sw('fsShowInvis', 1) },
+      gale: { price: num('fsPriceGale', 2), count: num('fsCountGale', 1), show: sw('fsShowGale', 1) }
     }
   };
 }
@@ -6440,6 +6916,58 @@ if ($('#frSaveAll')) $('#frSaveAll').addEventListener('click', () => {
 ['frSave1'].forEach((id) => {
   const b = $('#' + id);
   if (b) b.addEventListener('click', () => { if (S.role === 'haku') send({ t: 'field_rules_set', rules: collectFieldRules() }); });
+});
+/* v18 : 필드 별 뿌리기 · 비우기 */
+if ($('#frStarRain')) $('#frStarRain').addEventListener('click', () => {
+  if (S.role !== 'haku') return;
+  const el = $('#frRainN');
+  const n = Math.max(1, Math.min(80, Math.floor(Number(el ? el.value : 10) || 10)));
+  send({ t: 'field_star_rain', n });
+  if ($('#frStarMsg')) $('#frStarMsg').textContent = '별 ' + n + '개를 뿌리는 중……';
+});
+if ($('#frStarClear')) $('#frStarClear').addEventListener('click', () => {
+  if (S.role !== 'haku') return;
+  send({ t: 'field_star_clear' });
+});
+/* v18 : 필드 BGM 올리기 · 지우기 */
+function fieldBgmStatus() {
+  const el = $('#fieldBgmMsg');
+  if (!el) return;
+  el.textContent = S.fieldBgmVer
+    ? '지금 필드 BGM 이 등록되어 있어요 — 밖에 나가면 이 음악이 나오고, 다실에서는 다실 BGM 이 나와요.'
+    : '필드 BGM 을 올리면 밖에 나갔을 때 이 음악이 나오고, 다실로 들어오면 다실 BGM 으로 돌아가요.';
+}
+if ($('#fieldBgmUp')) $('#fieldBgmUp').addEventListener('click', () => $('#fieldBgmFile').click());
+if ($('#fieldBgmFile')) $('#fieldBgmFile').addEventListener('change', async (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  if (S.role !== 'haku') return;
+  const msg = $('#fieldBgmMsg');
+  if (msg) msg.textContent = '필드 BGM 올리는 중…… 잠시만요';
+  try {
+    const buf = await f.arrayBuffer();
+    const r = await fetch('/api/field-bgm', { method: 'POST', headers: { 'content-type': f.type || 'audio/mpeg' }, body: buf });
+    const j = await r.json();
+    if (j && j.ok) {
+      S.fieldBgmVer = j.ver;
+      if (msg) msg.textContent = '필드 BGM 을 올렸어요 (' + Math.round(j.size / 1024) + 'KB) · 밖에 나가면 바로 나와요';
+      if (S.scene === 'out') BGM.applyZone();
+    } else if (msg) msg.textContent = '필드 BGM 을 올리지 못했어요';
+  } catch (err) { if (msg) msg.textContent = '필드 BGM 을 올리지 못했어요'; }
+  e.target.value = '';
+});
+if ($('#fieldBgmDel')) $('#fieldBgmDel').addEventListener('click', async () => {
+  if (S.role !== 'haku') return;
+  const msg = $('#fieldBgmMsg');
+  try {
+    const r = await fetch('/api/field-bgm', { method: 'DELETE' });
+    const j = await r.json();
+    if (j && j.ok) {
+      S.fieldBgmVer = 0;
+      if (msg) msg.textContent = '필드 BGM 을 지웠어요 · 밖에서도 다실 BGM 이 나와요';
+      BGM.applyZone();
+    }
+  } catch (err) {}
 });
 document.querySelectorAll('.fskill').forEach((b) => {
   b.addEventListener('click', (e) => { e.stopPropagation(); useFieldSkill(b.dataset.fs); });
