@@ -6986,22 +6986,30 @@ function paintBuffHud(force) {
   if (!el) return;
   const rows = buffRows();
   el.classList.toggle('out', S.scene === 'out');
-  const sig = (S.scene || '') + '#' + rows.map((r) => r.cls + r.time + (r.off || '')).join('|');
-  if (!force && sig === S._buffSig) return;
-  S._buffSig = sig;
-  if (!rows.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  /* 줄 구성(종류·장면)이 그대로면 남은 시간 글자만 갈아 끼운다 — 1초마다 다시 그리며 깜빡이지 않게 */
+  const shape = (S.scene || '') + '#' + rows.map((r) => r.cls + (r.off ? '*' : '')).join('|');
+  if (!rows.length) {
+    if (S._buffShape !== '') { el.classList.add('hidden'); el.innerHTML = ''; S._buffShape = ''; }
+    return;
+  }
   el.classList.remove('hidden');
-  el.innerHTML = rows.map((r) =>
-    '<div class="buff ' + r.cls + '"><div class="top"><i>' + r.icon + '</i><em>' + r.name + '</em><b>' + r.time + '</b>' +
-    (r.off ? '<button data-dogoff="' + r.off + '">목줄 해제</button>' : '') +
-    '</div><div class="desc">' + r.desc + '</div></div>').join('');
-  el.querySelectorAll('[data-dogoff]').forEach((b) => {
-    b.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      send({ t: 'bot_act', id: b.dataset.dogoff, act: 'off' });
-      toast('🐕 달구 목줄을 풀었어요');
+  if (force || shape !== S._buffShape) {
+    S._buffShape = shape;
+    el.innerHTML = rows.map((r) =>
+      '<div class="buff ' + r.cls + '"><div class="top"><i>' + r.icon + '</i><em>' + r.name + '</em><b>' + r.time + '</b>' +
+      (r.off ? '<button data-dogoff="' + r.off + '">목줄 해제</button>' : '') +
+      '</div><div class="desc">' + r.desc + '</div></div>').join('');
+    el.querySelectorAll('[data-dogoff]').forEach((b) => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        send({ t: 'bot_act', id: b.dataset.dogoff, act: 'off' });
+        toast('🐕 달구 목줄을 풀었어요');
+      });
     });
-  });
+    return;
+  }
+  const bs = el.querySelectorAll('.buff .top b');
+  rows.forEach((r, i) => { if (bs[i] && bs[i].textContent !== r.time) bs[i].textContent = r.time; });
 }
 /* 옛 산책 타이머(#dogTimer)는 버프 HUD 로 합쳤다 */
 function paintDogTimer() {
