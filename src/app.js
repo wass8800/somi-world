@@ -5896,7 +5896,7 @@ function drawSafeArrow(now) {
   const hw = VW / 2 - 62, hh = VH / 2 - 110;
   const t = Math.min(Math.abs(hw / (ux || 1e-6)), Math.abs(hh / (uy || 1e-6)));
   /* 오른쪽은 스킬 버튼(폭 60+여백) 자리를 비워 둔다 */
-  const ax = clamp(VW / 2 + ux * t, 46, VW - 92);
+  const ax = clamp(VW / 2 + ux * t, 46, VW - 110);
   const ay = clamp(VH / 2 + uy * t, 84, VH - 132);
   const dist = Math.hypot(SZ.cx - S.me.x, SZ.cy - S.me.y);
   const m = Math.max(1, Math.round(dist / 10));
@@ -5930,10 +5930,10 @@ function drawSafeArrow(now) {
   g2.font = '900 ' + (11 * K).toFixed(1) + 'px "Apple SD Gothic Neo","Noto Sans KR",sans-serif';
   const ty = ay + 32 * K;
   g2.fillStyle = 'rgba(8,10,16,.66)';
-  const tw = 92 * K, th = 17 * K;
+  const tw = 62 * K, th = 17 * K;
   roundRect(ax - tw / 2, ty - th / 2, tw, th, 8 * K); g2.fill();
   g2.fillStyle = 'rgba(255,238,186,.96)';
-  g2.fillText('🛡 안전지대 ' + m + 'm', ax, ty + 0.5);
+  g2.fillText('🛡 ' + m + 'm', ax, ty + 0.5);
   g2.restore();
 }
 
