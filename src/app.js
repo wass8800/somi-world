@@ -992,7 +992,7 @@ function yokaiSmoothVel(old, y, span) {
   if (Math.hypot(nvx, nvy) < 1) return [0, 0];   /* 멈춘 요괴는 외삽하지 않는다 */
   const ovx = old.vx || 0, ovy = old.vy || 0;
   const rev = (nvx * ovx + nvy * ovy) < 0;
-  const a = rev ? 1 : 0.65;
+  const a = rev ? 0.85 : 0.65;
   const vx = ovx + (nvx - ovx) * a, vy = ovy + (nvy - ovy) * a;
   return [vx, vy];
 }
@@ -1015,13 +1015,14 @@ function applyYokai(m) {
   const sync = (y) => {
     const old = prev.get(y.id);
     const alertPerf = toPerf(y.at || y.alert || 0);
-    if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0, vx: 0, vy: 0, chAt: now, seed: 1 + Math.random() * 5, alert: alertPerf, at: alertPerf });
+    if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0, vx: 0, vy: 0, dvx: 0, dvy: 0, walking: !!y.w, chAt: now, seed: 1 + Math.random() * 5, alert: alertPerf, at: alertPerf });
     const span = Math.max(60, now - (old.st0 || now));
     const vel = yokaiSmoothVel(old, y, span);
     return Object.assign({}, y, {
       rx: old.rx, ry: old.ry,
       px: old.x, py: old.y,          /* 지난 좌표 (속도 추정용) */
       st0: now, dt0: span, vx: vel[0], vy: vel[1],
+      dvx: old.dvx || 0, dvy: old.dvy || 0, walking: !!y.w,
       seed: old.seed || 1 + Math.random() * 5,
       step: old.step || 0,
       /* v20.2 : 보조 천둥 트리거가 쓰는 직전 차오름 값을 새 스냅샷에 넘겨 준다(날아가면 트리거가 죽는다) */
@@ -1035,11 +1036,12 @@ function applyYokai(m) {
   const syncE = (y) => {
     const old = prevElite.get(y.id);
     const alertPerf = toPerf(y.at || y.alert || 0);
-    if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0, vx: 0, vy: 0, seed: 1 + Math.random() * 5, chAt: now, alert: alertPerf, at: alertPerf });
+    if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0, vx: 0, vy: 0, dvx: 0, dvy: 0, walking: !!y.w, seed: 1 + Math.random() * 5, chAt: now, alert: alertPerf, at: alertPerf });
     const span = Math.max(60, now - (old.st0 || now));
     const vel = yokaiSmoothVel(old, y, span);
     return Object.assign({}, y, {
       rx: old.rx, ry: old.ry, px: old.x, py: old.y, st0: now, dt0: span, vx: vel[0], vy: vel[1],
+      dvx: old.dvx || 0, dvy: old.dvy || 0, walking: !!y.w,
       seed: old.seed, step: old.step, alerted: old.alerted,
       _chPrev: old._chPrev,   /* v20.2 : 스냅샷이 덮어써도 보조 트리거 값 유지 */
       chAt: (y.ch || 0) > (old.ch || 0) ? now : (old.chAt || now),
@@ -5730,15 +5732,29 @@ function updateYokai(dt, now) {
     const age = Math.min(extrapMax, Math.max(0, (tnow - (y.st0 || tnow)) / 1000));
     const vx = y.vx || 0, vy = y.vy || 0;
     const ex = y.x + vx * age, ey = y.y + vy * age;
-    const k = 1 - Math.exp(-dt / 0.18);
-    let nx = y.rx + (ex - y.rx) * k;
-    let ny = y.ry + (ey - y.ry) * k;
-    /* 서버가 멀리 옮겼거나(재배치·밀치기) 해도 순간이동하지 않게 한 프레임 이동량 제한 */
-    const mx = nx - y.rx, my = ny - y.ry, ml = Math.hypot(mx, my);
-    const stepMax = Math.max(240 * dt, 1.2);
-    if (ml > stepMax) { nx = y.rx + (mx / ml) * stepMax; ny = y.ry + (my / ml) * stepMax; }
-    y.rx = nx; y.ry = ny;
-    if (y.w) y.step += dt * 5.5;
+    /* 2차 수정: 목표점(ex)을 직접 쫓지 않는다. 새 스냅샷마다 목표점이 리셋되며
+       방향 전환 순간 화면 속도가 튀던 문제 대신, 화면 좌표 기준 표시 속도(dvx/dvy)를
+       스냅샷 사이로 이어 붙이고 원하는 속도로 서서히 돌린다.
+       원하는 속도 = 서버 속도 + 오차 보정(상한 있음). 그래서 위치는 서버를 따라가되
+       방향 전환이 곡선으로 부드럽게 이어진다. */
+    const errX = ex - y.rx, errY = ey - y.ry, err = Math.hypot(errX, errY);
+    if (err > 300) {
+      /* 재배치처럼 아주 멀리 옮긴 경우만 즉시 맞춘다 */
+      y.rx = ex; y.ry = ey; y.dvx = vx; y.dvy = vy;
+    } else {
+      let wantX = vx + errX / 0.55, wantY = vy + errY / 0.55;
+      const wantSp = Math.hypot(wantX, wantY), wantCap = 200;
+      if (wantSp > wantCap) { wantX = wantX / wantSp * wantCap; wantY = wantY / wantSp * wantCap; }
+      const kv = 1 - Math.exp(-dt / 0.32);
+      y.dvx = (y.dvx || 0) + (wantX - (y.dvx || 0)) * kv;
+      y.dvy = (y.dvy || 0) + (wantY - (y.dvy || 0)) * kv;
+      y.rx += y.dvx * dt;
+      y.ry += y.dvy * dt;
+      /* 멈춘 요괴는 오차가 작아지면 정확히 세운다 (미세 떨림 방지) */
+      if (!y.w && Math.hypot(vx, vy) < 1 && err < 1.5) { y.rx = ex; y.ry = ey; y.dvx = 0; y.dvy = 0; }
+    }
+    y.walking = !!y.w;
+    if (y.walking) y.step += dt * 5.5;
     /* v20 : 경고 원이 꽉 찬 뒤 0으로 돌아갔는데 strike 이벤트가 안 잡히면 화면에서라도 천둥을 울린다 */
     const chNow = (y.kind === 'elite' || y.kind === 'boss') ? (y.ch || 0) : 0;
     if (y._chPrev >= 0.85 && chNow < 0.10) {
@@ -5846,8 +5862,9 @@ function drawYokai(y, now) {
   }
   /* 정예 : 내 발밑에 붉은 경고 원이 2초 동안 스르륵 차오른다 */
   if (elite && (y.ch || 0) > 0.005) drawEliteCharge(y, now);
-  const bob = y.walking ? Math.abs(Math.sin(y.step * 0.9)) * 2.2 : Math.sin(now / 1100) * 1.4;
-  const ph = y.walking ? y.step * 1.4 : now / 620;
+  const walkingNow = !!(y.walking || y.w);
+  const bob = walkingNow ? Math.abs(Math.sin(y.step * 0.9)) * 2.2 : Math.sin(now / 1100) * 1.4;
+  const ph = walkingNow ? y.step * 1.4 : now / 620;
   g2.save();
   /* 바닥 접지 그림자 */
   g2.fillStyle = 'rgba(4,5,10,.40)';
