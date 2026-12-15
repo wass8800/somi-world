@@ -550,6 +550,8 @@ function buildMap(W, H, FLOOR_Y) {
    크기를 키워도 문에서 떨어지지 않고 위·양옆으로만 넓어진다. */
 const SAFE_EDGE = 18;                 /* 문턱 바깥으로 조금 더 (문 앞을 감싼다) */
 const SAFE_CX = 2320;                 /* 다실 입구 문 앞 (예전 결계 중심과 같은 자리) */
+/* v22 : 필드 테마 구역 — build.py 가 src/field-themes.json 을 그대로 넣는다 (worker.js 의 충돌 목록과 100% 같은 값) */
+const THEMES = __THEME_JSON__;
 function safeGeom(rx, ry, doorBottom) {
   const X = Math.max(40, Math.round(Number(rx) || 410));
   const Y = Math.max(40, Math.round(Number(ry) || 410));
@@ -835,7 +837,7 @@ function buildOutside(W, H, FLOOR_Y) {
   }
   /* 노점 · 입간판 */
   (function stalls() {
-    const spots = [[440, 1980], [1420, 2070], [3640, 1960], [4300, 2080], [3080, 2410], [900, 2400]];
+    const spots = [[440, 1980], [1420, 2070], [3120, 1720], [2000, 2340], [3080, 2410], [900, 2400]];
     spots.forEach(([sx, sy], i) => {
       R(sx - 104, sy - 152, 208, 16, '#5a3a24');
       R(sx - 92, sy - 136, 8, 120, '#4a2c18');
@@ -912,6 +914,230 @@ function buildOutside(W, H, FLOOR_Y) {
   })();
 
   /* ── 다실 입구 문 (아래 가운데) : 여기로만 다실에 들어간다 ── */
+  /* ── v22 : 필드 테마 구역 ──
+     입구 정원 · 서쪽 대나무&돌담 · 동쪽 연못&나무다리 · 북쪽 붉은 신사&고목 · 남쪽 기찻길 전망.
+     장애물은 THEMES.solids 하나만 본다 — worker.js 의 fieldFree·별 생성 제외와 100% 같은 값이다. */
+  (function themes() {
+    const T = THEMES || {};
+    const items = Array.isArray(T.solids) ? T.solids : [];
+    const zones = Array.isArray(T.zones) ? T.zones : [];
+    const zoneOf = (id) => {
+      for (const z of zones) if (z.id === id) return z;
+      return null;
+    };
+    const pond = T.pond || { x0: 3360, y0: 1720, x1: 4420, y1: 2060 };
+    const bridges = Array.isArray(T.bridges) ? T.bridges : [];
+
+    /* ── 1) 바닥 결 ── */
+    const bam = zoneOf('bamboo');
+    if (bam) {
+      const gr = g.createLinearGradient(bam.x0, bam.y0, bam.x1, bam.y1);
+      gr.addColorStop(0, 'rgba(58,92,82,.60)');
+      gr.addColorStop(0.5, 'rgba(40,70,68,.46)');
+      gr.addColorStop(1, 'rgba(34,56,62,.32)');
+      g.fillStyle = gr;
+      g.fillRect(bam.x0, bam.y0, bam.x1 - bam.x0, bam.y1 - bam.y0);
+      for (let i = 0; i < 300; i++) {
+        const x = bam.x0 + rnd(i * 3.1) * (bam.x1 - bam.x0);
+        const y = bam.y0 + rnd(i * 7.7) * (bam.y1 - bam.y0);
+        ell(x, y, 8 + rnd(i) * 16, 3 + rnd(i + 2) * 5, 'rgba(96,150,120,' + (0.05 + rnd(i + 5) * 0.10).toFixed(3) + ')');
+      }
+      /* 숨은 샛길 : 밝은 흙길 두 줄 */
+      R(bam.x0 + 40, bam.y0 + 300, bam.x1 - bam.x0 - 80, 54, 'rgba(150,140,120,.10)');
+      R(bam.x0 + 120, bam.y0 + 500, bam.x1 - bam.x0 - 200, 44, 'rgba(150,140,120,.08)');
+    }
+    const sh = zoneOf('shrine');
+    if (sh) {
+      R(sh.x0 + 60, sh.y0 + 8, sh.x1 - sh.x0 - 120, sh.y1 - sh.y0 - 16, 'rgba(198,188,166,.15)');
+      for (let i = 0; i < 220; i++) {
+        const x = sh.x0 + 60 + rnd(i * 2.3) * (sh.x1 - sh.x0 - 120);
+        const y = sh.y0 + 8 + rnd(i * 5.1) * (sh.y1 - sh.y0 - 16);
+        R(x, y, 2, 2, 'rgba(226,218,198,' + (0.10 + rnd(i + 3) * 0.18).toFixed(2) + ')');
+      }
+    }
+    const gar = zoneOf('garden');
+    if (gar) {
+      const cxg = DOOR.x + DOOR.w / 2;
+      for (let i = 0; i < 40; i++) {
+        const t = i / 39;
+        const y = DOOR.y + DOOR.h + 6 + t * (gar.y1 - DOOR.y - DOOR.h - 14);
+        for (let k = -2; k <= 2; k++) {
+          const x = cxg + k * 22 + (rnd(i * 3 + k) - 0.5) * 8;
+          ell(x, y + (rnd(i + k) - 0.5) * 10, 11 + rnd(i + k * 2) * 5, 6 + rnd(i + k) * 3, 'rgba(150,140,126,.26)');
+        }
+      }
+      ell(cxg, gar.y1 - 66, 190, 44, 'rgba(146,136,120,.18)');
+      [[cxg - 176, DOOR.y + 120], [cxg + 176, DOOR.y + 120]].forEach(([lx, ly], i) => {
+        const halo = g.createRadialGradient(lx, ly, 6, lx, ly, 130);
+        halo.addColorStop(0, 'rgba(255,206,132,.32)');
+        halo.addColorStop(1, 'rgba(255,160,60,0)');
+        g.fillStyle = halo; g.beginPath(); g.arc(lx, ly, 130, 0, 7); g.fill();
+        R(lx - 2, ly - 64, 4, 40, '#3a2415');
+        ell(lx, ly - 22, 15, 20, i % 2 ? '#f0c070' : '#ffd89a');
+        R(lx - 16, ly - 26, 32, 3, 'rgba(140,90,40,.45)');
+        R(lx - 2, ly - 74, 4, 10, '#2a1a12');
+        lanterns.push({ x: lx, y: ly - 22, r: 18 });
+      });
+    }
+
+    /* ── 2) 연못 물 · 나무다리 ── */
+    const pw = pond.x1 - pond.x0, ph = pond.y1 - pond.y0;
+    const wg = g.createLinearGradient(pond.x0, pond.y0, pond.x0, pond.y1);
+    wg.addColorStop(0, '#16304a');
+    wg.addColorStop(0.45, '#1d4a60');
+    wg.addColorStop(1, '#123044');
+    g.fillStyle = wg;
+    g.fillRect(pond.x0, pond.y0, pw, ph);
+    for (let y = pond.y0 + 8; y < pond.y1 - 4; y += 14) {
+      for (let x = pond.x0 + 8; x < pond.x1 - 20; x += 34) {
+        const a = 0.05 + rnd(x + y) * 0.18;
+        R(x + Math.sin(y * 0.3) * 6, y, 22, 1.6, 'rgba(178,220,246,' + a.toFixed(2) + ')');
+      }
+    }
+    ell(pond.x1 - 90, pond.y0 + 46, 54, 10, 'rgba(220,240,255,.14)');
+    for (let i = 0; i < 28; i++) {
+      const x = pond.x0 + 20 + rnd(i * 4.4) * (pw - 40);
+      const y = pond.y0 + 16 + rnd(i * 9.1) * (ph - 32);
+      let onBridge = false;
+      for (const b of bridges) if (x > b.x - 16 && x < b.x + b.w + 16) onBridge = true;
+      if (onBridge) continue;
+      ell(x, y, 9 + rnd(i) * 7, 5 + rnd(i + 1) * 4, 'rgba(94,160,110,.55)');
+      ell(x - 2, y - 1, 3, 2, 'rgba(150,210,160,.5)');
+    }
+    g.strokeStyle = 'rgba(30,44,58,.9)'; g.lineWidth = 4;
+    g.strokeRect(pond.x0, pond.y0, pw, ph);
+    R(pond.x0 - 4, pond.y0 - 6, pw + 8, 8, 'rgba(120,100,72,.85)');
+    R(pond.x0 - 4, pond.y1 - 2, pw + 8, 8, 'rgba(120,100,72,.85)');
+    bridges.forEach((b, bi) => {
+      R(b.x, b.y, b.w, b.h, '#4a2f1a');
+      for (let y = b.y + 4; y < b.y + b.h; y += 13) {
+        R(b.x + 4, y, b.w - 8, 9, bi % 2 ? '#8a5f34' : '#7d5530');
+        R(b.x + 4, y, b.w - 8, 2, '#a8783f');
+      }
+      for (let y = b.y + 10; y < b.y + b.h; y += 46) {
+        R(b.x - 4, y, 4, 30, '#3a2415');
+        R(b.x + b.w, y, 4, 30, '#3a2415');
+      }
+      R(b.x - 4, b.y + 2, 5, b.h - 4, '#3a2415');
+      R(b.x + b.w - 1, b.y + 2, 5, b.h - 4, '#3a2415');
+      R(b.x + 4, b.y + b.h - 8, b.w - 8, 8, 'rgba(6,10,16,.45)');
+    });
+
+    /* ── 3) 장애물 (목록 그대로 그린다 — 충돌과 그림이 어긋나지 않게) ── */
+    items.forEach((s, si) => {
+      const x = s.x, y = s.y, w = s.w, h = s.h;
+      if (s.t === 'pond') return;                   /* 물은 위에서 그렸다 */
+      if (s.t === 'wall') {
+        const long = w >= h;
+        const n = Math.max(2, Math.round((long ? w : h) / 26));
+        R(x - 3, y + h - 2, w + 6, 8, 'rgba(8,10,12,.38)');
+        for (let i = 0; i < n; i++) {
+          const sx0 = long ? x + (w / n) * i : x;
+          const sy0 = long ? y : y + (h / n) * i;
+          const ww = long ? w / n - 2 : w;
+          const hh2 = long ? h : h / n - 2;
+          R(sx0, sy0 + 1, ww, hh2, i % 2 ? '#7d7a70' : '#8e8b80');
+          R(sx0, sy0 + 1, ww, 2, '#a7a49a');
+          R(sx0, sy0 + hh2, ww, 2, 'rgba(20,22,20,.35)');
+        }
+        for (let i = 0; i < Math.max(2, Math.round((long ? w : h) / 40)); i++) {
+          const mx = long ? x + rnd(si + i) * w : x + rnd(si + i) * w;
+          const my = long ? y - 2 : y + rnd(si + i) * h;
+          ell(mx, my, 6 + rnd(i) * 5, 3, 'rgba(96,140,92,.45)');
+        }
+      } else if (s.t === 'bamboo') {
+        const cb = x + w / 2;
+        for (let k = 0; k < 4; k++) {
+          const bx = cb + (k - 1.5) * 8 + (rnd(si + k) - 0.5) * 6;
+          const bh = 120 + rnd(si * 2 + k) * 90;
+          R(bx - 2, y + h - bh, 4, bh, k % 2 ? '#5f8f52' : '#7aa85e');
+          R(bx - 2, y + h - bh, 1.5, bh, 'rgba(200,235,170,.45)');
+          for (let yy = y + h - bh + 18; yy < y + h; yy += 26) R(bx - 3, yy, 6, 2, 'rgba(40,70,40,.55)');
+          for (let j = 0; j < 5; j++) {
+            const ly2 = y + h - bh + 14 + j * 18;
+            ell(bx + (j % 2 ? 12 : -12), ly2, 13, 4, 'rgba(110,170,110,.55)');
+          }
+        }
+        ell(cb, y + h, 20, 7, 'rgba(10,16,12,.40)');
+      } else if (s.t === 'torii') {
+        R(x - 2, y, w + 4, h, '#8c231c');
+        R(x + 2, y, w - 2, h, '#b8342a');
+        R(x + 2, y, 3, h, '#d4533f');
+        R(x - 6, y + h - 9, w + 12, 9, '#3a1a14');
+        R(x - 6, y + h - 9, w + 12, 2, '#6d4230');
+      } else if (s.t === 'tree') {
+        const ct = x + w / 2;
+        R(ct - 12, y - 110, 24, h + 110, '#3f2a1c');
+        R(ct - 12, y - 110, 6, h + 110, '#5a3d28');
+        for (let i = 0; i < 5; i++) R(ct - 26 - i * 4, y - 120 + i * 22, 16, 5, '#33220f');
+        ell(ct, y - 150, 96, 74, 'rgba(30,60,50,.88)');
+        ell(ct - 46, y - 130, 54, 44, 'rgba(38,72,58,.82)');
+        ell(ct + 48, y - 136, 50, 42, 'rgba(34,64,52,.82)');
+        ell(ct, y - 176, 62, 40, 'rgba(46,84,66,.82)');
+        R(ct - 14, y - 52, 28, 4, 'rgba(230,214,180,.85)');
+        R(ct - 8, y - 46, 16, 18, 'rgba(240,228,200,.60)');
+      } else if (s.t === 'lantern') {
+        const lx2 = x + w / 2, by2 = y + h;
+        const halo = g.createRadialGradient(lx2, y + h / 2, 4, lx2, y + h / 2, 96);
+        halo.addColorStop(0, 'rgba(255,214,140,.36)');
+        halo.addColorStop(1, 'rgba(255,170,70,0)');
+        g.fillStyle = halo; g.beginPath(); g.arc(lx2, y + h / 2, 96, 0, 7); g.fill();
+        R(lx2 - 3, by2 - 16, 6, 16, '#605c54');
+        R(lx2 - 7, by2 - 5, 14, 5, '#4e4a44');
+        R(x + 2, y + 2, w - 4, h - 6, '#6e6a60');
+        R(x + 2, y + 2, w - 4, 2, '#8f8b80');
+        R(lx2 - 9, y - 6, 18, 8, '#57534b');
+        ell(lx2, y + h / 2, 6, 6, '#ffdfa4');
+        lanterns.push({ x: lx2, y: y + h / 2, r: 16 });
+      } else if (s.t === 'rock') {
+        ell(x + w / 2, y + h, w / 2 + 4, 8, 'rgba(8,10,12,.40)');
+        ell(x + w / 2, y + h / 2, w / 2, h / 2, '#6a6862');
+        ell(x + w * 0.4, y + h * 0.35, w / 4, h / 4, '#8a877e');
+        R(x + w * 0.25, y + h * 0.2, w * 0.3, 3, 'rgba(230,226,214,.35)');
+      }
+    });
+    /* 도리이 상인방 — 기둥 사이 위쪽으로 걸쳐 있어 사람은 그 밑으로 지나간다 */
+    const tps = items.filter((s) => s.t === 'torii');
+    if (tps.length >= 2) {
+      let tx0 = tps[0].x, tx1 = tps[0].x + tps[0].w, ty0 = tps[0].y;
+      for (const p of tps) { tx0 = Math.min(tx0, p.x); tx1 = Math.max(tx1, p.x + p.w); ty0 = Math.min(ty0, p.y); }
+      tx0 -= 18; tx1 += 18;
+      R(tx0, ty0 - 42, tx1 - tx0, 15, '#8c231c');
+      R(tx0, ty0 - 42, tx1 - tx0, 4, '#c2452f');
+      R(tx0 + 12, ty0 - 56, tx1 - tx0 - 24, 12, '#a82c22');
+      R(tx0 - 8, ty0 - 60, tx1 - tx0 + 16, 8, '#6f1a15');
+      R(tx0, ty0 - 27, tx1 - tx0, 4, 'rgba(0,0,0,.35)');
+    }
+    /* 남쪽 기찻길 전망 : 갈대·꽃밭·반딧불이 */
+    const rail = zoneOf('rail');
+    if (rail) {
+      for (let i = 0; i < 170; i++) {
+        const x = rail.x0 + rnd(i * 6.3) * (rail.x1 - rail.x0);
+        const y = rail.y0 + 12 + rnd(i * 2.9) * (rail.y1 - rail.y0 - 14);
+        if (rnd(i + 9) > 0.62) {
+          R(x, y - 16, 1.6, 16, 'rgba(150,150,110,.55)');
+          ell(x, y - 18, 3, 5, 'rgba(196,180,140,.55)');
+        } else {
+          R(x, y - 6, 1.4, 7, 'rgba(110,140,90,.55)');
+          ell(x, y - 8, 2.6, 2.6, i % 3 ? 'rgba(226,150,190,.75)' : 'rgba(250,225,150,.75)');
+        }
+      }
+      for (let i = 0; i < 46; i++) {
+        const x = rail.x0 + rnd(i * 4.1) * (rail.x1 - rail.x0);
+        const y = rail.y0 - 50 + rnd(i * 8.3) * 120;
+        const halo = g.createRadialGradient(x, y, 1, x, y, 26);
+        halo.addColorStop(0, 'rgba(236,255,170,' + (0.30 + rnd(i) * 0.35).toFixed(2) + ')');
+        halo.addColorStop(1, 'rgba(180,240,120,0)');
+        g.fillStyle = halo; g.beginPath(); g.arc(x, y, 26, 0, 7); g.fill();
+        ell(x, y, 2.2, 2.2, 'rgba(240,255,200,.95)');
+        lanterns.push({ x, y, r: 8 });
+      }
+    }
+
+    /* ── 4) 충돌 목록 : THEMES.solids 그대로 (worker.js fieldFree 와 같은 값) ── */
+    items.forEach((s) => solids.push({ x: s.x, y: s.y, w: s.w, h: s.h }));
+  })();
+
   (function outDoor() {
     const dx = DOOR.x, dy = DOOR.y, dw = DOOR.w, dh = DOOR.h;
     const aura = g.createRadialGradient(dx + dw / 2, dy + dh * 0.55, 8, dx + dw / 2, dy + dh * 0.55, 240);

@@ -21,3 +21,10 @@ t_v18_*.py
 
 # v19 : 검증용 임시 파일
 t_v19_*.py
+
+# v22 : 검증용 임시 파일
+t_v20*.py
+t_v22_*.py
+patch_admin_tabs.py
+src/field-themes.json.bak
+.backup-before-v22/

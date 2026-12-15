@@ -301,6 +301,8 @@ function connect(nick, pw, prof, mode, claimSomi) {
     else netBanner('', false);
     if (mode === 'register') send({ t: 'register', nick, pw, prof, claimSomi: claimSomi ? 1 : 0, invite: S.pending.invite || '' });
     else send({ t: 'login', nick, pw });
+    /* v22 : 끊긴 사이 저장 버튼을 눌렀던 필드 설정을 재연결 즉시 보낸다 */
+    setTimeout(() => { try { flushPendingFieldSave(); } catch (e) {} }, 700);
   };
   ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } onMsg(m); };
   ws.onclose = () => {
@@ -867,7 +869,9 @@ function onMsg(m) {
       mergeYokaiRules(m.rules);
       applyViewZoom();
       paintFieldSkills();
-      renderFieldAdmin();
+      /* v22 : 관리창을 열어 둔 채로 다른 곳에서 저장이 날아와도 입력 중이던 값을 덮어쓰지 않는다.
+         화면은 오직 '내가 저장 버튼을 눌렀을 때의 field_rules_saved' 에서만 새로 그린다. */
+      if (!adminOpen()) renderFieldAdmin();
       renderFieldShop();
       if (S.meta) S.meta.field = S.field;
       break;
@@ -968,6 +972,8 @@ function onMsg(m) {
     case 'dog_state':
       if (!m.id) break;
       S.dog[m.id] = { walk: !!m.walk, walkUntil: m.walkUntil || 0, follow: !!m.follow, followUntil: m.followUntil || 0, feed: !!m.feed, nick: m.nick || '' };
+      /* v22 : 목줄 쿨타임 중이면 누구든 바로 알 수 있게 */
+      if (m.cool) toast('🐕 달구가 아직 쉬는 중이에요 — ' + m.cool + '초 뒤에 다시 맬 수 있어요');
       paintDogTimer();
       break;
     case 'bot_rest':
@@ -2865,6 +2871,35 @@ $('#cfYes').addEventListener('click', () => {
 });
 $('#cfNo').addEventListener('click', () => { cfFn = null; $('#confirm').classList.add('hidden'); });
 
+/* ── v22 : 필드 설정 저장 — 끊긴 사이에 눌러도 큐에 담아 재연결 즉시 보낸다 ── */
+let pendingFieldSave = null;
+function adminOpen() {
+  const el = $('#admin');
+  return !!el && !el.classList.contains('hidden');
+}
+function fieldSave(rules) {
+  if (S.role !== 'haku') return;
+  const msg = $('#frMsg');
+  if (!(S.ws && S.ws.readyState === 1)) {
+    pendingFieldSave = rules;
+    if (msg) msg.textContent = '연결이 잠깐 끊겼어요 — 다시 연결되면 바로 저장할게요';
+    toast('📶 연결이 끊겨 있어요 — 다시 연결되면 이 설정을 자동으로 보낼게요');
+    reconnectNow();
+    return;
+  }
+  pendingFieldSave = null;
+  if (msg) msg.textContent = '저장하는 중…';
+  send({ t: 'field_rules_set', rules });
+}
+function flushPendingFieldSave() {
+  if (!pendingFieldSave) return;
+  const r = pendingFieldSave;
+  pendingFieldSave = null;
+  if (!(S.ws && S.ws.readyState === 1)) { pendingFieldSave = r; return; }
+  if (S.role !== 'haku') return;
+  send({ t: 'field_rules_set', rules: r });
+  toast('🌉 끊겼던 필드 설정을 다시 연결되자마자 저장했어요');
+}
 /* ═══════════ 하쿠 관리 : 별 수치 · 이용자 · 소환 캐릭터 ═══════════ */
 function openAdmin() {
   if (S.role !== 'haku') return;
@@ -2881,7 +2916,7 @@ let adminTab = 'stars';
 function setAdminTab(t) {
   adminTab = t;
   document.querySelectorAll('#admin .tabs button').forEach((b) => b.classList.toggle('sel', b.dataset.atab === t));
-  ['stars', 'starctl', 'rules', 'users', 'skills', 'bots', 'invites', 'tut', 'field', 'new'].forEach((k) => {
+  ['stars', 'starctl', 'room', 'users', 'skills', 'bots', 'invites', 'tut', 'field', 'new'].forEach((k) => {
     const el = $('#atab-' + k);
     if (el) el.classList.toggle('hidden', t !== k);
   });
@@ -2895,6 +2930,13 @@ function setAdminTab(t) {
   }
   if (t === 'tut') renderTutAdmin();
   if (t === 'field') { renderFieldAdmin(); send({ t: 'field_rules' }); }
+  if (t === 'room') {
+    renderFieldAdmin();
+    renderStarRules();
+    send({ t: 'star_rules' });
+    send({ t: 'field_rules' });
+  }
+  if (t === 'bots') renderFieldAdmin();
 }
 function smallBtn(txt, fn, danger) {
   const b = document.createElement('button');
@@ -5984,12 +6026,12 @@ function updateYokai(dt, now) {
     /* v21 : 화면에 그려진 자리(rx/ry)로 판정한다 — 몸이 닿았을 때는 그대로 별이 깎인다 */
     const dxm = S.me.x - y.rx, dym = S.me.y - y.ry;
     const dm = Math.hypot(dxm, dym);
-    if (S.role !== 'haku' && !invisible && now > S.outInv && !safe && dm < 39) outHit(y);
-    /* v21 : 몸이 겹치지 않게 36px 를 유지한다 (밀어내기는 판정 다음이라 맞을 때는 맞는다) */
-    if (dm < 36 && dm > 0.01) {
+    if (S.role !== 'haku' && !invisible && now > S.outInv && !safe && dm < 58) outHit(y);
+    /* v22 : 몸이 겹치지 않게 56px 를 유지한다 (밀어내기는 판정 다음이라 맞을 때는 맞는다 · 피격 58px → 밀어내기 60px) */
+    if (dm < 60 && dm > 0.01) {
       const ux = dxm / dm, uy = dym / dm;
-      y.rx = S.me.x - ux * 36;
-      y.ry = S.me.y - uy * 36;
+      y.rx = S.me.x - ux * 60;
+      y.ry = S.me.y - uy * 60;
     }
   }
   /* v20 : 필드 달구도 서버 좌표로 부드럽게 이어 그린다 (순간이동 없이 일정 속도로 따라붙는다) */
@@ -7358,7 +7400,7 @@ function drawFieldDog(now) {
   if (dogRingOn()) {
     const rg = dogRange();
     const cx = sx(S.me.rx), cy = sy(S.me.ry);
-    const rx = rg * ZOOM, ry = rg * 0.55 * ZOOM;
+    const rx = rg * ZOOM, ry = rg * 0.6 * ZOOM;
     const pulse = 0.5 + 0.5 * Math.sin(now / 900);
     g2.save();
     g2.strokeStyle = 'rgba(255,206,120,' + (0.22 + 0.14 * pulse).toFixed(3) + ')';
@@ -7593,39 +7635,77 @@ function renderFieldShop() {
 }
 
 /* ── 하쿠 [관리] → [🌉 필드] 설정 ── */
-const FIELD_INPUTS = ['roomView', 'outView', 'safeRx', 'safeRy', 'safeR', 'safeYokaiBuffer', 'starGap', 'monSpeed', 'monDetect',
-  'monDetectRx', 'monDetectRy', 'monDetectOffX', 'monDetectOffY',
-  'bossDetectRx', 'bossDetectRy', 'bossDetectOffX', 'bossDetectOffY', 'bossChargeSec', 'monCount', 'monStar', 'monShow', 'monScale', 'bossSpeed', 'bossDetect', 'bossCount', 'bossStar', 'bossShow', 'bossScale', 'trainMin', 'trainStar', 'charSpeed', 'starMax', 'starCap', 'starRespawn', 'fieldBgmVol', 'dogRange', 'dogWalkSec'];
+const FIELD_INPUTS = ['roomView', 'outView', 'safeRx', 'safeR', 'safeYokaiBuffer', 'starGap', 'monSpeed', 'monDetect',
+  'monDetectRx', 'monDetectOffX', 'monDetectOffY',
+  'bossDetectRx', 'bossDetectOffX', 'bossDetectOffY', 'bossChargeSec', 'monCount', 'monStar', 'monShow', 'monScale', 'bossSpeed', 'bossDetect', 'bossCount', 'bossStar', 'bossShow', 'bossScale', 'trainMin', 'trainStar', 'charSpeed', 'starMax', 'starCap', 'starRespawn', 'fieldBgmVol', 'dogRange', 'dogWalkSec', 'dogCoolSec'];
 const FIELD_COLOR_INPUTS = ['monEdge', 'monFill', 'bossEdge', 'bossFill'];
+/* v22 : 몬스터 종류 레지스트리 — 서버 MONSTER_KINDS 와 같은 목록. 여기 한 줄을 더하면
+   [🐾 소환] 의 '짖을 몬스터' 체크박스가 자동으로 생기고 저장·판정도 그대로 따라온다. */
+const MONSTER_KINDS = [
+  { id: 'shadow', label: '그림자 요괴', icon: '👹' },
+  { id: 'elite', label: '벼락 도깨비', icon: '⚡' }
+];
+/* v22 : 세로는 가로 × 0.6 으로 자동 — 입력칸 옆 안내 */
+const AUTO_RY = [['frSafeRx', 'frSafeRyAuto'], ['frMonDetectRx', 'frMonDetectRyAuto'], ['frBossDetectRx', 'frBossDetectRyAuto'], ['frDogRange', 'frDogRyAuto']];
 const FIELD_MAP = {
-  roomView: 'frRoomView', outView: 'frOutView', safeRx: 'frSafeRx', safeRy: 'frSafeRy', safeR: 'frSafeRx',
+  roomView: 'frRoomView', outView: 'frOutView', safeRx: 'frSafeRx', safeR: 'frSafeRx',
   safeYokaiBuffer: 'frSafeBuf', starGap: 'frStarGap',
-  monDetectRx: 'frMonDetectRx', monDetectRy: 'frMonDetectRy', monDetectOffX: 'frMonDetectOffX', monDetectOffY: 'frMonDetectOffY',
-  bossDetectRx: 'frBossDetectRx', bossDetectRy: 'frBossDetectRy', bossDetectOffX: 'frBossDetectOffX', bossDetectOffY: 'frBossDetectOffY',
+  monDetectRx: 'frMonDetectRx', monDetectOffX: 'frMonDetectOffX', monDetectOffY: 'frMonDetectOffY',
+  bossDetectRx: 'frBossDetectRx', bossDetectOffX: 'frBossDetectOffX', bossDetectOffY: 'frBossDetectOffY',
   bossChargeSec: 'frBossChargeSec',
   monSpeed: 'frMonSpeed', monDetect: 'frMonDetect', monCount: 'frMonCount', monStar: 'frMonStar', monShow: 'frMonShow', monScale: 'frMonScale',
   bossSpeed: 'frBossSpeed', bossDetect: 'frBossDetect', bossCount: 'frBossCount', bossStar: 'frBossStar', bossShow: 'frBossShow', bossScale: 'frBossScale',
   trainMin: 'frTrainMin', trainStar: 'frTrainStar', charSpeed: 'frCharSpeed', starMax: 'frStarMax', starCap: 'frStarCap', starRespawn: 'frStarRespawn',
   monEdge: 'frMonEdge', monFill: 'frMonFill', bossEdge: 'frBossEdge', bossFill: 'frBossFill', fieldBgmVol: 'frBgmVol',
-  dogRange: 'frDogRange', dogWalkSec: 'frDogWalkSec'
+  dogRange: 'frDogRange', dogWalkSec: 'frDogWalkSec', dogCoolSec: 'frDogCoolSec'
 };
 const FSKILL_ROWS = [['teleport', 'Teleport'], ['return', 'Return'], ['invis', 'Invis'], ['gale', 'Gale']];
-const FIELD_DEF18 = { roomView: 860, outView: 1160, safeRx: 410, safeRy: 410, safeR: 410, safeYokaiBuffer: 60, starGap: 120, monScale: 100, bossScale: 100,
-  monDetectRx: 520, monDetectRy: 520, monDetectOffX: 0, monDetectOffY: 0, bossDetectRx: 560, bossDetectRy: 560, bossDetectOffX: 0, bossDetectOffY: 0, bossChargeSec: 2, fieldBgmVol: 35, dogRange: 140, dogWalkSec: 120 };
+const FIELD_DEF18 = { roomView: 860, outView: 1160, safeRx: 410, safeR: 410, safeYokaiBuffer: 60, starGap: 120, monScale: 100, bossScale: 100,
+  monDetectRx: 520, monDetectOffX: 0, monDetectOffY: 0, bossDetectRx: 560, bossDetectOffX: 0, bossDetectOffY: 0, bossChargeSec: 2, fieldBgmVol: 35, dogRange: 140, dogWalkSec: 120, dogCoolSec: 60 };
+/* v22 : 세로 자동 안내 (가로 × 0.6) */
+function autoRyHints() {
+  AUTO_RY.forEach(([inId, outId]) => {
+    const out = $('#' + outId), inp = $('#' + inId);
+    if (!out) return;
+    const n = Math.max(0, Math.floor(Number(inp ? inp.value : 0) || 0));
+    out.textContent = '세로 자동 ' + Math.round(n * 0.6) + 'px';
+  });
+}
+/* v22 : [🐾 소환] 달구 카드 — 짖을 몬스터 체크박스 (레지스트리 순서대로 자동 생성) */
+function renderDogBarkKinds() {
+  const box = $('#frDogKinds');
+  if (!box) return;
+  const cur = (S.field && S.field.dogBarkKinds) || {};
+  if (box.querySelectorAll('input[data-bark]').length !== MONSTER_KINDS.length) {
+    box.innerHTML = '';
+    MONSTER_KINDS.forEach((k) => {
+      const lb = document.createElement('label');
+      lb.className = 'barkItem';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.dataset.bark = k.id;
+      lb.appendChild(cb);
+      lb.appendChild(document.createTextNode(' ' + (k.icon || '') + ' ' + k.label));
+      box.appendChild(lb);
+    });
+  }
+  box.querySelectorAll('input[data-bark]').forEach((cb) => {
+    const v = cur[cb.dataset.bark];
+    cb.checked = v === undefined ? true : !!Number(v);
+  });
+}
 function renderFieldAdmin() {
   const R = S.field;
-  if (!R) return;
+  if (!R) { autoRyHints(); renderDogBarkKinds(); return; }
   FIELD_INPUTS.forEach((k) => {
     const el = $('#' + FIELD_MAP[k]);
     if (!el || document.activeElement === el) return;
-    /* v19 : safeRx/safeRy 가 없는 예전 설정은 safeR 하나를 가로·세로에 함께 보여 준다 */
+    /* v19 : safeRx 가 없는 예전 설정은 safeR 하나를 가로에 쓴다 */
     let v = R[k];
-    if (v === undefined && (k === 'safeRx' || k === 'safeRy')) v = R.safeR;
-    /* v20 : 예전 단일 탐지 반지름만 있으면 가로·세로에 그 값을 보여 준다 */
+    if (v === undefined && k === 'safeRx') v = R.safeR;
+    /* v20 : 예전 단일 탐지 반지름만 있으면 가로에 그 값을 보여 준다 */
     if (v === undefined && k === 'monDetectRx') v = R.monDetect;
-    if (v === undefined && k === 'monDetectRy') v = R.monDetect;
     if (v === undefined && k === 'bossDetectRx') v = R.bossDetect;
-    if (v === undefined && k === 'bossDetectRy') v = R.bossDetect;
     el.value = String(v === undefined ? (FIELD_DEF18[k] === undefined ? 0 : FIELD_DEF18[k]) : v);
   });
   FIELD_COLOR_INPUTS.forEach((k) => {
@@ -7646,6 +7726,9 @@ function renderFieldAdmin() {
   });
   const msg = $('#frMsg');
   if (msg && S.fieldStats) msg.textContent = '지금 일반 ' + S.fieldStats.mon + '마리 · 정예 ' + (S.fieldStats.elite || 0) + '마리 · 필드 별 ' + S.fieldStats.live + '개';
+  autoRyHints();
+  renderDogBarkKinds();
+  renderSummonCatalog();
   fieldBgmStatus();
 }
 function collectFieldRules() {
@@ -7664,11 +7747,12 @@ function collectFieldRules() {
   };
   return {
     roomView: num('frRoomView', 860), outView: num('frOutView', 1160),
-    safeRx: num('frSafeRx', 410), safeRy: num('frSafeRy', 410), safeR: num('frSafeRx', 410), starGap: num('frStarGap', 120),
+    safeRx: num('frSafeRx', 410), starGap: num('frStarGap', 120),
     safeYokaiBuffer: num('frSafeBuf', 60),
-    monDetectRx: num('frMonDetectRx', 520), monDetectRy: num('frMonDetectRy', 520),
+    /* v22 : 세로는 보내지 않는다 — 서버가 가로 × 0.6 으로 계산한다 */
+    monDetectRx: num('frMonDetectRx', 520),
     monDetectOffX: num('frMonDetectOffX', 0), monDetectOffY: num('frMonDetectOffY', 0),
-    bossDetectRx: num('frBossDetectRx', 560), bossDetectRy: num('frBossDetectRy', 560),
+    bossDetectRx: num('frBossDetectRx', 560),
     bossDetectOffX: num('frBossDetectOffX', 0), bossDetectOffY: num('frBossDetectOffY', 0),
     /* v20 : 낙뢰 시간은 소수점 1자리까지 */
     bossChargeSec: dec1('frBossChargeSec', 2),
@@ -7681,10 +7765,19 @@ function collectFieldRules() {
     starOn: sw('frStarOn', 1),
     /* v21 : 필드 배경음 기본 볼륨(%) */
     fieldBgmVol: Math.max(0, Math.min(100, num('frBgmVol', 35))),
-    /* v21 : 달구 산책 — 목줄/탐지 반지름 · 지속 시간 · 테두리 */
+    /* v21 : 달구 산책 — 목줄/탐지 반지름 · 지속 시간 · 테두리 (v22 : 쿨타임 · 짖을 몬스터) */
     dogRange: Math.max(60, Math.min(450, num('frDogRange', 140))),
     dogWalkSec: Math.max(30, Math.min(600, num('frDogWalkSec', 120))),
+    dogCoolSec: Math.max(0, Math.min(1800, num('frDogCoolSec', 60))),
     dogRingOn: sw('frDogRingOn', 1),
+    dogBarkKinds: (function () {
+      const o = {};
+      MONSTER_KINDS.forEach((k) => {
+        const cb = document.querySelector('#frDogKinds input[data-bark="' + k.id + '"]');
+        o[k.id] = cb ? (cb.checked ? 1 : 0) : 1;
+      });
+      return o;
+    })(),
     monEdge: col('frMonEdge', '#c6ccda'), monFill: col('frMonFill', '#8fa0bd'),
     bossEdge: col('frBossEdge', '#60a0ff'), bossFill: col('frBossFill', '#6a7cff'),
     skills: {
@@ -7695,13 +7788,78 @@ function collectFieldRules() {
     }
   };
 }
-if ($('#frSaveAll')) $('#frSaveAll').addEventListener('click', () => {
-  if (S.role !== 'haku') return;
-  send({ t: 'field_rules_set', rules: collectFieldRules() });
-});
-['frSave1'].forEach((id) => {
+if ($('#frSaveAll')) $('#frSaveAll').addEventListener('click', () => fieldSave(collectFieldRules()));
+['frSave1', 'frRoomSave', 'frDogSave'].forEach((id) => {
   const b = $('#' + id);
-  if (b) b.addEventListener('click', () => { if (S.role === 'haku') send({ t: 'field_rules_set', rules: collectFieldRules() }); });
+  if (b) b.addEventListener('click', () => fieldSave(collectFieldRules()));
+});
+/* v22 : 가로를 고치면 '세로 자동 ○○px' 안내가 바로 따라온다 */
+AUTO_RY.forEach(([inId]) => {
+  const inp = $('#' + inId);
+  if (inp) inp.addEventListener('input', autoRyHints);
+});
+/* v22 : [🐾 소환] 소환물 목록 — 새 소환물은 이 배열에 한 줄만 더하면 카드가 자동으로 생긴다 */
+const SUMMON_CATALOG = [
+  { id: 'dalgu', icon: '🐶', name: '달구', desc: '목줄로 따라다니며 가까운 요괴에게 짖어 쫓아요', panel: '#summon-dalgu' },
+  { id: 'gona', icon: '🌫️', name: '가오나시', desc: '터치하면 5분마다 별 1개를 뿌려요', panel: '' },
+  { id: 'soot', icon: '🐾', name: '먼지 친구', desc: '다실을 부지런히 돌아다녀요', panel: '' }
+];
+function summonSummary(id) {
+  const f = S.field || {};
+  if (id === 'dalgu') {
+    const rx = Number(f.dogRange) || 140;
+    const on = MONSTER_KINDS.filter((k) => {
+      const v = (f.dogBarkKinds || {})[k.id];
+      return v === undefined ? true : !!Number(v);
+    }).map((k) => k.label).join(', ') || '없음';
+    return [
+      ' 목줄·탐지 가로 ' + rx + 'px (세로 자동 ' + Math.round(rx * 0.6) + 'px)',
+      ' 지속 ' + (Number(f.dogWalkSec) || 120) + '초 · 쿨타임 ' + (f.dogCoolSec === undefined ? 60 : f.dogCoolSec) + '초',
+      ' 짖는 대상 ' + on
+    ];
+  }
+  return [];
+}
+function renderSummonCatalog() {
+  const box = $('#summonCatalog');
+  if (!box) return;
+  box.innerHTML = '';
+  SUMMON_CATALOG.forEach((s) => {
+    const card = document.createElement('div');
+    card.className = 'li';
+    const nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.textContent = s.icon + ' ' + s.name;
+    const tm = document.createElement('span');
+    tm.className = 'tm';
+    tm.style.whiteSpace = 'pre-line';
+    tm.style.textAlign = 'left';
+    tm.style.flex = '1';
+    tm.textContent = s.desc + (summonSummary(s.id).join(''));
+    card.appendChild(nm);
+    card.appendChild(tm);
+    if (s.panel) {
+      const go = document.createElement('button');
+      go.textContent = '능력 세팅';
+      go.addEventListener('click', () => {
+        const p = $(s.panel);
+        if (!p) return;
+        p.classList.remove('fold');
+        try { p.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+      });
+      card.appendChild(go);
+    }
+    box.appendChild(card);
+  });
+}
+/* v22 : 다실 BGM 버튼 · 필드 🎵 [기본값으로 되돌리기] */
+if ($('#roomBgmUp')) $('#roomBgmUp').addEventListener('click', () => $('#bgmFile').click());
+if ($('#fieldVolReset')) $('#fieldVolReset').addEventListener('click', () => {
+  S.fieldVolPct = null;
+  try { localStorage.removeItem('somi.fieldVol'); } catch (e) {}
+  paintFieldVol();
+  if (S.scene === 'out' && BGM.audio) BGM.fadeTo(fieldVolGain(), 160);
+  toast('🎵 필드 배경음을 기본값(' + Math.round(fieldBgmDefaultPct()) + '%)으로 되돌렸어요');
 });
 /* v18 : 필드 별 뿌리기 · 비우기 */
 if ($('#frStarRain')) $('#frStarRain').addEventListener('click', () => {
@@ -7733,17 +7891,18 @@ function fieldBgmStatusPaint() {
   if (S.scene === 'out' && BGM.audio) BGM.fadeTo(fieldVolGain(), 160);
 }
 if ($('#fieldBgmUp')) $('#fieldBgmUp').addEventListener('click', () => $('#fieldBgmFile').click());
-/* v21 : [🌉 필드] 8개 카테고리 접기/펼치기 — 제목을 누르면 그 칸만 열린다 (input id·저장 로직 그대로) */
+/* v21 : 카테고리 접기/펼치기 — 제목을 누르면 그 칸만 열린다 (v22 : 다실·필드·소환 탭 모두) */
 (function initFieldAccordion() {
-  const tab = document.querySelector('#atab-field');
-  if (!tab) return;
-  const boxes = [...tab.querySelectorAll('.adminBox')].filter((b) => b.querySelector('h4.acc'));
-  boxes.forEach((box, i) => {
-    const h = box.querySelector('h4.acc');
-    /* 처음에는 첫 칸만 펼쳐 두고 나머지는 접어 둔다 (긴 스크롤 없이 항목을 바로 찾게) */
-    box.classList.toggle('fold', i !== 0);
-    h.addEventListener('click', () => {
-      box.classList.toggle('fold');
+  const tabs = [...document.querySelectorAll('#admin [id^="atab-"]')].filter((el) => el.querySelector('h4.acc'));
+  tabs.forEach((tab) => {
+    const boxes = [...tab.querySelectorAll('.adminBox')].filter((b) => b.querySelector('h4.acc'));
+    boxes.forEach((box, i) => {
+      const h = box.querySelector('h4.acc');
+      /* 처음에는 첫 칸만 펼쳐 두고 나머지는 접어 둔다 (긴 스크롤 없이 항목을 바로 찾게) */
+      box.classList.toggle('fold', i !== 0);
+      h.addEventListener('click', () => {
+        box.classList.toggle('fold');
+      });
     });
   });
 })();

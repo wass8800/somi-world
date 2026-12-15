@@ -108,7 +108,11 @@ function applySafeGeom(rx, ry) {
   OUT_SAFE.cy = Math.round(OUT_DOOR.y + OUT_DOOR.h + SAFE_EDGE - Y);
 }
 applySafeGeom(410, 410);
-const OUT_BOSS = { x: 3560, y: 1800 };             /* 중간 보스 자리 */
+const OUT_BOSS = { x: 3560, y: 1800 };             /* 옛 중간 보스 자리 (정예가 고르게 퍼진 뒤로는 '기본 자리'로만 쓴다) */
+/* v22 : 필드 테마 구역 — src/field-themes.json 을 build.py 가 map.js 와 '똑같은 값'으로 넣는다.
+   여기 solids 하나가 곧 화면의 충돌·별 생성 제외·요괴 이동 제외와 100% 같은 목록이다. */
+const THEMES = __THEME_JSON__;
+const THEME_SOLIDS = (THEMES && Array.isArray(THEMES.solids)) ? THEMES.solids : [];
 const OUT_ENTRY = { x: 2320, y: 2280 };            /* 바깥으로 나왔을 때 서는 자리 (다실 입구 문 앞) */
 /* 바깥에서 걸을 수 없는 자리 — 클라이언트 map.js 의 buildOutside solids 와 같은 값 */
 const OUT_SOLIDS = (() => {
@@ -127,9 +131,11 @@ const OUT_SOLIDS = (() => {
   a.push({ x: 0, y: OUT_RIVER.y0, w: OUT_BRIDGE.x0, h: OUT_RIVER.y1 - OUT_RIVER.y0 });
   a.push({ x: OUT_BRIDGE.x1, y: OUT_RIVER.y0, w: 4640 - OUT_BRIDGE.x1, h: OUT_RIVER.y1 - OUT_RIVER.y0 });
   /* 노점 */
-  for (const [sx, sy] of [[440, 1980], [1420, 2070], [3640, 1960], [4300, 2080], [3080, 2410], [900, 2400]]) {
+  for (const [sx, sy] of [[440, 1980], [1420, 2070], [3120, 1720], [2000, 2340], [3080, 2410], [900, 2400]]) {
     a.push({ x: sx - 108, y: sy - 104, w: 216, h: 36 });
   }
+  /* v22 : 테마 구역 장애물 (돌담·대나무·도리이 기둥·고목·연못 물영역·바위) — 다리 위는 비어 있다 */
+  for (const s of THEME_SOLIDS) a.push({ x: s.x, y: s.y, w: s.w, h: s.h });
   /* 돌초롱 */
   for (const [sx, sy] of [[1700, 1800], [3000, 1800], [1620, 2340], [3080, 2340], [1180, 1800], [3460, 2280]]) {
     a.push({ x: sx - 24, y: sy - 116, w: 48, h: 52 });
@@ -140,6 +146,12 @@ const OUT_SOLIDS = (() => {
 })();
 /* 바깥 별 · 몬스터 기본값 (하쿠가 [관리] → [🌉 필드] 에서 바꾼다) */
 const OUT_RULES = { gate: 3, dailyCap: 20, normal: 18, gold: 2, max: 20, respawnMs: 15000 };
+/* v22 : 몬스터 종류 레지스트리 — 새 몬스터를 여기 한 줄 더하면
+   [🐾 소환] 의 '짖을 몬스터' 체크박스와 서버 짖기 판정이 자동으로 따라온다. */
+const MONSTER_KINDS = [
+  { id: 'shadow', label: '그림자 요괴', icon: '👹', kinds: ['mon'] },
+  { id: 'elite', label: '벼락 도깨비', icon: '⚡', kinds: ['elite', 'boss'] }
+];
 const FIELD_DEFAULT = {
   monSpeed: 42, monDetect: 520, monShow: 1, monCount: 6, monStar: 1, monScale: 100,
   bossSpeed: 30, bossDetect: 560, bossCount: 2, bossStar: 2, bossShow: 1, bossScale: 100,
@@ -154,6 +166,8 @@ const FIELD_DEFAULT = {
   fieldBgmVol: 35,
   /* v21 : 달구 산책 — 목줄 최대 길이 = 탐지 반지름(px) · 점선 테두리 · 목줄 지속(초) */
   dogRange: 140, dogRingOn: 1, dogWalkSec: 120,
+  /* v22 : 목줄 쿨타임(초) · 짖을 수 있는 몬스터 종류 (레지스트리 MONSTER_KINDS 순서) */
+  dogCoolSec: 60, dogBarkKinds: { shadow: 1, elite: 1 },
   /* v18 : 다실·필드 가로 시야(px) · 안전지대 반지름 · 안전지대 밖 별 최소 거리 */
   roomView: 860, outView: 1160, safeR: 410, safeRx: 170, safeRy: 170, starGap: 120,
   /* v20 : 안전지대 둘레로 요괴가 들어오지 못하는 여백(px) */
@@ -179,7 +193,7 @@ const FIELD_BOUNDS = {
   safeRx: [40, 1200], safeRy: [40, 1200], safeYokaiBuffer: [0, 600],
   bossChargeSec: [0.5, 10],
   fieldBgmVol: [0, 100],
-  dogRange: [60, 450], dogRingOn: [0, 1], dogWalkSec: [30, 600]
+  dogRange: [60, 450], dogRingOn: [0, 1], dogWalkSec: [30, 600], dogCoolSec: [0, 1800]
 };
 /* v18 : 색 설정 키 (hex 검사) */
 const FIELD_COLORS = { monEdge: 1, monFill: 1, bossEdge: 1, bossFill: 1 };
@@ -190,8 +204,13 @@ const dec1 = (v, d, lo, hi) => {
   return Math.max(lo, Math.min(hi, n));
 };
 /* v20 : 달구 목줄 — v21 부터 최대 길이·탐지 반지름은 [🌉 필드] 설정(fieldRules().dogRange)에서 온다 */
+/* v22 : 모든 원/타원 범위는 가로(px)만 정한다 — 세로는 250:150 = 1:0.6 으로 자동 */
+const ELL = 0.6;
+const ellRy = (rx) => Math.max(24, Math.round((Number(rx) || 0) * ELL));
 /* v21 : 요괴와 캐릭터(하쿠·이용자) 중심 사이 최소 거리(px) — 몸이 겹치지 않게 */
-const YOKAI_BODY_GAP = 36;
+const YOKAI_BODY_GAP = 56;
+/* v22 : 요괴끼리(일반·정예)도 몸이 겹쳐 통과하지 않게 유지하는 최소 거리 */
+const MON_GAP = 48;
 const FIELD_SKILL_IDS = ['teleport', 'return', 'invis', 'gale'];
 const FSKILL_NAME = { teleport: '질풍', return: '귀환', invis: '투명', gale: '축지법' };
 /* v21 : 필드 기본 배경음 (downloads/field_bgm.mp3 · build.py 가 base64 로 넣는다) */
@@ -1357,6 +1376,8 @@ export class AgitRoom {
         if (st.follow) {
           if (nowT > st.follow.until) {
             st.follow = null; st.walking = false;
+            /* v22 : 목줄이 시간이 다 돼 풀려도 쿨타임이 시작된다 */
+            st.leashCoolUntil = Date.now() + this.dogCoolMs();
             this.broadcastZone("", { t: "dog_state", id: b.id, walk: 0 });
             this.sendBot(b.id, { t: "bot_move", id: b.id, x: st.x, y: st.y, d: st.dir, w: 0 });
             continue;
@@ -1479,15 +1500,20 @@ export class AgitRoom {
       out[k] = num(base[k], D[k], lo, hi);
     }
     for (const k of Object.keys(FIELD_COLORS)) out[k] = col(base[k], D[k]);
-    /* v19 : 안전지대 가로×세로 — 예전처럼 safeR 하나만 저장되어 있으면 그 값을 가로·세로에 함께 쓴다 */
-    if (base.safeRx === undefined && base.safeRy === undefined && base.safeR !== undefined) {
-      out.safeRx = out.safeR; out.safeRy = out.safeR;
-    }
-    /* v20 : 예전 단일 탐지 반지름(monDetect·bossDetect)만 저장돼 있으면 가로·세로가 그 값을 이어받는다 */
+    /* v19 : 안전지대 가로만 저장되어 있으면 그 값을 쓰고, 세로는 v22 부터 0.6 으로 자동 */
+    if (base.safeRx === undefined && base.safeR !== undefined) out.safeRx = out.safeR;
+    /* v20 : 예전 단일 탐지 반지름(monDetect·bossDetect)만 저장돼 있으면 가로가 그 값을 이어받는다 */
     if (base.monDetectRx === undefined) out.monDetectRx = out.monDetect;
-    if (base.monDetectRy === undefined) out.monDetectRy = out.monDetect;
     if (base.bossDetectRx === undefined) out.bossDetectRx = out.bossDetect;
-    if (base.bossDetectRy === undefined) out.bossDetectRy = out.bossDetect;
+    /* v22 : 모든 원/타원 — 가로만 정하고 세로는 250:150(1:0.6) 으로 자동 (DB 에 예전 세로값이 있어도 덮어쓴다) */
+    out.safeRy = ellRy(out.safeRx);
+    out.monDetectRy = ellRy(out.monDetectRx);
+    out.bossDetectRy = ellRy(out.bossDetectRx);
+    out.dogRy = ellRy(out.dogRange);
+    /* v22 : 달구가 짖을 몬스터 종류 — 레지스트리(MONSTER_KINDS) 순서 그대로 저장·전달 */
+    out.dogBarkKinds = {};
+    const barkSrc = (base.dogBarkKinds && typeof base.dogBarkKinds === 'object') ? base.dogBarkKinds : {};
+    for (const k of MONSTER_KINDS) out.dogBarkKinds[k.id] = num(barkSrc[k.id], (D.dogBarkKinds && D.dogBarkKinds[k.id]) || 0, 0, 1);
     /* v20 : 낙뢰 차오름 시간은 소수점 1자리까지 (0.5 ~ 10.0초) */
     out.bossChargeSec = dec1(base.bossChargeSec, D.bossChargeSec, 0.5, 10);
     /* 판정·요괴 진입·별 생성이 모두 이 타원을 본다 */
@@ -1518,6 +1544,17 @@ export class AgitRoom {
     const col = (v, d) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : d);
     for (const k of Object.keys(FIELD_COLORS)) next[k] = col(src[k], R[k]);
     next.bossChargeSec = dec1(src.bossChargeSec, R.bossChargeSec, 0.5, 10);
+    /* v22 : 세로는 저장하지 않는다 — 가로에서 0.6 으로 다시 계산해 넣는다 */
+    next.safeRy = ellRy(next.safeRx);
+    next.monDetectRy = ellRy(next.monDetectRx);
+    next.bossDetectRy = ellRy(next.bossDetectRx);
+    next.dogRy = ellRy(next.dogRange);
+    next.dogBarkKinds = {};
+    const barkSrc = (src.dogBarkKinds && typeof src.dogBarkKinds === 'object') ? src.dogBarkKinds : null;
+    for (const k of MONSTER_KINDS) {
+      const d = (R.dogBarkKinds && R.dogBarkKinds[k.id]) || 0;
+      next.dogBarkKinds[k.id] = barkSrc ? num(barkSrc[k.id], d, 0, 1) : d;
+    }
     this.sql().exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('field_rules', ?)", JSON.stringify(next));
     /* 메모리 사본을 버리고, 몬스터 수·탐지 범위가 바뀌었을 수 있으니 다시 배치한다 */
     this._frCache = null;
@@ -1626,25 +1663,62 @@ export class AgitRoom {
       if (!p) p = [OUT_ENTRY.x, OUT_ENTRY.y - 200];
       this.yokai.push({ id: 'y' + i, kind: 'mon', zone: zi, x: p[0], y: p[1], tx: p[0], ty: p[1], dir: 'down', walking: false, chase: false, alert: 0, next: 0, stuck: 0, side: i % 2 ? 1 : -1, step: Math.random() * 6 });
     }
-    /* v17 : 정예 ⚡ 벼락 도깨비 — 마릿수 설정만큼 필드에 배치한다 */
+    /* v22 : 정예 ⚡ 벼락 도깨비 — 마릿수 설정만큼 '필드 전역(테마 구역별)'에 고르게 퍼뜨린다 */
     if (!Array.isArray(this.elites)) this.elites = [];
     this.elites = this.elites.filter((e) => e.kind === 'elite');
     const wantE = Math.max(0, R.bossCount);
     while (this.elites.length > wantE) this.elites.pop();
     let eid = 0;
     for (const e of this.elites) e.id = 'e' + (eid++);
-    const ring = [[0, 0], [-430, 230], [440, -190], [-270, -340], [530, 320], [190, -430]];
+    const taken = this.elites.map((e) => e.home || { x: e.x, y: e.y });
     for (let i = this.elites.length; i < wantE; i++) {
-      const off = ring[i % ring.length];
-      let hx = OUT_BOSS.x + off[0], hy = OUT_BOSS.y + off[1];
-      if (!this.fieldFree(hx, hy, 26) || this.inFieldSafe(hx, hy, this.yokaiPad(60))) { hx = OUT_BOSS.x; hy = OUT_BOSS.y; }
+      const home = this.eliteHomePick(i, taken) || this.eliteAnyHome(taken) || { x: OUT_BOSS.x, y: OUT_BOSS.y };
+      taken.push(home);
       this.elites.push({
-        id: 'e' + i, kind: 'elite', x: hx, y: hy, tx: hx, ty: hy, dir: 'down', walking: false,
-        chase: false, alert: 0, next: 0, home: { x: hx, y: hy }, step: Math.random() * 6,
+        id: 'e' + i, kind: 'elite', x: home.x, y: home.y, tx: home.x, ty: home.y, dir: 'down', walking: false,
+        chase: false, alert: 0, next: 0, home: { x: home.x, y: home.y }, step: Math.random() * 6,
         charge: 0, target: '', strikeAt: 0
       });
     }
     return this.yokai;
+  }
+  /* v22 : 정예 자리 — 테마 구역(서·동·북·남…)을 돌면서 그 안에서 '이미 놓인 정예와 가장 먼 자리'를 고른다.
+     bossCount 가 늘어도 같은 구역 안에서 서로 떨어져 서고, 한 지점에 몰리지 않는다. */
+  eliteHomePick(idx, taken) {
+    const Z = [
+      { x0: 260, x1: 1400, y0: 1580, y1: 2180 },    /* 서쪽 대나무 숲 */
+      { x0: 3400, x1: 4380, y0: 2090, y1: 2220 },   /* 동쪽 연못 남쪽 · 나무다리 건널목 */
+      { x0: 2000, x1: 2880, y0: 1556, y1: 1690 },   /* 북쪽 강변 · 붉은 신사 */
+      { x0: 620, x1: 1900, y0: 2262, y1: 2352 },    /* 남쪽 기찻길 전망 */
+      { x0: 3000, x1: 3780, y0: 1556, y1: 1686 },   /* 동북 강변 */
+      { x0: 3000, x1: 4300, y0: 2100, y1: 2360 }    /* 동남 마당 */
+    ];
+    const z = Z[((idx % Z.length) + Z.length) % Z.length];
+    const pad = this.yokaiPad(80);
+    let best = null, bestD = -1;
+    for (let k = 0; k < 48; k++) {
+      const x = z.x0 + Math.random() * (z.x1 - z.x0);
+      const y = z.y0 + Math.random() * (z.y1 - z.y0);
+      if (!this.fieldFree(x, y, 26) || this.inFieldSafe(x, y, pad)) continue;
+      let md = 1e9;
+      for (const o of taken) md = Math.min(md, Math.hypot(o.x - x, o.y - y));
+      if (md > bestD) { bestD = md; best = { x: Math.round(x), y: Math.round(y) }; }
+    }
+    return best;
+  }
+  /* 테마 구역 안에서 못 찾았을 때 — 필드 전체 후보(권역 4곳)에서 아무 데나 빈 자리 */
+  eliteAnyHome(taken) {
+    let best = null, bestD = -1;
+    for (let zi = 0; zi < 4; zi++) {
+      const spots = this.fieldZoneSpots(zi);
+      for (let k = 0; k < 40 && spots.length; k++) {
+        const c = spots[Math.floor(Math.random() * spots.length)];
+        let md = 1e9;
+        for (const o of taken) md = Math.min(md, Math.hypot(o.x - c[0], o.y - c[1]));
+        if (md > bestD) { bestD = md; best = { x: c[0], y: c[1] }; }
+      }
+    }
+    return best;
   }
   yokaiPickTarget(y) {
     if (y.kind === 'boss' || y.kind === 'elite') {
@@ -1720,7 +1794,22 @@ export class AgitRoom {
       if (target) spotted.add(target.nick);
       if (target && !y.chase) { y.chase = true; y.alert = now + 1600; }
       else if (!target && y.chase) { y.chase = false; this.yokaiPickTarget(y); }
-      if (y.chase && target) { y.tx = target.x; y.ty = target.y; }
+      if (elite && target) {
+        /* v22 : 원거리 카이팅 — 정예는 코앞붙지 않고 사거리(최소 110px ~ 탐지 반경 60%)를 지키며 서서 번개를 모은다 */
+        const keep = Math.max(110, Math.min(130, rx * 0.6));
+        const ddx = target.x - y.x, ddy = target.y - y.y;
+        const d0 = Math.hypot(ddx, ddy) || 1;
+        if (d0 < keep - 18) {
+          /* 너무 가까움 — 살짝 뒤로 물러난다 */
+          y.tx = y.x - (ddx / d0) * 70; y.ty = y.y - (ddy / d0) * 70; y.kite = 1;
+        } else if (d0 > keep + 30) {
+          /* 아직 먼 — 사거리까지 다가간다 */
+          y.tx = target.x; y.ty = target.y; y.kite = 0;
+        } else {
+          /* 사거리 안 — 멈춰 서서 차징 */
+          y.tx = y.x; y.ty = y.y; y.kite = 0;
+        }
+      } else if (y.chase && target) { y.tx = target.x; y.ty = target.y; }
       else if (elite) {
         if (now > y.next || Math.hypot(y.tx - y.x, y.ty - y.y) < 10) this.yokaiPickTarget(y);
       } else if (now > y.next || Math.hypot(y.tx - y.x, y.ty - y.y) < 10) {
@@ -1795,15 +1884,15 @@ export class AgitRoom {
     this.tickFieldDog(dt, now, humans);
     /* v20 : 안전지대 + 여백 안으로는 어떤 요괴도 들어오지 못한다 (들어왔으면 밀어낸다) */
     for (const y of all) this.yokaiPushOut(y);
-    /* 몬스터끼리 90px 간격 유지 (한 점에 뭉치지 않게) */
-    const list = this.yokai;
+    /* v22 : 요괴끼리(일반·정예 모두) 몸이 겹쳐 통과하지 않게 최소 MON_GAP(48px) 유지 */
+    const list = all;
     for (let i = 0; i < list.length; i++) {
       for (let j = i + 1; j < list.length; j++) {
         const a = list[i], b = list[j];
         const ox = b.x - a.x, oy = b.y - a.y;
         const od = Math.hypot(ox, oy) || 0.01;
-        if (od >= 90) continue;
-        const push = Math.min((90 - od) * 0.5, 120 * dt);
+        if (od >= MON_GAP) continue;
+        const push = Math.min((MON_GAP - od) * 0.5, 120 * dt);
         const ux = ox / od, uy = oy / od;
         const ax = a.x - ux * push, ay = a.y - uy * push;
         const bx = b.x + ux * push, by = b.y + uy * push;
@@ -1818,6 +1907,23 @@ export class AgitRoom {
     const v = Number(this.fieldRules().dogRange);
     return Math.max(60, Math.min(450, Number.isFinite(v) && v > 0 ? v : 140));
   }
+  /* v22 : 달구가 짖을 수 있는 몬스터인가 — MONSTER_KINDS 레지스트리 + dogBarkKinds 설정.
+     레지스트리에 새 몬스터가 추가되면 여기와 UI 체크박스가 함께 따라온다. */
+  dogBarkOn(y) {
+    if (!y) return false;
+    const set = this.fieldRules().dogBarkKinds || {};
+    const kind = y.kind === 'boss' ? 'elite' : y.kind;
+    for (const k of MONSTER_KINDS) {
+      if ((k.kinds || []).indexOf(kind) < 0) continue;
+      return !!Number(set[k.id]);
+    }
+    return false;
+  }
+  /* v22 : 목줄 쿨타임(초) — 목줄이 풀린 뒤 이만큼 쉬어야 다시 맬 수 있다 */
+  dogCoolMs() {
+    const v = Number(this.fieldRules().dogCoolSec);
+    return Math.max(0, Math.min(1800, Number.isFinite(v) ? v : 60)) * 1000;
+  }
   tickFieldDog(dt, now, humans) {
     const walkers = this._dogWalk || [];
     let w = null;
@@ -1827,6 +1933,8 @@ export class AgitRoom {
     const R = this.fieldRules();
     /* v21 : 하쿠가 정한 '달구 목줄/탐지 반지름' — 목줄 길이·탐지·짖는 거리를 모두 이 값으로 통일한다 */
     const dogR = this.dogLeashMax();
+    /* v22 : 탐지 범위는 가로(dogR) × 세로(dogR × 0.6) 타원 — 화면의 점선 타원과 같은 공식 */
+    const dogRy = Math.max(24, Math.round(dogR * ELL));
     let fd = this.fieldDog;
     if (!fd || fd.nick !== w.nick) {
       let sx = me.x - 34, sy = me.y + 26;
@@ -1834,11 +1942,15 @@ export class AgitRoom {
       fd = this.fieldDog = { id: w.id, nick: w.nick, x: sx, y: sy, dir: 'down', walking: false, barkSeq: 0, barkAt: 0, tg: '' };
     }
     fd.id = w.id;
-    /* 사람 곁 달구 탐지 반경 안에서 가장 가까운 요괴 한 마리를 노린다 */
+    /* 사람 곁 달구 탐지 타원 안에서 가장 가까운 요괴 한 마리를 노린다
+       (v22 : 하쿠가 짖기로 한 종류만 · MONSTER_KINDS 레지스트리 기준) */
     let tg = null, td = 1e9;
     for (const y of (this.yokai || []).concat(this.elites || [])) {
+      if (!this.dogBarkOn(y)) continue;
+      const ex = (y.x - me.x) / dogR, ey = (y.y - me.y) / dogRy;
+      if (ex * ex + ey * ey >= 1) continue;
       const d = Math.hypot(y.x - me.x, y.y - me.y);
-      if (d < dogR && d < td) { td = d; tg = y; }
+      if (d < td) { td = d; tg = y; }
     }
     /* 목표 : 요괴가 목줄 닿는 거리 안에 있으면 그쪽으로, 아니면 사람 곁으로 */
     let gx = me.x, gy = me.y;
@@ -2683,6 +2795,13 @@ export class AgitRoom {
       if (art === "dalgu") {
         const st = this.botLive.get(id) || {};
         if (act === "walk") {
+          /* v22 : 목줄 쿨타임 — 풀린 뒤 하쿠가 정한 초만큼 쉬어야 다시 맬 수 있다 */
+          const leftMs = Math.max(0, (Number((this.botLive.get(id) || {}).leashCoolUntil) || 0) - Date.now());
+          if (leftMs > 0) {
+            this.sendBot(id, { t: "bot_say", id, txt: "달구가 숨을 고르는 중이에요… (" + Math.ceil(leftMs / 1000) + "초 뒤에 목줄)" });
+            this.send(ws, { t: "dog_state", id, walk: 0, cool: Math.ceil(leftMs / 1000) });
+            return;
+          }
           st.follow = { nick, until: Date.now() + (Math.max(30, Math.min(600, Number(this.fieldRules().dogWalkSec) || 120))) * 1000, leash: 1 };
           this.botLive.set(id, st);
           this.sendBot(id, { t: "bot_say", id, txt: "멍멍! (목줄을 물고 따라갈게!)" });
@@ -2690,8 +2809,9 @@ export class AgitRoom {
           return;
         }
         if (act === "off") {
-          /* v20 : 목줄 해제 — 실내·필드 어디서든 바로 풀린다 */
+          /* v20 : 목줄 해제 — 실내·필드 어디서든 바로 풀린다 (v22 : 여기서부터 쿨타임 시작) */
           st.follow = null; st.walking = false;
+          st.leashCoolUntil = Date.now() + this.dogCoolMs();
           this.botLive.set(id, st);
           this.sendBot(id, { t: "bot_say", id, txt: "멍… (목줄이 풀렸다!)" });
           this.outBroadcastDog(id, { t: "dog_state", id, walk: 0, nick });

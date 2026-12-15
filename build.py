@@ -8,6 +8,12 @@ import pathlib
 root = pathlib.Path(__file__).resolve().parent
 src = root / "src"
 
+# v22 : 필드 테마 구역(src/field-themes.json)을 map.js(그리기)와 worker.js(충돌·판정)에 똑같이 넣는다
+themes = (src / "field-themes.json").read_text(encoding="utf-8").strip()
+
+def with_themes(text):
+    return text.replace("__THEME_JSON__", themes)
+
 html = (src / "index.html").read_text(encoding="utf-8")
 parts = {
     "__TUTFACE__": (src / "tutface.js").read_text(encoding="utf-8"),
@@ -15,7 +21,7 @@ parts = {
     "__V5SPR__": (src / "v5sprites.js").read_text(encoding="utf-8"),
     "__V6SPR__": (src / "v6sprites.js").read_text(encoding="utf-8"),
     "__V11SPR__": (src / "v11sprites.js").read_text(encoding="utf-8"),
-    "__MAP__": (src / "map.js").read_text(encoding="utf-8"),
+    "__MAP__": with_themes((src / "map.js").read_text(encoding="utf-8")),
     "__ART__": (src / "art.js").read_text(encoding="utf-8"),
     "__APP__": (src / "app.js").read_text(encoding="utf-8"),
 }
@@ -24,7 +30,7 @@ for key, body in parts.items():
         raise SystemExit("index.html 에 %s 자리가 없습니다" % key)
     html = html.replace(key, body)
 
-worker = (src / "worker.js").read_text(encoding="utf-8")
+worker = with_themes((src / "worker.js").read_text(encoding="utf-8"))
 if "__HTML__" not in worker:
     raise SystemExit("src/worker.js 에 __HTML__ 자리가 없습니다")
 
