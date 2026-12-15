@@ -1301,6 +1301,8 @@ function loop(t) {
   const dt = Math.min(0.05, (t - lastT) / 1000 || 0.016);
   lastT = t;
   if (S.me) update(dt, t);
+  /* v20.1 : 목줄을 맨 달구는 그린 자리도 주인 곁 110px 를 넘지 않는다 (줄 끝과 달구가 1:1) */
+  leashStep(t);
   draw(t);
   paintBuffHud();
   requestAnimationFrame(loop);
@@ -1481,7 +1483,10 @@ function updateBots(dt, now) {
     }
     const dx = b.tx - b.rx, dy = b.ty - b.ry;
     const d = Math.hypot(dx, dy);
-    const sp = b.char === 'soot' ? 54 : b.char === 'noface' ? 26 : 44;
+    /* v20.1 : 목줄을 맨 달구는 서버가 178px/s 로 끌고 가므로 화면에서도 그만큼 빨리 따라붙는다 */
+    const dgl = b.char === 'dalgu' ? S.dog[b.id] : null;
+    const leashed = !!(dgl && dgl.walk && dgl.walkUntil >= Date.now());
+    const sp = b.char === 'soot' ? 54 : b.char === 'noface' ? 26 : (leashed ? 260 : 44);
     if (d < 0.6) b.walking = false;
     else {
       const st = Math.min(sp * dt, d);
@@ -7017,16 +7022,61 @@ function paintDogTimer() {
   if (el) el.classList.add('hidden');
   paintBuffHud(true);
 }
+/* v20.1 : 목줄 길이·처짐 — 그린 자리와 줄 끝을 같은 좌표로 맞추기 위한 도우미 */
+const LEASH_MAX = 110;
+function leashLive(d) { return !!(d && d.walk && d.walkUntil >= Date.now()); }
+/* 달구를 주인 곁 LEASH_MAX 안으로 당긴다 (넘은 만큼만, 방향·걷는 모션도 함께) */
+function pullToLeash(e, who) {
+  if (!e || !who) return 0;
+  const dx = e.rx - who.rx, dy = e.ry - who.ry;
+  const dd = Math.hypot(dx, dy);
+  if (!(dd > LEASH_MAX)) return 0;
+  const k = LEASH_MAX / dd;
+  const nx = who.rx + dx * k, ny = who.ry + dy * k;
+  const moved = Math.hypot(nx - e.rx, ny - e.ry);
+  e.rx = nx; e.ry = ny;
+  /* 줄에 끌려오는 쪽(주인 쪽)을 바라본다 */
+  const tx = -dx, ty = -dy;
+  e.dir = Math.abs(tx) > Math.abs(ty) ? (tx < 0 ? 'left' : 'right') : (ty < 0 ? 'up' : 'down');
+  e.walking = true;
+  e.step = (e.step || 0) + moved;
+  return moved;
+}
+/* 매 프레임 : 실내 봇 달구 · 필드 달구 모두 주인 곁 110px 를 넘지 않게 */
+function leashStep(now) {
+  const dn = Date.now();
+  if (S.scene === 'in') {
+    for (const b of S.bots.values()) {
+      if (b.controlled) continue;
+      if ((b.char || b.art) !== 'dalgu') continue;
+      const d = S.dog[b.id];
+      if (!leashLive(d)) continue;
+      const who = (S.me && d.nick === S.me.nick) ? S.me : S.players.get(d.nick);
+      /* 주인이 필드에 나가 있으면 방 안 달구는 기다린다 (필드 달구가 따로 따라간다) */
+      if (!who || (who !== S.me && (who.zone || '') !== '')) continue;
+      if (who.sleeping) continue;
+      pullToLeash(b, who);
+    }
+  }
+  const fd = S.fieldDog;
+  if (fd && S.scene === 'out' && S.me) pullToLeash(fd, S.me);
+}
+/* 두 지점 거리에 따른 줄 처짐 — 가까우면 축 늘어지고 110px 에 가까우면 팽팽해진다 */
+function leashSag(now, dist, moving, zoom) {
+  const t = clamp((dist - 45) / 65, 0, 1);
+  const sag = (27 - 22 * t) * zoom;
+  const rhythm = moving ? Math.sin(now / 110) : 0;
+  return { sag, rhythm, wob: rhythm * 2.2 * zoom, side: rhythm * 1.6 * zoom };
+}
 /* v20 : 필드에 함께 나온 달구 — 사람과 목줄로 이어 그리고, 짖으면 '멍멍!' 말풍선 */
 function drawFieldDog(now) {
   const fd = S.fieldDog;
   if (!fd || !S.me || S.scene !== 'out') return;
-  const dx = fd.rx - S.me.rx, dy = fd.ry - S.me.ry, dd = Math.hypot(dx, dy) || 1;
-  /* 화면에서도 줄이 110px 을 넘지 않게 (서버도 같은 거리로 당겨 둔다) */
-  const rx2 = dd > 112 ? S.me.rx + dx / dd * 112 : fd.rx;
-  const ry2 = dd > 112 ? S.me.ry + dy / dd * 112 : fd.ry;
-  const x1 = sx(rx2), y1 = sy(ry2) - 14 * ZOOM;
+  /* v20.1 : 그린 자리(rx,ry)를 그대로 줄 끝으로 — 줄이 허공에 뜨지 않는다 */
+  const dd = Math.hypot(fd.rx - S.me.rx, fd.ry - S.me.ry);
+  const x1 = sx(fd.rx), y1 = sy(fd.ry) - 14 * ZOOM;
   const x2 = sx(S.me.rx), y2 = sy(S.me.ry) - 34 * ZOOM;
+  const ls = leashSag(now, dd, !!(fd.walking || S.me.walking), ZOOM);
   g2.save();
   g2.strokeStyle = 'rgba(200,150,90,.95)';
   g2.lineWidth = Math.max(1.6, 2.2 * ZOOM);
@@ -7034,16 +7084,16 @@ function drawFieldDog(now) {
   g2.lineDashOffset = -(now / 40) % 8;
   g2.beginPath();
   g2.moveTo(x1, y1);
-  g2.quadraticCurveTo((x1 + x2) / 2, Math.max(y1, y2) + 26 * ZOOM, x2, y2);
+  g2.quadraticCurveTo((x1 + x2) / 2 + ls.side, Math.max(y1, y2) + ls.sag + ls.wob, x2, y2);
   g2.stroke();
   g2.restore();
-  drawChar({ id: 'fielddog', char: 'dalgu', name: '달구', rx: rx2, ry: ry2, dir: fd.dir, walking: !!fd.walking, sleeping: false }, true, now);
+  drawChar({ id: 'fielddog', char: 'dalgu', name: '달구', rx: fd.rx, ry: fd.ry, dir: fd.dir, walking: !!fd.walking, sleeping: false }, true, now);
   /* 멍멍! 말풍선 */
   const age = now - (fd.barkT || 0);
   if (age >= 0 && age < 1500) {
     const spr = SPR['dalgu'];
     const h = (spr && spr.h ? spr.h : 86) * ZOOM;
-    const bx = sx(rx2), by = sy(ry2) - h - 16 * ZOOM;
+    const bx = sx(fd.rx), by = sy(fd.ry) - h - 16 * ZOOM;
     const a = age > 1150 ? 1 - (age - 1150) / 350 : 1;
     g2.save();
     g2.globalAlpha = Math.max(0, a);
@@ -7062,22 +7112,22 @@ function drawFieldDog(now) {
   }
 }
 
-/* 달구 산책 목줄 : 달구와 사람을 잇는 줄 (v20 : 줄이 110px 넘게 늘어나지 않게 당겨 그린다) */
+/* 달구 산책 목줄 : 달구와 사람을 잇는 줄 (v20.1 : 실제 그려진 달구 목 ↔ 주인 손을 그대로 잇는다) */
 function drawDogLeash(now) {
   if (S.scene !== 'in' || !S.me) return;
   for (const b of S.bots.values()) {
     const art = b.char || b.art;
     if (art !== 'dalgu') continue;
     const d = S.dog[b.id];
-    if (!d || !d.walk || d.walkUntil < Date.now()) continue;
+    if (!leashLive(d)) continue;
     const who = (S.me && d.nick === S.me.nick) ? S.me : S.players.get(d.nick);
     if (!who) continue;
-    /* v20 : 둘이 너무 벌어져 있으면 그린 자리만 110px 안으로 당긴다 (줄이 끝까지 늘어나지 않게) */
-    const ddx = b.rx - who.rx, ddy = b.ry - who.ry, ddl = Math.hypot(ddx, ddy) || 1;
-    const drx = ddl > 112 ? who.rx + ddx / ddl * 112 : b.rx;
-    const dry = ddl > 112 ? who.ry + ddy / ddl * 112 : b.ry;
-    const x1 = sx(drx), y1 = sy(dry) - 18 * ZOOM;
+    if (who !== S.me && (who.zone || '') !== '') continue;
+    /* v20.1 : 달구의 그린 자리(b.rx,b.ry)가 곧 줄 끝 — 당겨 두었으므로 110px 를 넘지 않는다 */
+    const dd = Math.hypot(b.rx - who.rx, b.ry - who.ry);
+    const x1 = sx(b.rx), y1 = sy(b.ry) - 18 * ZOOM;
     const x2 = sx(who.rx), y2 = sy(who.ry) - 34 * ZOOM;
+    const ls = leashSag(now, dd, !!(b.walking || who.walking), ZOOM);
     g2.save();
     g2.strokeStyle = 'rgba(200,150,90,.95)';
     g2.lineWidth = 2.2;
@@ -7085,7 +7135,7 @@ function drawDogLeash(now) {
     g2.lineDashOffset = -(now / 40) % 8;
     g2.beginPath();
     g2.moveTo(x1, y1);
-    g2.quadraticCurveTo((x1 + x2) / 2, Math.max(y1, y2) + 26, x2, y2);
+    g2.quadraticCurveTo((x1 + x2) / 2 + ls.side, Math.max(y1, y2) + ls.sag + ls.wob, x2, y2);
     g2.stroke();
     g2.setLineDash([]);
     g2.strokeStyle = 'rgba(60,34,16,.85)';
