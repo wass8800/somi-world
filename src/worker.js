@@ -28,9 +28,9 @@ const AI_CHARS = { asrarada: { name: '아스라다', desc: '하늘색 ㅁ 피클
 /* 하쿠가 다실을 돌아다니며 차례대로 알려 주는 이용 방법·규칙·팁 (순환 · 중복 없음) */
 const HAKU_TIPS = [
   '다실 바닥에 떨어지는 별을 주워서 모아 봐!',
-  '별이 3개 모이면 오른쪽 문으로 바깥 온천 거리에 언제든 나갈 수 있어!',
+  '별이 5개 모이면 오른쪽 문으로 바깥 온천 거리에 언제든 나갈 수 있어!',
   '바깥엔 무서운 그림자 요괴가 있으니 금빛 안전 구역으로 피하렴.',
-  '바깥 다리 위에 가끔 뜨는 황금 별은 무려 별 3개짜리야!',
+  '밤 거리 위에 가끔 뜨는 황금 별은 무려 별 3개짜리야!',
   '별을 모으면 [스킬]에서 가구로 방을 꾸미거나 친구를 부를 수 있어.',
   '왼쪽 별 배지를 누르면 비밀 가구까지 몇 개 남았는지 볼 수 있단다.',
   '[스킬] → [초대]에서 기차 티켓을 만들면 친구도 다실에 초대할 수 있어!',
@@ -64,6 +64,8 @@ const SKILL_ROLE = {
   haku: ['deco', 'friend', 'invite', 'ai', 'kick', 'myfriend', 'movefriend', 'stargift', 'starrain', 'star', 'skilladmin', 'admin', 'bgm'],
   '': ['myfriend', 'stargift']
 };
+/* v24 : [다실 스킬 전체 이용자 공통 적용] 이 켜져 있으면 모든 이용자에게 함께 열어 주는 다실 기본 스킬 */
+const ROOM_COMMON_SKILLS = ['deco', 'invite', 'kick', 'myfriend', 'movefriend', 'stargift'];
 /* 기본 소환 캐릭터 (별 개수 차등) */
 const DEFAULT_CHARS = [
   { id: 'soot', name: '숯검댕이', art: 'soot', cost: 3, sort: 1 },
@@ -127,15 +129,13 @@ const OUT_SOLIDS = (() => {
   for (const s of shops) a.push({ x: s.x, y: 900 - s.h + 80, w: s.w, h: s.h - 80 });
   a.push({ x: 0, y: 0, w: 4640, h: 900 });
   a.push({ x: 1240, y: 420, w: 1760, h: 480 });
-  /* 강 (다리 자리만 비운다) */
-  a.push({ x: 0, y: OUT_RIVER.y0, w: OUT_BRIDGE.x0, h: OUT_RIVER.y1 - OUT_RIVER.y0 });
-  a.push({ x: OUT_BRIDGE.x1, y: OUT_RIVER.y0, w: 4640 - OUT_BRIDGE.x1, h: OUT_RIVER.y1 - OUT_RIVER.y0 });
+  /* v24(12) : 상단 강·다리·연못 물 공간을 모두 없애 일반 땅(몬스터 출현 구역)으로 바꿨다 */
   /* 노점 */
   for (const [sx, sy] of [[440, 1980], [1420, 2070], [3120, 1720], [2000, 2340], [3080, 2410], [900, 2400]]) {
     a.push({ x: sx - 108, y: sy - 104, w: 216, h: 36 });
   }
-  /* v22 : 테마 구역 장애물 (돌담·대나무·도리이 기둥·고목·연못 물영역·바위) — 다리 위는 비어 있다 */
-  for (const s of THEME_SOLIDS) a.push({ x: s.x, y: s.y, w: s.w, h: s.h });
+  /* v22 : 테마 구역 장애물 (돌담·대나무·도리이 기둥·고목·바위) — v24 : 연못 물영역 제거, 모두 일반 땅 */
+  for (const s of THEME_SOLIDS) if (s.t !== 'pond') a.push({ x: s.x, y: s.y, w: s.w, h: s.h });
   /* 돌초롱 */
   for (const [sx, sy] of [[1700, 1800], [3000, 1800], [1620, 2340], [3080, 2340], [1180, 1800], [3460, 2280]]) {
     a.push({ x: sx - 24, y: sy - 116, w: 48, h: 52 });
@@ -146,6 +146,14 @@ const OUT_SOLIDS = (() => {
 })();
 /* 바깥 별 · 몬스터 기본값 (하쿠가 [관리] → [🌉 필드] 에서 바꾼다) */
 const OUT_RULES = { gate: 3, dailyCap: 20, normal: 18, gold: 2, max: 20, respawnMs: 15000 };
+/* v24(12) : 필드 몬스터 출현·순찰 구역 — 상단 옛 강·다리·연못 자리까지 포함해 필드 전역을 덮는다 */
+const FIELD_ZONES = [
+  { x0: 160, x1: 1720, y0: 1540, y1: 2240 },    /* 1 서쪽 대나무·돌담 */
+  { x0: 1640, x1: 2960, y0: 960, y1: 1520 },   /* 2 북서 · 옛 강 서쪽 */
+  { x0: 2960, x1: 4480, y0: 960, y1: 1520 },   /* 3 북동 · 옛 강 동쪽 */
+  { x0: 2920, x1: 4480, y0: 1540, y1: 2200 },  /* 4 동쪽 광장 (옛 연못 자리 포함) */
+  { x0: 600, x1: 4000, y0: 2080, y1: 2380 }    /* 5 남쪽 기찻길 전망 */
+];
 /* v22 : 몬스터 종류 레지스트리 — 새 몬스터를 여기 한 줄 더하면
    [🐾 소환] 의 '짖을 몬스터' 체크박스와 서버 짖기 판정이 자동으로 따라온다. */
 const MONSTER_KINDS = [
@@ -164,6 +172,10 @@ const FIELD_DEFAULT = {
   starMax: 20, starCap: 20, starRespawn: 15, starOn: 1,
   /* v21 : 필드 배경음 기본 볼륨(%) — 은은하게 35% 에서 시작한다 */
   fieldBgmVol: 35,
+  /* v24 : 축지법 — 이동 속도 배율(배) · 지속 시간(초) · 몬스터 탐지 테두리 표시 ON/OFF */
+  galeSpeed: 1.8, galeSec: 5, detectRingOn: 1,
+  /* v24 : 필드 입장 규칙 — 입장 최소 별 개수 · 입장 횟수 제한 없음(기본) · 하루 최대 · 별 0개 강제 귀환 */
+  entryMinStars: 5, entryUnlimited: 1, entryDailyMax: 5, zeroRescue: 1,
   /* v21 : 달구 산책 — 목줄 최대 길이 = 탐지 반지름(px) · 점선 테두리 · 목줄 지속(초) */
   dogRange: 140, dogRingOn: 1, dogWalkSec: 120,
   /* v22 : 목줄 쿨타임(초) · 짖을 수 있는 몬스터 종류 (레지스트리 MONSTER_KINDS 순서) */
@@ -193,8 +205,12 @@ const FIELD_BOUNDS = {
   safeRx: [40, 1200], safeRy: [40, 1200], safeYokaiBuffer: [0, 600],
   bossChargeSec: [0.5, 10],
   fieldBgmVol: [0, 100],
+  galeSec: [1, 30], detectRingOn: [0, 1],
+  entryMinStars: [0, 99], entryUnlimited: [0, 1], entryDailyMax: [1, 50], zeroRescue: [0, 1],
   dogRange: [60, 450], dogRingOn: [0, 1], dogWalkSec: [30, 600], dogCoolSec: [0, 1800]
 };
+/* v24 : 축지법 이동 속도 배율(소수점 1자리 · 1.1 ~ 5.0배) */
+const GALE_SPEED_MIN = 1.1, GALE_SPEED_MAX = 5;
 /* v18 : 색 설정 키 (hex 검사) */
 const FIELD_COLORS = { monEdge: 1, monFill: 1, bossEdge: 1, bossFill: 1 };
 /* v20 : 소수점 1자리 설정값 (낙뢰 차오름 시간) */
@@ -253,7 +269,7 @@ function fieldBgmResponse(request) {
   }
   return new Response(bytes, { headers: { ...base, "content-length": String(bytes.byteLength) } });
 }
-/* 외출 횟수 제한은 v13 에서 없어졌다 (별 3개 이상이면 언제든 재입장, 하루 무제한) */
+/* v24(13) : 필드 입장 규칙 — 입장 최소 별 개수(기본 5) · 입장 횟수 제한 없음(기본) · 별 0개 강제 귀환 */
 
 export default {
   async fetch(request, env) {
@@ -782,16 +798,17 @@ export class AgitRoom {
   }
   outSpawn(gold) {
     /* v18 : 안전지대(결계) 밖 최소 거리(starGap) 안에는 별을 만들지 않는다 */
+    /* v24(12) : 상단 물 공간이 사라져 — 별도 필드 전체(상단 새 구역 포함)에 깔린다 */
     const R = this.fieldRules();
     const gap = Math.max(0, R.starGap || 0);
     let x = 0, y = 0, ok = false;
     for (let i = 0; i < 60 && !ok; i++) {
       if (gold) {
-        x = OUT_BRIDGE.x0 + 60 + Math.random() * (OUT_BRIDGE.x1 - OUT_BRIDGE.x0 - 120);
-        y = OUT_RIVER.y0 + 90 + Math.random() * (OUT_RIVER.y1 - OUT_RIVER.y0 - 180);
+        x = 140 + Math.random() * (OUT.maxX - OUT.minX - 140);
+        y = OUT_RIVER.y0 + 100 + Math.random() * (OUT_RIVER.y1 - OUT_RIVER.y0 - 180);
       } else {
-        x = 140 + Math.random() * 4360;
-        y = OUT_RIVER.y1 + 80 + Math.random() * 820;
+        x = 140 + Math.random() * (OUT.maxX - OUT.minX - 140);
+        y = OUT_RIVER.y0 + 100 + Math.random() * (OUT.maxY - OUT_RIVER.y0 - 180);
       }
       ok = this.fieldFree(x, y, 12) && !this.inFieldSafe(x, y, gap);
     }
@@ -863,7 +880,9 @@ export class AgitRoom {
     this.hitAt.set(nick, nowH);
     const n = Math.max(1, Math.min(9, Number(dmg) || 1));
     const stars = Math.max(0, (cur.stars || 0) - n);
-    if (stars <= 0) {
+    const R = this.fieldRules();
+    /* v24 : 별 0개가 되면 강제 귀환(하쿠가 구해줌) — 하쿠가 [필드] 설정에서 끌 수 있다 */
+    if (stars <= 0 && Number(R.zeroRescue)) {
       this.sql().exec("UPDATE players SET stars = ?, zone = '', out_ban = 0 WHERE nick = ?", stars, nick);
       this.outDel(nick);
       this.zoneAnnounce(nick, "", null);
@@ -996,9 +1015,27 @@ export class AgitRoom {
       .sort((a, b) => a.sort - b.sort);
   }
 
+  /* v24 : 다실(기본) 스킬 전체 이용자 공통 적용 — world_meta('room_skill_common') */
+  roomSkillCommon() {
+    if (this._rsc !== undefined) return this._rsc;
+    let v = 0;
+    try {
+      const row = this.sql().exec("SELECT v FROM world_meta WHERE k = 'room_skill_common'").toArray()[0];
+      v = row && String(row.v) === '1' ? 1 : 0;
+    } catch (e) { v = 0; }
+    this._rsc = v;
+    return v;
+  }
+  roomSkillCommonSet(on) {
+    this._rsc = on ? 1 : 0;
+    try { this.sql().exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('room_skill_common', ?)", this._rsc ? '1' : '0'); } catch (e) {}
+    return this._rsc;
+  }
   skillOn(nick, role, sid) {
     const row = this.sql().exec("SELECT onoff FROM user_skills WHERE nick = ? AND skill = ?", nick, sid).toArray()[0];
     if (row) return row.onoff ? 1 : 0;
+    /* v24 : 공통 적용이 켜져 있으면 이용자별 설정이 없는 다실 기본 스킬을 모두에게 열어 준다 */
+    if (role !== "ai" && this.roomSkillCommon() && ROOM_COMMON_SKILLS.includes(sid)) return 1;
     const base = SKILL_ROLE[role] || SKILL_ROLE[""];
     if (base.includes(sid)) return 1;
     const isCustom = !!this.sql().exec("SELECT id FROM skills WHERE id = ?", sid).toArray()[0];
@@ -1016,6 +1053,7 @@ export class AgitRoom {
     const users = this.sql().exec("SELECT nick, COALESCE(role,'') AS role FROM players ORDER BY role DESC, nick ASC").toArray();
     const skills = this.skillsAll();
     return {
+      common: this.roomSkillCommon(),
       skills,
       users: users.map((u) => ({ nick: u.nick, role: u.role, on: skills.reduce((o, s) => { o[s.id] = this.skillOn(u.nick, u.role, s.id); return o; }, {}) }))
     };
@@ -1182,8 +1220,8 @@ export class AgitRoom {
       outBan: 0,
       outGain: row ? row.out_gain : 0,
       outDay: row ? row.out_day : "",
-      outTrips: 0,
-      outTripMax: 0,
+      outTrips: row ? (row.out_trip_day === this.kstDay(Date.now()) ? (row.out_trips || 0) : 0) : 0,
+      outTripMax: Number(this.fieldRules().entryUnlimited) ? 0 : this.fieldRules().entryDailyMax,
       players: this.roster(),
       bots: this.botListFor(a),
       chat: this.recentChat(this.zoneOfNick(nick)),
@@ -1239,6 +1277,51 @@ export class AgitRoom {
     }
     const sp = SPAWN[Math.floor(Math.random() * SPAWN.length)];
     return { x: sp[0], y: sp[1] };
+  }
+
+  /* v24 : 지킴이 봇(하쿠 NPC)이 서 있는 자리 — 하쿠 로그인·입장 시 이 좌표 그대로 입장한다 */
+  hakuNpcSpot(sql) {
+    let r = null;
+    try { r = (sql || this.sql()).exec("SELECT x, y, dir FROM bots WHERE id = 'haku'").toArray()[0]; } catch (e) { r = null; }
+    const x = r && Number.isFinite(Number(r.x)) ? Number(r.x) : 860;
+    const y = r && Number.isFinite(Number(r.y)) ? Number(r.y) : 700;
+    return { x, y, dir: (r && r.dir) || 'down' };
+  }
+  /* v24 : 다실 입장 자리 — 다른 접속자·NPC·가구와 겹치지 않는 빈 좌표를 찾는다.
+     prefer(지난 자리) 가 비어 있으면 그대로, 막혔으면 그 둘레 → SPAWN → 방 안 빈 곳 순으로 찾는다. */
+  findEntrySpot(sql, prefer, exceptNick) {
+    const furn = this.furnList();
+    const crowd = [];
+    try {
+      for (const r of sql.exec("SELECT x, y FROM players WHERE COALESCE(away,0) = 0 AND nick <> ?", exceptNick || "").toArray()) crowd.push({ x: Number(r.x) || 0, y: Number(r.y) || 0 });
+      for (const r of sql.exec("SELECT x, y FROM bots WHERE COALESCE(mode,'') <> 'test'").toArray()) crowd.push({ x: Number(r.x) || 0, y: Number(r.y) || 0 });
+    } catch (e) {}
+    const gap = 44;
+    const ok = (x, y) => this.freeSpot(x, y, furn) && !crowd.some((o) => Math.hypot(o.x - x, o.y - y) < gap);
+    if (prefer && Number.isFinite(Number(prefer.x)) && Number.isFinite(Number(prefer.y))) {
+      const px = Number(prefer.x), py = Number(prefer.y);
+      if (ok(px, py)) return { x: Math.round(px), y: Math.round(py) };
+      for (let rad = 44; rad <= 240; rad += 22) {
+        for (let k = 0; k < 12; k++) {
+          const a = (k / 12) * Math.PI * 2 + rad * 0.13;
+          const x = Math.max(WORLD.minX + 20, Math.min(WORLD.maxX - 20, px + Math.cos(a) * rad));
+          const y = Math.max(WORLD.minY + 20, Math.min(WORLD.maxY - 16, py + Math.sin(a) * rad * 0.8));
+          if (ok(x, y)) return { x: Math.round(x), y: Math.round(y) };
+        }
+      }
+    }
+    const cand = SPAWN.map((sp) => {
+      let mg = 9999;
+      for (const o of crowd) mg = Math.min(mg, Math.hypot(o.x - sp[0], o.y - sp[1]));
+      return { x: sp[0], y: sp[1], mg };
+    }).sort((a, b) => b.mg - a.mg);
+    for (const c of cand) if (ok(c.x, c.y)) return { x: c.x, y: c.y };
+    for (let i = 0; i < 120; i++) {
+      const x = WORLD.minX + 30 + Math.random() * (WORLD.maxX - WORLD.minX - 60);
+      const y = WORLD.minY + 30 + Math.random() * (WORLD.maxY - WORLD.minY - 50);
+      if (ok(x, y)) return { x: Math.round(x), y: Math.round(y) };
+    }
+    return { x: cand[0].x, y: cand[0].y };
   }
 
   /* ── 봇 : 방 전체를 넓게 돌아다니고, 가까이 왔다가 멈춘다 ──
@@ -1520,7 +1603,8 @@ export class AgitRoom {
     const sk = base.skills && typeof base.skills === 'object' ? base.skills : {};
     const one = (id, d) => {
       const o = sk[id] && typeof sk[id] === 'object' ? sk[id] : {};
-      return { price: num(o.price, d.price, 0, 99), count: num(o.count, d.count, 1, 99), show: num(o.show, d.show === undefined ? 1 : d.show, 0, 1) };
+      /* v24 : 필드스킬은 무조건 1회 사용으로 고정 (예전 count 값은 무시) */
+      return { price: num(o.price, d.price, 0, 99), count: 1, show: num(o.show, d.show === undefined ? 1 : d.show, 0, 1) };
     };
     const col = (v, d) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : d);
     const out = { skills: {
@@ -1550,6 +1634,8 @@ export class AgitRoom {
     for (const k of MONSTER_KINDS) out.dogBarkKinds[k.id] = num(barkSrc[k.id], (D.dogBarkKinds && D.dogBarkKinds[k.id]) || 0, 0, 1);
     /* v20 : 낙뢰 차오름 시간은 소수점 1자리까지 (0.5 ~ 10.0초) */
     out.bossChargeSec = dec1(base.bossChargeSec, D.bossChargeSec, 0.5, 10);
+    /* v24 : 축지법 속도 배율은 소수점 1자리까지 (1.1 ~ 5.0배) */
+    out.galeSpeed = dec1(base.galeSpeed, D.galeSpeed, GALE_SPEED_MIN, GALE_SPEED_MAX);
     /* 판정·요괴 진입·별 생성이 모두 이 타원을 본다 */
     applySafeGeom(out.safeRx, out.safeRy);
     this._frCache = out;
@@ -1572,12 +1658,14 @@ export class AgitRoom {
     const one = (id) => {
       const o = sk[id] && typeof sk[id] === 'object' ? sk[id] : {};
       const d = R.skills[id] || { price: 0, count: 1, show: 1 };
-      return { price: num(o.price, d.price, 0, 99), count: num(o.count, d.count, 1, 99), show: num(o.show, d.show === undefined ? 1 : d.show, 0, 1) };
+      /* v24 : 필드스킬은 무조건 1회 사용으로 고정 */
+      return { price: num(o.price, d.price, 0, 99), count: 1, show: num(o.show, d.show === undefined ? 1 : d.show, 0, 1) };
     };
     next.skills = { teleport: one('teleport'), return: one('return'), invis: one('invis'), gale: one('gale') };
     const col = (v, d) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : d);
     for (const k of Object.keys(FIELD_COLORS)) next[k] = col(src[k], R[k]);
     next.bossChargeSec = dec1(src.bossChargeSec, R.bossChargeSec, 0.5, 10);
+    next.galeSpeed = dec1(src.galeSpeed, R.galeSpeed, GALE_SPEED_MIN, GALE_SPEED_MAX);
     /* v22 : 세로는 저장하지 않는다 — 가로에서 0.6 으로 다시 계산해 넣는다 */
     next.safeRy = ellRy(next.safeRx);
     next.monDetectRy = ellRy(next.monDetectRx);
@@ -1655,12 +1743,8 @@ export class AgitRoom {
   fieldZoneSpots(zi) {
     if (!this._fzSpots) this._fzSpots = [];
     if (this._fzSpots[zi]) return this._fzSpots[zi];
-    const zones = [
-      { x0: 160, x1: 1720, y0: 1540, y1: 2240 },
-      { x0: 1760, x1: 2920, y0: 940, y1: 2020 },
-      { x0: 2920, x1: 4480, y0: 1540, y1: 2200 },
-      { x0: 600, x1: 4000, y0: 2060, y1: 2380 }
-    ];
+    /* v24(12) : 상단 옛 강·연못 자리까지 몬스터 출현 구역에 포함 */
+    const zones = FIELD_ZONES;
     const z = zones[((zi % zones.length) + zones.length) % zones.length];
     const arr = [];
     for (let x = z.x0; x <= z.x1; x += 64) {
@@ -1680,7 +1764,7 @@ export class AgitRoom {
     for (const y of this.yokai) y.id = 'y' + (id++);
     while (this.yokai.length > want) this.yokai.pop();
     for (let i = this.yokai.length; i < want; i++) {
-      const zi = i % 4;
+      const zi = i % FIELD_ZONES.length;
       const spots = this.fieldZoneSpots(zi);
       let p = null;
       if (spots.length) {
@@ -1721,10 +1805,11 @@ export class AgitRoom {
   eliteHomePick(idx, taken) {
     const Z = [
       { x0: 260, x1: 1400, y0: 1580, y1: 2180 },    /* 서쪽 대나무 숲 */
-      { x0: 3400, x1: 4380, y0: 2090, y1: 2220 },   /* 동쪽 연못 남쪽 · 나무다리 건널목 */
-      { x0: 2000, x1: 2880, y0: 1556, y1: 1690 },   /* 북쪽 강변 · 붉은 신사 */
+      { x0: 3000, x1: 4380, y0: 1600, y1: 2180 },   /* 동쪽 광장 (옛 연못 자리 포함) */
+      { x0: 2000, x1: 2880, y0: 1556, y1: 1690 },   /* 북쪽 붉은 신사 */
       { x0: 620, x1: 1900, y0: 2262, y1: 2352 },    /* 남쪽 기찻길 전망 */
-      { x0: 3000, x1: 3780, y0: 1556, y1: 1686 },   /* 동북 강변 */
+      { x0: 300, x1: 2100, y0: 1000, y1: 1460 },    /* 북서 몬스터 구역 (옛 강) */
+      { x0: 2200, x1: 4380, y0: 1000, y1: 1460 },   /* 북동 몬스터 구역 (옛 강) */
       { x0: 3000, x1: 4300, y0: 2100, y1: 2360 }    /* 동남 마당 */
     ];
     const z = Z[((idx % Z.length) + Z.length) % Z.length];
@@ -1743,7 +1828,7 @@ export class AgitRoom {
   /* 테마 구역 안에서 못 찾았을 때 — 필드 전체 후보(권역 4곳)에서 아무 데나 빈 자리 */
   eliteAnyHome(taken) {
     let best = null, bestD = -1;
-    for (let zi = 0; zi < 4; zi++) {
+    for (let zi = 0; zi < FIELD_ZONES.length; zi++) {
       const spots = this.fieldZoneSpots(zi);
       for (let k = 0; k < 40 && spots.length; k++) {
         const c = spots[Math.floor(Math.random() * spots.length)];
@@ -2107,11 +2192,15 @@ export class AgitRoom {
       .exec("SELECT born, taken, taken_ts, COALESCE(src,'') AS src FROM stars WHERE born > ? OR (taken = 0 AND taken_ts = 0)", now - 24 * 3600000)
       .toArray();
     for (const r of rows) {
-      if (r.born > now - 24 * 3600000) st.born.push(r.born);
-      if (r.born > st.last) st.last = r.born;
+      const field = r.src === "out" || r.src === "gold";
+      /* v24 : born·last(생성 간격·시간당 한도)는 '다실 별'만 센다 — 필드 별(oun/gold) 탓에 다실 별이 막히지 않게 */
+      if (!field) {
+        if (r.born > now - 24 * 3600000) st.born.push(r.born);
+        if (r.born > st.last) st.last = r.born;
+      }
       if (!r.taken && !r.taken_ts) {
         st.live++;
-        const k = r.src === "out" || r.src === "gold" ? "out" : "room";
+        const k = field ? "out" : "room";
         st.src[k] = (st.src[k] || 0) + 1;
         if (r.src === "gold") st.src.gold = (st.src.gold || 0) + 1;
       }
@@ -2124,13 +2213,15 @@ export class AgitRoom {
     const st = this._star;
     if (!st || st.live === null) return;   /* 아직 세지 않았으면 다음 계산 때 함께 세진다 */
     const t = ts || Date.now();
-    st.born.push(t);
-    if (st.born.length > 400) st.born.shift();
-    if (t > st.last) st.last = t;
     st.live++;
     const k = src === "out" || src === "gold" ? "out" : "room";
     st.src[k] = (st.src[k] || 0) + 1;
     if (src === "gold") st.src.gold = (st.src.gold || 0) + 1;
+    /* v24 : 필드 별 생성은 다실 별 생성 간격·한도(born·last)에 섞지 않는다 */
+    if (k !== "room") return;
+    st.born.push(t);
+    if (st.born.length > 400) st.born.shift();
+    if (t > st.last) st.last = t;
   }
   starTaken(src) {
     const st = this._star;
@@ -2163,7 +2254,7 @@ export class AgitRoom {
       for (let i = born.length - 1; i >= 0; i--) { if (born[i] > lim) c++; else break; }
       return c;
     };
-    return { now, live: st.live || 0, h1: q(3600000), h12: q(12 * 3600000), h24: born.length, last: st.last || 0 };
+    return { now, live: st.src.room || 0, total: st.live || 0, h1: q(3600000), h12: q(12 * 3600000), h24: born.length, last: st.last || 0 };
   }
 
   /* 다실 바닥에 별을 n개까지 미리 깔아 준다 (처음 들어온 이용자용 · 생성 주기와 무관) */
@@ -2253,6 +2344,7 @@ export class AgitRoom {
   spawnStar(force, src) {
     const R = this.starRules();
     const st = this.starStats();
+    /* v24 : 다실 별만 센다 (필드 별 개수·생성 시각은 다실 자동 생성을 막지 않는다) */
     if (st.live >= R.maxLive) return null;
     if (st.h1 >= R.perHour || st.h12 >= R.per12h || st.h24 >= R.per24h) return null;
     if (st.last && st.now - st.last < R.minGap) return null;
@@ -2478,33 +2570,33 @@ export class AgitRoom {
         const exists = sql.exec("SELECT nick FROM players WHERE nick = ?", nick).toArray()[0];
         if (exists) return this.send(ws, { t: "err", code: "taken" });
         const pwHash = await hashPw(nick, pw);
-        const others = sql.exec("SELECT x, y FROM players WHERE COALESCE(away,0) = 0").toArray();
-        let spot = SPAWN[0], bestGap = -1;
-        for (const sp of SPAWN) {
-          let gap = 999;
-          for (const o of others) gap = Math.min(gap, Math.hypot(o.x - sp[0], o.y - sp[1]));
-          if (gap > bestGap) { bestGap = gap; spot = sp; }
+        /* v24 : 다른 캐릭터·NPC·가구와 겹치지 않는 빈 자리에서 시작한다 */
+        let spot = this.findEntrySpot(sql, null, nick);
+        if ((prof.role || "") === "haku") {
+          /* v24 : 하쿠는 NPC 하쿠가 서 있던 좌표 그대로 입장 */
+          const hs = this.hakuNpcSpot(sql);
+          spot = { x: hs.x, y: hs.y };
         }
         const sid = crypto.randomUUID();
         sql.exec(
           "INSERT INTO players (nick, pw, prof, x, y, dir, walking, sleeping, sid, role, ts, stars, away, sleep_ts, facing) VALUES (?,?,?,?,?,?,?,?,?,?,?,0,0,0,?)",
-          nick, pwHash, profStr, spot[0], spot[1], "down", 0, 0, sid, prof.role || "", Date.now(), prof.facing
+          nick, pwHash, profStr, spot.x, spot.y, "down", 0, 0, sid, prof.role || "", Date.now(), prof.facing
         );
         if (inviteCode) sql.exec("UPDATE invites SET used = 1, used_by = ? WHERE code = ?", nick, inviteCode);
         if (wantSomi) sql.exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('isom_claimed', '1')");
         if (prof.role === "haku") {
           sql.exec("UPDATE bots SET controlled = 1 WHERE id = 'haku'");
           this.broadcastZone("", { t: "haku_ctl", on: true });
-          this.broadcastZone("", { t: "bot_move", id: "haku", x: spot[0], y: spot[1], d: "down", w: 0 });
+          this.broadcastZone("", { t: "bot_move", id: "haku", x: spot.x, y: spot.y, d: "down", w: 0 });
         }
         this.attach(ws, nick, sid, prof.role || "");
         this.seedRoomStars(3 + Math.floor(Math.random() * 3));
-        const payload = this.welcomePayload(nick, prof, spot[0], spot[1], prof.role || "", true, ws);
+        const payload = this.welcomePayload(nick, prof, spot.x, spot.y, prof.role || "", true, ws);
         payload.newUser = true;
         this.send(ws, payload);
         /* 하쿠(관리자)의 입장은 다른 사람에게 알리지 않는다 */
         if (prof.role !== "haku" && nick !== "하쿠") {
-          this.broadcastZone("", { t: "join", p: { nick, prof, x: spot[0], y: spot[1], dir: "down", sleeping: false, role: prof.role || "" } }, ws);
+          this.broadcastZone("", { t: "join", p: { nick, prof, x: spot.x, y: spot.y, dir: "down", sleeping: false, role: prof.role || "" } }, ws);
         }
         this.pushCounts();
         this.ensureAlarm();
@@ -2520,7 +2612,8 @@ export class AgitRoom {
       }
       if (!row && nickIn === "하쿠" && pw === "7706") {
         /* 하쿠는 정해진 비밀번호로 바로 들어온다 (지킴이 봇과 같은 몸) */
-        const spot = [860, 700];
+        const hs = this.hakuNpcSpot(sql);
+        const spot = [hs.x, hs.y];
         const pwHash0 = await hashPw("하쿠", "7706");
         sql.exec(
           "INSERT INTO players (nick, pw, prof, x, y, dir, walking, sleeping, sid, role, ts, stars, away, sleep_ts, facing) VALUES (?,?,?,?,?,?,?,?,?,?,?,0,0,0,'right')",
@@ -2545,6 +2638,19 @@ export class AgitRoom {
       }
       const prof = JSON.parse(row.prof);
       const role = row.role || prof.role || "";
+      /* v24 : 하쿠는 NPC 하쿠가 서 있던 좌표 그대로 입장 */
+      if (role === "haku") {
+        const hs = this.hakuNpcSpot(sql);
+        row.x = hs.x; row.y = hs.y; row.dir = hs.dir;
+        sql.exec("UPDATE players SET x = ?, y = ?, dir = ? WHERE nick = ?", hs.x, hs.y, hs.dir, nickIn);
+      } else {
+        /* v24 : 이용자 입장·재접속 — 다른 캐릭터·NPC·가구와 겹치면 빈 자리를 찾아 스폰 */
+        const es = this.findEntrySpot(sql, { x: row.x, y: row.y }, nickIn);
+        if (es.x !== row.x || es.y !== row.y) {
+          row.x = es.x; row.y = es.y;
+          sql.exec("UPDATE players SET x = ?, y = ? WHERE nick = ?", es.x, es.y, nickIn);
+        }
+      }
       /* 돌아온 이용자의 나만의 친구를 다시 불러둔다 */
       this.spawnFriend(nickIn);
       /* 하쿠는 늘 원래 하쿠 모습(흰 기모노·남색 하카마) 그대로 */
@@ -2582,6 +2688,11 @@ export class AgitRoom {
 
     const a = this.me(ws);
     if (!a) return;
+    /* v24(14) : 모바일 좀비 연결 감지용 핑 — 받으면 즉시 퐁으로 답한다 */
+    if (m.t === "ping") {
+      this.send(ws, { t: "pong", ts: Date.now() });
+      return;
+    }
     const nick = a.nick;
     const row = sql.exec("SELECT role, COALESCE(stars,0) AS stars, COALESCE(zone,'') AS zone, COALESCE(out_ban,0) AS out_ban FROM players WHERE nick = ?", nick).toArray()[0] || {};
     const role = row.role || a.role || "";
@@ -2607,22 +2718,30 @@ export class AgitRoom {
     /* ── v6 : 바깥(밤의 온천 거리) 나가기 · 돌아오기 ── */
     if (m.t === "out_enter") {
       if (role === "ai") return;
-      const cur = sql.exec("SELECT COALESCE(stars,0) AS stars, COALESCE(out_gain,0) AS gain, COALESCE(out_day,'') AS day FROM players WHERE nick = ?", nick).toArray()[0];
+      const cur = sql.exec("SELECT COALESCE(stars,0) AS stars, COALESCE(out_gain,0) AS gain, COALESCE(out_day,'') AS day, COALESCE(out_trips,0) AS trips, COALESCE(out_trip_day,'') AS trip_day FROM players WHERE nick = ?", nick).toArray()[0];
       if (!cur) return;
       const today = this.kstDay(Date.now());
       let gain = cur.day === today ? cur.gain : 0;
-      /* 별 3개 이상이면 횟수 제한 없이 언제든 나간다 (하쿠는 별 조건도 없음) */
+      let trips = cur.trip_day === today ? (cur.trips || 0) : 0;
+      const FR = this.fieldRules();
+      /* v24 : 필드 입장 규칙 — 입장 최소 별 개수(기본 5) · 입장 횟수 제한 없음(기본) · 0개 강제 귀환은 하쿠 [필드] 설정 */
       if (role !== "haku") {
-        if ((cur.stars || 0) < OUT_RULES.gate) return this.send(ws, { t: "err", code: "stars", need: OUT_RULES.gate, have: cur.stars || 0 });
+        const need = Math.max(0, Number(FR.entryMinStars) || 0);
+        if ((cur.stars || 0) < need) return this.send(ws, { t: "err", code: "stars", need, have: cur.stars || 0 });
+        if (!Number(FR.entryUnlimited)) {
+          const maxTrips = Math.max(1, Number(FR.entryDailyMax) || 1);
+          if (trips >= maxTrips) return this.send(ws, { t: "err", code: "entry_limit", max: maxTrips, trips });
+        }
       }
-      sql.exec("UPDATE players SET zone = 'out', out_gain = ?, out_day = ?, out_ban = 0, seated = '' WHERE nick = ?", gain, today, nick);
+      if (role !== "haku") trips += 1;
+      sql.exec("UPDATE players SET zone = 'out', out_gain = ?, out_day = ?, out_trips = ?, out_trip_day = ?, out_ban = 0, seated = '' WHERE nick = ?", gain, today, trips, today, nick);
       this.posLive.set(nick, { x: OUT_ENTRY.x, y: OUT_ENTRY.y, dir: "down", walking: 0, ts: Date.now() });
       this.outAdd(nick);
       this._sleepSet.delete(nick);
       const list = this.ensureOutStars();
       /* 나를 뺀 모두에게 '바깥으로 나왔다'를 알린다 — 같은 장면(zone)에 있는 사람끼리만 서로 보인다 */
       this.zoneAnnounce(nick, "out", { x: OUT_ENTRY.x, y: OUT_ENTRY.y, dir: "down" }, ws);
-      this.send(ws, { t: "out_state", zone: "out", list, stars: cur.stars || 0, ban: 0, players: this.roster(), chat: this.recentChat("out"), field: this.fieldRules(), fieldSkills: this.fieldSkillsOf(nick), x: OUT_ENTRY.x, y: OUT_ENTRY.y });
+      this.send(ws, { t: "out_state", zone: "out", list, stars: cur.stars || 0, ban: 0, players: this.roster(), chat: this.recentChat("out"), field: this.fieldRules(), fieldSkills: this.fieldSkillsOf(nick), x: OUT_ENTRY.x, y: OUT_ENTRY.y, trips, tripMax: Number(FR.entryUnlimited) ? 0 : FR.entryDailyMax });
       this.send(ws, { t: "out_stars", list });
       /* 몬스터를 미리 배치하고 지금 위치를 보낸다 (모두 같은 자리에서 본다) */
       this.ensureYokai();
@@ -2652,8 +2771,8 @@ export class AgitRoom {
       const boss = m.kind === "boss" || m.kind === "elite";
       const dmg = Math.max(1, Math.min(9, boss ? R.bossStar : R.monStar));
       const stars = Math.max(0, (cur.stars || 0) - dmg);
-      /* v16 : '3번 닿으면 강제 귀환' 삭제 — 별이 0개가 될 때만 하쿠가 구해 준다 */
-      if (stars <= 0) {
+      /* v24 : 별 0개가 되면 강제 귀환(하쿠가 구해줌) — 하쿠가 [필드] 설정에서 끌 수 있다 */
+      if (stars <= 0 && Number(R.zeroRescue)) {
         sql.exec("UPDATE players SET stars = ?, zone = '', out_ban = 0 WHERE nick = ?", stars, nick);
         this.outDel(nick);
         this.zoneAnnounce(nick, "", null, ws);
@@ -2748,7 +2867,9 @@ export class AgitRoom {
       const id = String(m.id || "");
       const R = this.fieldRules();
       if (!R.skills[id]) return this.send(ws, { t: "err", code: "form" });
-      const price = R.skills[id].price, cnt = R.skills[id].count;
+      const price = R.skills[id].price;
+      /* v24 : 필드스킬은 한 번에 무조건 1회 사용으로 고정 */
+      const cnt = 1;
       const cur = sql.exec("SELECT COALESCE(stars,0) AS stars FROM players WHERE nick = ?", nick).toArray()[0] || { stars: 0 };
       if (role !== "haku" && price > 0 && (cur.stars || 0) < price) return this.send(ws, { t: "err", code: "stars", need: price, have: cur.stars || 0 });
       if (role !== "haku" && price > 0) sql.exec("UPDATE players SET stars = COALESCE(stars,0) - ? WHERE nick = ?", price, nick);
@@ -2786,11 +2907,13 @@ export class AgitRoom {
         return;
       }
       if (id === "gale") {
-        /* v18 : 💨 질풍 — 5초 동안 이동 속도 1.8배 (이동은 화면이 계산하고 서버는 지속 시간만 정한다) */
+        /* v24 : 💨 축지법 — 하쿠가 정한 지속 시간(초) 동안 이동 속도 배율(배) (배율은 화면이 계산) */
         have[id]--; this.fieldSkillsSet(nick, have);
         if (!this.gale) this.gale = {};
-        this.gale[nick] = Date.now() + 5000;
-        this.send(ws, { t: "field_use_ok", id, until: this.gale[nick], list: have });
+        const gr = this.fieldRules();
+        const sec = Math.max(1, Math.min(30, Math.floor(Number(gr.galeSec) || 5)));
+        this.gale[nick] = Date.now() + sec * 1000;
+        this.send(ws, { t: "field_use_ok", id, until: this.gale[nick], galeSec: sec, galeSpeed: Number(gr.galeSpeed) || 1.8, list: have });
         return;
       }
       if (id === "return") {
@@ -3222,6 +3345,13 @@ export class AgitRoom {
       if (sid === "skilladmin" && target === "하쿠") return this.send(ws, { t: "err", code: "protect" });
       sql.exec("INSERT INTO user_skills (nick, skill, onoff) VALUES (?,?,?) ON CONFLICT(nick, skill) DO UPDATE SET onoff = excluded.onoff", target, sid, m.on ? 1 : 0);
       this.pushSkills();
+      return;
+    }
+    if (m.t === "skill_common_set") {
+      if (role !== "haku") return this.send(ws, { t: "err", code: "protect" });
+      const on = this.roomSkillCommonSet(m.on ? 1 : 0);
+      this.pushSkills();
+      this.send(ws, { t: "skill_common_saved", on });
       return;
     }
     if (m.t === "skill_add") {

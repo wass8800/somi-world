@@ -747,67 +747,46 @@ function buildOutside(W, H, FLOOR_Y) {
     solids.push({ x: x0, y: 420, w: x1 - x0, h: 480 });
   })();
 
-  /* ── 강 ── */
-  const water = g.createLinearGradient(0, RIVER.y0, 0, RIVER.y1);
-  water.addColorStop(0, '#12243a');
-  water.addColorStop(0.5, '#1b3348');
-  water.addColorStop(1, '#0f1c2c');
-  g.fillStyle = water;
-  g.fillRect(0, RIVER.y0, W, RIVER.y1 - RIVER.y0);
-  for (let i = 0; i < 900; i++) {
-    const x = rnd(i + 11) * W;
-    const y = RIVER.y0 + 10 + rnd(i + 23) * (RIVER.y1 - RIVER.y0 - 18);
-    const w = 10 + rnd(i + 31) * 46;
-    R(x, y, w, 1, 'rgba(150,196,232,' + (0.05 + rnd(i + 41) * 0.14).toFixed(2) + ')');
-  }
-  for (let i = 0; i < 44; i++) {
-    const x = (i * 173 + 60) % W;
-    R(x, RIVER.y0 + 40, 4, RIVER.y1 - RIVER.y0 - 80, 'rgba(255,186,110,.10)');
-    R(x + 2, RIVER.y0 + 50, 2, RIVER.y1 - RIVER.y0 - 100, 'rgba(255,214,150,.10)');
-  }
-  solids.push({ x: 0, y: RIVER.y0, w: BRIDGE.x0, h: RIVER.y1 - RIVER.y0 });
-  solids.push({ x: BRIDGE.x1, y: RIVER.y0, w: W - BRIDGE.x1, h: RIVER.y1 - RIVER.y0 });
-
-  /* ── 붉은 다리 ── */
-  (function bridge() {
-    const x0 = BRIDGE.x0, x1 = BRIDGE.x1, y0 = RIVER.y0 - 10, y1 = RIVER.y1 + 10;
-    R(x0 - 30, y1, x1 - x0 + 60, 20, 'rgba(6,10,18,.45)');
-    R(x0, y0, x1 - x0, y1 - y0, '#8a2a21');
-    R(x0, y0, x1 - x0, 16, '#b4432f');
-    R(x0, y1 - 16, x1 - x0, 16, '#5a1611');
-    for (let x = x0 + 20; x < x1 - 10; x += 52) {
-      R(x, y0 + 16, 3, y1 - y0 - 32, 'rgba(60,14,10,.35)');
-      R(x + 3, y0 + 16, 2, y1 - y0 - 32, 'rgba(214,120,90,.22)');
+  /* ── v24(12) : 상단 강·붉은 다리 제거 → 몬스터 출현 구역(흙·자갈 광장) ── */
+  (function topWild() {
+    const y0 = RIVER.y0, y1 = RIVER.y1, hh = y1 - y0;
+    const tg = g.createLinearGradient(0, y0, 0, y1);
+    tg.addColorStop(0, '#252c26');
+    tg.addColorStop(0.35, '#333d32');
+    tg.addColorStop(1, '#444a3c');
+    g.fillStyle = tg;
+    g.fillRect(0, y0, W, hh);
+    /* 흙·자갈 결 */
+    for (let i = 0; i < 900; i++) {
+      const x = rnd(i + 501) * W;
+      const y = y0 + 6 + rnd(i + 607) * (hh - 12);
+      const w = 10 + rnd(i + 31) * 34;
+      ell(x, y, w, 3 + rnd(i + 7) * 4, i % 3 ? 'rgba(96,104,82,' + (0.10 + rnd(i + 3) * 0.16).toFixed(3) + ')' : 'rgba(28,34,28,' + (0.12 + rnd(i + 5) * 0.16).toFixed(3) + ')');
     }
-    for (let y = y0 + 48; y < y1 - 24; y += 60) R(x0 + 12, y, x1 - x0 - 24, 2, 'rgba(60,14,10,.28)');
-    /* 난간 */
-    R(x0 + 12, y0 + 12, x1 - x0 - 24, 14, '#c0503c');
-    R(x0 + 12, y0 + 12, x1 - x0 - 24, 4, '#e0705a');
-    R(x0 + 12, y1 - 32, x1 - x0 - 24, 14, '#9a3427');
-    for (let x = x0 + 28; x < x1 - 20; x += 116) {
-      R(x, y0 + 12, 14, y1 - y0 - 40, '#a53a29');
-      R(x, y0 + 12, 4, y1 - y0 - 40, '#d06a52');
-      R(x - 4, y0 + 4, 22, 10, '#7a2219');
+    /* 마른 풀·이끼 숨 */
+    for (let i = 0; i < 320; i++) {
+      const x = rnd(i + 911) * W;
+      const y = y0 + 14 + rnd(i + 977) * (hh - 24);
+      if (i % 4 === 0) { R(x, y - 10, 1.6, 10, 'rgba(134,150,104,.55)'); ell(x, y - 11, 3.4, 3, 'rgba(168,176,120,.45)'); }
+      else ell(x, y, 6 + rnd(i) * 10, 2.4 + rnd(i + 2) * 2.6, 'rgba(92,124,84,.30)');
     }
-    for (let k = 0; k < 8; k++) {
-      const lx = x0 + 140 + k * 130;
-      const ly = k < 4 ? y0 + 40 : y1 - 40;
-      const halo = g.createRadialGradient(lx, ly, 3, lx, ly, 120);
-      halo.addColorStop(0, 'rgba(255,190,110,.38)');
-      halo.addColorStop(1, 'rgba(255,150,70,0)');
-      g.fillStyle = halo;
-      g.beginPath(); g.arc(lx, ly, 120, 0, 7); g.fill();
-      ell(lx, ly, 16, 22, '#f0b45a');
-      R(lx - 16, ly - 4, 32, 2, 'rgba(160,80,30,.35)');
-      R(lx - 2, ly - 28, 4, 8, '#2a1a12');
-      lanterns.push({ x: lx, y: ly, r: 16 });
+    /* 가운데 흙길 : 아래 돌길과 신사·상점 앞으로 이어진다 */
+    const cxw = (BRIDGE.x0 + BRIDGE.x1) / 2;
+    const pg = g.createLinearGradient(cxw - 300, 0, cxw + 300, 0);
+    pg.addColorStop(0, 'rgba(142,124,100,0)');
+    pg.addColorStop(0.2, 'rgba(142,124,100,.20)');
+    pg.addColorStop(0.8, 'rgba(142,124,100,.20)');
+    pg.addColorStop(1, 'rgba(142,124,100,0)');
+    g.fillStyle = pg;
+    g.fillRect(cxw - 300, y0, 600, hh);
+    for (let i = 0; i < 120; i++) {
+      const x = cxw - 250 + rnd(i + 77) * 500;
+      const y = y0 + 10 + rnd(i + 131) * (hh - 20);
+      ell(x, y, 12 + rnd(i) * 14, 5 + rnd(i + 1) * 4, 'rgba(160,146,124,.22)');
     }
-    R(x0 + 80, y0 + 80, x1 - x0 - 160, 4, 'rgba(255,214,120,.20)');
-    g.fillStyle = 'rgba(255,226,150,.55)';
-    g.font = '700 26px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
-    g.textAlign = 'center';
-    g.fillText('⚠ 황금 별은 다리 위에', (x0 + x1) / 2, y0 + 120);
-    g.textAlign = 'left';
+    /* 아래 돌길과의 경계 흙둑 */
+    R(0, y1 - 6, W, 12, 'rgba(18,16,12,.38)');
+    R(0, y1 - 8, W, 2, 'rgba(196,186,160,.12)');
   })();
 
   /* ── 아래쪽 돌길 : 큰 판석 바닥 (벽처럼 보이지 않게 밝고 넓게) ── */
@@ -925,8 +904,7 @@ function buildOutside(W, H, FLOOR_Y) {
       for (const z of zones) if (z.id === id) return z;
       return null;
     };
-    const pond = T.pond || { x0: 3360, y0: 1720, x1: 4420, y1: 2060 };
-    const bridges = Array.isArray(T.bridges) ? T.bridges : [];
+    /* v24(12) : 연못·나무다리 제거 — 동쪽은 일반 땅(광장) */
 
     /* ── 1) 바닥 결 ── */
     const bam = zoneOf('bamboo');
@@ -980,48 +958,26 @@ function buildOutside(W, H, FLOOR_Y) {
       });
     }
 
-    /* ── 2) 연못 물 · 나무다리 ── */
-    const pw = pond.x1 - pond.x0, ph = pond.y1 - pond.y0;
-    const wg = g.createLinearGradient(pond.x0, pond.y0, pond.x0, pond.y1);
-    wg.addColorStop(0, '#16304a');
-    wg.addColorStop(0.45, '#1d4a60');
-    wg.addColorStop(1, '#123044');
-    g.fillStyle = wg;
-    g.fillRect(pond.x0, pond.y0, pw, ph);
-    for (let y = pond.y0 + 8; y < pond.y1 - 4; y += 14) {
-      for (let x = pond.x0 + 8; x < pond.x1 - 20; x += 34) {
-        const a = 0.05 + rnd(x + y) * 0.18;
-        R(x + Math.sin(y * 0.3) * 6, y, 22, 1.6, 'rgba(178,220,246,' + a.toFixed(2) + ')');
+    /* ── 2) v24(12) : 동쪽 광장 — 옛 연못·나무다리 자리를 일반 땅으로 ── */
+    (function eastPlaza() {
+      const ex0 = 3340, ex1 = 4420, ey0 = 1690, ey1 = 2090;
+      const eg = g.createLinearGradient(ex0, ey0, ex0, ey1);
+      eg.addColorStop(0, 'rgba(84,80,66,.34)');
+      eg.addColorStop(0.5, 'rgba(94,88,70,.30)');
+      eg.addColorStop(1, 'rgba(72,70,58,.22)');
+      g.fillStyle = eg;
+      g.fillRect(ex0, ey0, ex1 - ex0, ey1 - ey0);
+      for (let i = 0; i < 260; i++) {
+        const x = ex0 + rnd(i * 5.2 + 13) * (ex1 - ex0);
+        const y = ey0 + 8 + rnd(i * 3.7 + 29) * (ey1 - ey0 - 16);
+        ell(x, y, 10 + rnd(i + 4) * 16, 4 + rnd(i + 9) * 4, i % 3 ? 'rgba(126,118,98,.20)' : 'rgba(90,116,82,.26)');
       }
-    }
-    ell(pond.x1 - 90, pond.y0 + 46, 54, 10, 'rgba(220,240,255,.14)');
-    for (let i = 0; i < 28; i++) {
-      const x = pond.x0 + 20 + rnd(i * 4.4) * (pw - 40);
-      const y = pond.y0 + 16 + rnd(i * 9.1) * (ph - 32);
-      let onBridge = false;
-      for (const b of bridges) if (x > b.x - 16 && x < b.x + b.w + 16) onBridge = true;
-      if (onBridge) continue;
-      ell(x, y, 9 + rnd(i) * 7, 5 + rnd(i + 1) * 4, 'rgba(94,160,110,.55)');
-      ell(x - 2, y - 1, 3, 2, 'rgba(150,210,160,.5)');
-    }
-    g.strokeStyle = 'rgba(30,44,58,.9)'; g.lineWidth = 4;
-    g.strokeRect(pond.x0, pond.y0, pw, ph);
-    R(pond.x0 - 4, pond.y0 - 6, pw + 8, 8, 'rgba(120,100,72,.85)');
-    R(pond.x0 - 4, pond.y1 - 2, pw + 8, 8, 'rgba(120,100,72,.85)');
-    bridges.forEach((b, bi) => {
-      R(b.x, b.y, b.w, b.h, '#4a2f1a');
-      for (let y = b.y + 4; y < b.y + b.h; y += 13) {
-        R(b.x + 4, y, b.w - 8, 9, bi % 2 ? '#8a5f34' : '#7d5530');
-        R(b.x + 4, y, b.w - 8, 2, '#a8783f');
+      for (let i = 0; i < 70; i++) {
+        const x = ex0 + 20 + rnd(i * 2.9 + 7) * (ex1 - ex0 - 40);
+        const y = ey0 + 16 + rnd(i * 6.1 + 3) * (ey1 - ey0 - 32);
+        ell(x, y, 3 + rnd(i) * 4, 2 + rnd(i + 1) * 2, 'rgba(170,162,142,.30)');
       }
-      for (let y = b.y + 10; y < b.y + b.h; y += 46) {
-        R(b.x - 4, y, 4, 30, '#3a2415');
-        R(b.x + b.w, y, 4, 30, '#3a2415');
-      }
-      R(b.x - 4, b.y + 2, 5, b.h - 4, '#3a2415');
-      R(b.x + b.w - 1, b.y + 2, 5, b.h - 4, '#3a2415');
-      R(b.x + 4, b.y + b.h - 8, b.w - 8, 8, 'rgba(6,10,16,.45)');
-    });
+    })();
 
     /* ── 3) 장애물 (목록 그대로 그린다 — 충돌과 그림이 어긋나지 않게) ── */
     items.forEach((s, si) => {
@@ -1134,8 +1090,8 @@ function buildOutside(W, H, FLOOR_Y) {
       }
     }
 
-    /* ── 4) 충돌 목록 : THEMES.solids 그대로 (worker.js fieldFree 와 같은 값) ── */
-    items.forEach((s) => solids.push({ x: s.x, y: s.y, w: s.w, h: s.h }));
+    /* ── 4) 충돌 목록 : THEMES.solids 그대로 (worker.js fieldFree 와 같은 값) — v24 : 물(pond) 제외 ── */
+    items.forEach((s) => { if (s.t !== 'pond') solids.push({ x: s.x, y: s.y, w: s.w, h: s.h }); });
   })();
 
   (function outDoor() {
@@ -1239,20 +1195,11 @@ function buildOutside(W, H, FLOOR_Y) {
     g.beginPath(); g.ellipse(cx, cy, rx * 0.34, ry * 0.34, 0, 0, 7); g.stroke();
   })();
 
-  /* ── 걸을 수 있는 곳 / 없는 곳 경계 ── */
+  /* ── 걸을 수 있는 곳 / 없는 곳 경계 ── v24(12) : 강가 라인 제거 ── */
   (function edges() {
-    R(0, RIVER.y0 - 10, W, 6, 'rgba(196,226,250,.75)');
-    R(0, RIVER.y0 - 4, W, 6, 'rgba(16,28,44,.75)');
-    R(0, RIVER.y1 - 4, W, 8, 'rgba(12,20,32,.8)');
-    R(0, RIVER.y1 + 4, W, 6, 'rgba(200,228,250,.5)');
-    for (let x = 0; x < W; x += 48) {
-      R(x + 8, RIVER.y0 + 6, 24, 4, 'rgba(150,196,238,.28)');
-      R(x + 8, RIVER.y1 - 12, 24, 4, 'rgba(150,196,238,.24)');
-    }
-    R(BRIDGE.x0 + 8, RIVER.y0 + 4, 4, RIVER.y1 - RIVER.y0 - 8, 'rgba(255,206,160,.55)');
-    R(BRIDGE.x1 - 12, RIVER.y0 + 4, 4, RIVER.y1 - RIVER.y0 - 8, 'rgba(255,206,160,.55)');
-    R(52, RIVER.y1 + 8, 12, H - RIVER.y1 - 60, 'rgba(0,0,0,.35)');
-    R(W - 64, RIVER.y1 + 8, 12, H - RIVER.y1 - 60, 'rgba(0,0,0,.35)');
+    R(0, RIVER.y0 - 4, W, 6, 'rgba(16,20,16,.55)');
+    R(52, RIVER.y0 + 8, 12, H - RIVER.y0 - 60, 'rgba(0,0,0,.35)');
+    R(W - 64, RIVER.y0 + 8, 12, H - RIVER.y0 - 60, 'rgba(0,0,0,.35)');
     R(0, H - 60, W, 8, 'rgba(6,6,8,.55)');
   })();
 
@@ -1325,17 +1272,10 @@ function buildOutside(W, H, FLOOR_Y) {
     /* 아래 외곽 (다실 입구 문 자리는 비워 둔다) */
     fenceH(60, DOOR.x - 60, H - 60);
     fenceH(DOOR.x + DOOR.w + 60, W - 60, H - 60);
-    /* 좌·우 외곽 */
-    fenceV(72, RIVER.y1 + 52, H - 68);
-    fenceV(W - 44, RIVER.y1 + 52, H - 68);
-    /* 강가 좌우 둑 (다리 자리는 비운다) */
-    fenceH(60, BRIDGE.x0 - 20, RIVER.y1 - 12);
-    fenceH(BRIDGE.x1 + 20, W - 60, RIVER.y1 - 12);
-    /* 다리 양옆 */
-    fenceV(BRIDGE.x0 - 4, RIVER.y0 - 24, RIVER.y1 + 28);
-    fenceV(BRIDGE.x1 + 4, RIVER.y0 - 24, RIVER.y1 + 28);
-    /* 다리 북쪽 끝 (여관 앞 막다른 곳) */
-    fenceH(BRIDGE.x0 + 12, BRIDGE.x1 - 12, RIVER.y0 - 16);
+    /* 좌·우 외곽 — v24(12) : 상단 새 땅까지 울타리 연장 */
+    fenceV(72, RIVER.y0 + 24, H - 68);
+    fenceV(W - 44, RIVER.y0 + 24, H - 68);
+    /* v24(12) : 강가 좌우 둑·다리 양옆·다리 북쪽 막다른 울타리 제거 (물·다리 없음) */
     const sgx = (BRIDGE.x0 + BRIDGE.x1) / 2;
     g.fillStyle = '#2a160c'; g.fillRect(Math.round(sgx - 130), 820, 260, 52);
     g.fillStyle = '#efd9a8'; g.fillRect(Math.round(sgx - 124), 826, 248, 40);

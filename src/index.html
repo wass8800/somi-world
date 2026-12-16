@@ -658,7 +658,7 @@
     <div id="starNotice" class="hidden">✨ 다실에 반짝이는 별이 나타났어요!</div>
     <div id="outBar" class="hidden"><span>⭐ <b id="outStars">0</b></span><span>💥 <b id="outHits">0</b></span><span id="outHint">🏮 입구 문으로 들어가요</span></div>
     <div id="zoneBadge" class="hidden">안전구역</div>
-    <div id="bossWarn" class="hidden"><b>⚠️ ⚡ 벼락 도깨비의 구역이에요</b><span>붉은 경고 원이 꽉 차기 전에 빠져나와!</span></div>
+    <div id="bossWarn" class="hidden"><b>⚠️ ⚡ 벼락 도깨비의 구역이에요</b><span>오래 감지되면 번개를 맞아요!!</span></div>
     <div id="fieldBar" class="hidden">
       <button class="fskill" data-fs="teleport" title="질풍"><i>⚡</i><b>질풍</b><u id="fsTeleport">0</u></button>
       <button class="fskill" data-fs="return" title="귀환"><i>🏮</i><b>귀환</b><u id="fsReturn">0</u></button>
@@ -954,7 +954,7 @@
 <div id="outGuide" class="modal hidden">
   <div class="paper">
     <p class="modalTitle">🌉 밤의 온천 거리</p>
-    <p class="modalSub" id="outGuideSay">밖에 나가면 별을 얻을 수 있지만 요괴를 조심해. 닿으면 별이 1개씩 깎이고, 3번 깎이면 내가 구해 줄게.</p>
+    <p class="modalSub" id="outGuideSay">밖에 나가면 별을 얻을 수 있지만 요괴를 조심해. 닿으면 별이 깎이고, 별이 0개가 되면 내가 구해 줄게.</p>
     <div class="row2" style="margin-top:0">
       <button class="btn" id="outGo">밖으로 나갈게</button>
       <button class="btn ghost" id="outStay">다실에 있을게</button>
@@ -968,7 +968,7 @@
 <div id="fieldShop" class="modal hidden">
   <div class="paper">
     <p class="modalTitle">🛒 필드스킬 상점</p>
-    <p class="modalSub">별로 필드스킬을 사서 횟수만큼 써요.<br>산 횟수는 다실에 돌아갔다 다시 나와도 그대로 남아 있어요.</p>
+    <p class="modalSub">별로 필드스킬을 한 번씩 사서 1회 사용해요.<br>산 횟수는 다실에 돌아갔다 다시 나와도 그대로 남아 있어요.</p>
     <div id="fieldShopList"></div>
     <div class="tiny" id="fieldShopMsg"></div>
     <div class="row2"><button class="btn ghost" id="fieldShopClose">닫기</button></div>
@@ -1186,6 +1186,8 @@
     </div>
     <div id="atab-skills" class="hidden">
       <p class="modalSub" style="margin-bottom:6px">이용자별 스킬을 켜고 끄고, 새 스킬은 [준비중]으로 등록해요.</p>
+      <!-- v24(9) : 다실(기본) 스킬 전체 이용자 공통 적용 -->
+      <div class="adminRow"><label>다실 스킬 전체 이용자 공통 적용<br><span class="tiny">방 꾸미기·초대·강퇴·나만의 친구·잠자는 친구 옮기기·별 선물하기</span></label><label class="swWrap"><input id="skCommon" type="checkbox"><span>ON / OFF</span></label></div>
       <div class="list" id="skillAdminList" style="max-height:34vh"></div>
       <div class="adminRow" style="margin-top:8px">
         <input id="skName" placeholder="[스킬 이름]" style="width:96px;height:30px;text-align:left;padding:0 6px">
@@ -1309,7 +1311,18 @@
     <div id="atab-field" class="hidden">
       <p class="modalSub" style="margin-bottom:6px">필드(바깥) 전용 설정 — 시야 · 안전지대 · 몬스터 · 별 · 이동 · 배경음악 · 필드스킬. 저장하면 접속 중인 모든 화면에 바로 적용돼요.</p>
 
-      <div class="adminBox open" style="margin-top:0;border-top:0;padding-top:0">
+      <div class="adminBox">
+        <h4 class="acc">🌉 필드 입장 규칙 <span class="accArrow">▼</span></h4>
+        <div class="accBody">
+        <div class="adminRow"><label>입장 시 필요한 최소 별 개수</label><input id="frEntryMinStars" type="number" min="0" max="99" value="5"></div>
+        <div class="adminRow"><label>입장 횟수 제한 없음</label><label class="swWrap"><input id="frEntryUnlimited" type="checkbox" checked><span>ON / OFF</span></label></div>
+        <div class="adminRow"><label>하루 입장 최대 횟수 (제한 켰을 때)</label><input id="frEntryDailyMax" type="number" min="1" max="50" value="5"></div>
+        <div class="adminRow"><label>별 0개가 되면 강제 귀환 (하쿠가 구해줌)</label><label class="swWrap"><input id="frZeroRescue" type="checkbox" checked><span>ON / OFF</span></label></div>
+        <p class="tiny" style="text-align:left;line-height:1.5">기본 규칙: 입장 횟수 제한 없음 · 입장 시 별 최소 5개 보유 · 별 0개가 되면 하쿠가 다실로 데려옵니다. (하쿠는 별·횟수 조건 없이 입장)</p>
+        </div>
+      </div>
+
+      <div class="adminBox">
         <h4 class="acc">👁️ 필드 시야 <span class="accArrow">▼</span></h4>
         <div class="accBody">
         <div class="adminRow"><label>필드 가로 시야</label><input id="frOutView" type="number" min="600" max="2200" step="10" value="1160"></div>
@@ -1338,6 +1351,7 @@
         <div class="adminRow"><label>마릿수 (필드에 자동 배치)</label><input id="frMonCount" type="number" min="1" max="24" value="6"></div>
         <div class="adminRow"><label>공격력 (닿으면 깎이는 별)</label><input id="frMonStar" type="number" min="1" max="10" value="1"></div>
         <div class="adminRow"><label>탐지 범위 표시 (원)</label><input id="frMonShow" type="number" min="0" max="1" value="1" style="width:40px"></div>
+        <div class="adminRow"><label>몬스터 탐지 테두리 표시 (원/타원)</label><label class="swWrap"><input id="frDetectRingOn" type="checkbox" checked><span>ON / OFF</span></label></div>
         <div class="adminRow"><label>크기 배율 (%)</label><input id="frMonScale" type="number" min="50" max="200" step="5" value="100"></div>
         <div class="adminRow"><label>탐지 테두리 색</label><input id="frMonEdge" type="color" value="#c6ccda" class="clrIn"></div>
         <div class="adminRow"><label>탐지 내부 색</label><input id="frMonFill" type="color" value="#8fa0bd" class="clrIn"></div>
@@ -1387,6 +1401,16 @@
         </div>
       </div>
 
+      <!-- v24(6) : 축지법 이동 속도·지속 시간 -->
+      <div class="adminBox">
+        <h4 class="acc">💨 축지법 <span class="accArrow">▼</span></h4>
+        <div class="accBody">
+        <div class="adminRow"><label>이동 속도 배율 (배)</label><input id="frGaleSpeed" type="number" min="1.1" max="5" step="0.1" value="1.8"></div>
+        <div class="adminRow"><label>지속 시간 (초)</label><input id="frGaleSec" type="number" min="1" max="30" value="5"></div>
+        <p class="tiny" style="text-align:left;line-height:1.5">축지법을 쓰면 이 시간(초) 동안 이 속도 배율로 빨라져요. (기본: 5초 · 1.8배)</p>
+        </div>
+      </div>
+
       <div class="adminBox">
         <h4 class="acc">🎵 필드 배경음악 <span class="accArrow">▼</span></h4>
         <div class="accBody">
@@ -1404,11 +1428,11 @@
       <div class="adminBox">
         <h4 class="acc">🛒 필드스킬 상품 <span class="accArrow">▼</span></h4>
         <div class="accBody">
-        <div class="adminRow"><label>⚡ 질풍 (순간이동)</label><input id="fsPriceTeleport" type="number" min="0" max="99" value="1"><input id="fsCountTeleport" type="number" min="1" max="99" value="3"><span class="swWrap"><input id="fsShowTeleport" type="checkbox" checked></span></div>
-        <div class="adminRow"><label>🏮 귀환</label><input id="fsPriceReturn" type="number" min="0" max="99" value="1"><input id="fsCountReturn" type="number" min="1" max="99" value="1"><span class="swWrap"><input id="fsShowReturn" type="checkbox" checked></span></div>
-        <div class="adminRow"><label>👻 투명 (5초)</label><input id="fsPriceInvis" type="number" min="0" max="99" value="2"><input id="fsCountInvis" type="number" min="1" max="99" value="1"><span class="swWrap"><input id="fsShowInvis" type="checkbox" checked></span></div>
-        <div class="adminRow"><label>💨 축지법 (5초 1.8배)</label><input id="fsPriceGale" type="number" min="0" max="99" value="2"><input id="fsCountGale" type="number" min="1" max="99" value="1"><span class="swWrap"><input id="fsShowGale" type="checkbox" checked></span></div>
-        <p class="tiny" style="text-align:left;line-height:1.5">왼쪽 칸 = 가격(별), 가운데 칸 = 한 번에 주는 횟수, 오른쪽 체크 = 상점·스킬 버튼 노출</p>
+        <div class="adminRow"><label>⚡ 질풍 (순간이동)</label><input id="fsPriceTeleport" type="number" min="0" max="99" value="1"><span class="tiny" style="flex:0 0 auto">1회 사용</span><span class="swWrap"><input id="fsShowTeleport" type="checkbox" checked></span></div>
+        <div class="adminRow"><label>🏮 귀환</label><input id="fsPriceReturn" type="number" min="0" max="99" value="1"><span class="tiny" style="flex:0 0 auto">1회 사용</span><span class="swWrap"><input id="fsShowReturn" type="checkbox" checked></span></div>
+        <div class="adminRow"><label>👻 투명 (5초)</label><input id="fsPriceInvis" type="number" min="0" max="99" value="2"><span class="tiny" style="flex:0 0 auto">1회 사용</span><span class="swWrap"><input id="fsShowInvis" type="checkbox" checked></span></div>
+        <div class="adminRow"><label>💨 축지법</label><input id="fsPriceGale" type="number" min="0" max="99" value="2"><span class="tiny" style="flex:0 0 auto">1회 사용</span><span class="swWrap"><input id="fsShowGale" type="checkbox" checked></span></div>
+        <p class="tiny" style="text-align:left;line-height:1.5">왼쪽 칸 = 가격(별), 오른쪽 체크 = 상점·스킬 버튼 노출 · 모든 필드스킬은 1회 사용으로 고정이에요.</p>
         </div>
       </div>
 
