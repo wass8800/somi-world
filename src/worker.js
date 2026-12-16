@@ -1279,8 +1279,11 @@ export class AgitRoom {
     return { x: sp[0], y: sp[1] };
   }
 
-  /* v24 : 지킴이 봇(하쿠 NPC)이 서 있는 자리 — 하쿠 로그인·입장 시 이 좌표 그대로 입장한다 */
+  /* v24 : 지킴이 봇(하쿠 NPC)이 서 있는 자리 — 하쿠 로그인·입장 시 이 좌표 그대로 입장한다.
+     NPC 봇은 메모리(botLive)에서 돌아다니므로 화면에 보이는 현재 자리를 먼저 쓰고, 없으면 DB 저장 자리를 쓴다. */
   hakuNpcSpot(sql) {
+    const st = this.botLive && this.botLive.get("haku");
+    if (st && Number.isFinite(Number(st.x)) && Number.isFinite(Number(st.y))) return { x: Number(st.x), y: Number(st.y), dir: st.dir || 'down' };
     let r = null;
     try { r = (sql || this.sql()).exec("SELECT x, y, dir FROM bots WHERE id = 'haku'").toArray()[0]; } catch (e) { r = null; }
     const x = r && Number.isFinite(Number(r.x)) ? Number(r.x) : 860;
