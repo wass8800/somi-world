@@ -3,6 +3,25 @@
 이솜이와 아빠가 함께 노는 **2D 도트 채팅월드**. 스마트폰 세로 화면(390×844) 기준.
 라이브: https://somi-world.wass8800.workers.dev
 
+## v25 (2026-12-17) — 8건 (요괴 종류별 탐지 ON/OFF · 상단 별 HUD · 필드 별 생성 안전화 · 오류제보)
+
+1. **요괴 종류별 탐지 테두리 ON/OFF** — `MONSTER_KINDS`의 `그림자 요괴`·`벼락 도깨비`를 각각 켜고 끌 수 있는 `detectRingKinds`를 `field_rules`에 저장·동기화합니다(전체 `detectRingOn`과 AND 판정).
+2. **`[순위]` 버튼 삭제** — 도구줄의 `btnRank`를 제거했습니다. 별 순위는 별 메뉴의 `⭐ 별 순위 보기`로만 엽니다.
+3. **필드 별 생성 좌표 안전화** — `fieldStarSpot()`이 `fieldFree(r=14)`로 걸을 수 있는 곳만 최대 200번 랜덤 재추첨하고, 실패하면 격자 탐색 안전 폴백으로 생성합니다.
+4. **필드 입장 팝업의 필드스킬 구매 카드** — 판매 중인 스킬·가격·보유 횟수·내 별을 한눈에 보이는 강조 카드와 큰 구매 버튼으로 재구성했습니다.
+5. **필드스킬 버튼 자체의 잔여 시간 카운트다운** — 투명(`5초`)·축지법(설정 시간)·귀환(연출 시간) 사용 중 스킬 버튼 위에 남은 초를 큰 숫자로 표시합니다.
+6. **버프 HUD 단순화** — 아이콘 + 짧은 이름 + 큰 시간 수치만 남긴 알약형으로 정리했습니다(설명은 title).
+7. **상단 중앙 별 개수 HUD** — `⭐ 숫자`만 큰 배지로 배치하고 `[순위]` 제거·화면 폭 360px에 맞춰 상단 HUD를 재배치했습니다.
+8. **전 화면 `📷 오류제보`** — 최상단 고정 버튼으로 배경 캔버스와 열린 HTML 팝업을 한 장으로 캡처(JPEG 0.72)해 `POST /api/bug-report`로 보냅니다.
+
+### 오류제보 API
+
+- `POST /api/bug-report` — 본문 JSON `{ user_id, nickname, scene, note, screenshot_data }` → `{ ok:true, id, status:"open", created_at, created_at_kst }`
+- `GET /api/bug-reports?status=open&limit=50` — 관리자 헤더 `x-admin-pin: 7706`(또는 `?key=7706`) → `{ ok:true, status, total, count, items:[{ id, user_id, nickname, scene, note, status, created_at, created_at_kst, has_screenshot, image_path }] }`
+- `GET /api/bug-reports?id=42` — 이미지 데이터(`screenshot_data`) 포함 단건 조회
+- `GET /api/bug-report-image?id=42` — JPEG 원본(관리자 인증)
+- `POST /api/bug-reports/ack` — `{ ids:[...], status:"done" }` 확인 처리(관리자 인증)
+
 ## v18 (2026-12-15) — 15건 (필드 운영 도구 · 시야/안전지대 · 연출 · 질풍)
 
 1. **필드스킬 노출 ON/OFF** — `[⚙️ 관리] → [🌉 필드]` 의 스킬 상품 표에 스킬마다 **노출 체크박스**(`skills[id].show`)를 넣었습니다. 끄면 `[✨ 스킬]` 상점 목록과 필드 우측 스킬 버튼에서 **즉시 사라지고**, 코드·보유 횟수는 그대로 남습니다(다시 켜면 그대로 보입니다).

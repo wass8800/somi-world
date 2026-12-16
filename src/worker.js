@@ -174,6 +174,8 @@ const FIELD_DEFAULT = {
   fieldBgmVol: 35,
   /* v24 : 축지법 — 이동 속도 배율(배) · 지속 시간(초) · 몬스터 탐지 테두리 표시 ON/OFF */
   galeSpeed: 1.8, galeSec: 5, detectRingOn: 1,
+  /* v25 : MONSTER_KINDS 종류별 탐지 테두리 표시 ON/OFF (전체 detectRingOn 과 함께 판정) */
+  detectRingKinds: { shadow: 1, elite: 1 },
   /* v24 : 필드 입장 규칙 — 입장 최소 별 개수 · 입장 횟수 제한 없음(기본) · 하루 최대 · 별 0개 강제 귀환 */
   entryMinStars: 5, entryUnlimited: 1, entryDailyMax: 5, zeroRescue: 1,
   /* v21 : 달구 산책 — 목줄 최대 길이 = 탐지 반지름(px) · 점선 테두리 · 목줄 지속(초) */
@@ -352,7 +354,7 @@ export class AgitRoom {
         ver = m ? m.v : 0;
       } catch (e) { ver = 0; }
     }
-    if (has && ver >= 13) return;
+    if (has && ver >= 14) return;
     sql.exec(
       "CREATE TABLE IF NOT EXISTS players (nick TEXT PRIMARY KEY, pw TEXT NOT NULL, prof TEXT NOT NULL, " +
         "x REAL DEFAULT 520, y REAL DEFAULT 760, dir TEXT DEFAULT 'down', walking INTEGER DEFAULT 0, " +
@@ -375,6 +377,8 @@ export class AgitRoom {
     sql.exec("CREATE TABLE IF NOT EXISTS user_skills (nick TEXT, skill TEXT, onoff INTEGER DEFAULT 1, PRIMARY KEY (nick, skill))");
     sql.exec("CREATE TABLE IF NOT EXISTS ai_invites (token TEXT PRIMARY KEY, ai TEXT, by TEXT, at INTEGER, day TEXT, used INTEGER DEFAULT 0, canceled INTEGER DEFAULT 0, visits INTEGER DEFAULT 0, ts INTEGER DEFAULT 0)");
     sql.exec("CREATE TABLE IF NOT EXISTS my_friends (nick TEXT PRIMARY KEY, name TEXT, img TEXT, scale REAL DEFAULT 1, ts INTEGER DEFAULT 0)");
+    /* v25 : 오류제보 — 화면 캡처 + 내용. 하쿠/아스라다가 관리자 키로 조회한다. */
+    sql.exec("CREATE TABLE IF NOT EXISTS bug_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT DEFAULT '', nickname TEXT DEFAULT '', scene TEXT DEFAULT '', note TEXT DEFAULT '', screenshot_data TEXT DEFAULT '', status TEXT DEFAULT 'open', created_at INTEGER DEFAULT 0)");
     /* v6 : 오프닝 튜토리얼 · 바깥(밖) 상태 · 세계 기억 */
     sql.exec("CREATE TABLE IF NOT EXISTS world_meta (k TEXT PRIMARY KEY, v TEXT)");
     /* 기존 DB 에 v3 열을 더한다 */
@@ -425,7 +429,7 @@ export class AgitRoom {
     sql.exec("INSERT OR IGNORE INTO bots (id, char, x, y, dir, walking, mode, controlled, ts) VALUES ('haku','haku',860,700,'down',0,'bot',0,0)");
     try { sql.exec("UPDATE bots SET art = char WHERE art = '' OR art IS NULL"); } catch (e) {}
     sql.exec("CREATE TABLE IF NOT EXISTS schema_meta (id INTEGER PRIMARY KEY, v INTEGER)");
-    sql.exec("INSERT OR REPLACE INTO schema_meta (id, v) VALUES (1, 13)");
+    sql.exec("INSERT OR REPLACE INTO schema_meta (id, v) VALUES (1, 14)");
   }
 
   /* 콜드 스타트에서 스키마 만들기가 한도·일시 오류로 실패해도, 살아 있는 인스턴스가
@@ -439,7 +443,7 @@ export class AgitRoom {
   ensureSchema() {
     try {
       const row = this.sql().exec("SELECT v FROM schema_meta WHERE id = 1").toArray()[0];
-      if (!row || (row.v || 0) < 13) this.initSchema();
+      if (!row || (row.v || 0) < 14) this.initSchema();
     } catch (e) {}
   }
 
@@ -494,6 +498,17 @@ export class AgitRoom {
     if (url.pathname === "/api/invite-check") return this.json(this.inviteCheck(url.searchParams.get("code") || ""));
     if (url.pathname === "/api/ai-invites") return this.json({ ok: true, list: this.aiPending() });
     if (url.pathname === "/api/ai-visit") return this.json(this.aiLookup(url.searchParams.get("token") || ""));
+    /* v25(8) : 오류제보 — 접수(POST) · 관리자 목록/이미지 조회(GET) · 확인 처리(ACK) */
+    if (url.pathname === "/api/bug-report" && request.method === "POST") return this.bugReportCreate(request);
+    if (url.pathname === "/api/bug-reports") {
+      if (request.method === "GET") return this.bugReportList(request, url);
+      if (request.method === "PATCH" || request.method === "POST") return this.bugReportUpdate(request, url);
+      return this.json({ ok: false, error: "method" });
+    }
+    if (url.pathname === "/api/bug-reports/ack" && request.method === "POST") return this.bugReportAck(request);
+    if (url.pathname === "/api/bug-report-image" && request.method === "GET") return this.bugReportImage(request, url, 0);
+    const bugImgPath = /^\/api\/bug-reports\/(\d+)\/image$/.exec(url.pathname);
+    if (bugImgPath && request.method === "GET") return this.bugReportImage(request, url, Number(bugImgPath[1]) || 0);
     if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
       return new Response("expected websocket", { status: 426 });
     }
@@ -796,13 +811,17 @@ export class AgitRoom {
     if (this._outSet) this._outSet.delete(nick);
     else this.outNicks().delete(nick);
   }
-  outSpawn(gold) {
-    /* v18 : 안전지대(결계) 밖 최소 거리(starGap) 안에는 별을 만들지 않는다 */
-    /* v24(12) : 상단 물 공간이 사라져 — 별도 필드 전체(상단 새 구역 포함)에 깔린다 */
+  /* v25(3) : 필드 별 생성 좌표 — 이용자가 실제로 걸어갈 수 있는 곳(fieldFree)만 고른다.
+     · 랜덤 재추첨(최대 200번)으로 벽·바위·장식물·경계·안전지대 밖 빈 땅을 찾고
+     · 그래도 없으면 격자 전수 탐색으로 반드시 걸을 수 있는 좌표를 고른다(안전 폴백).
+     fieldFree(r=14) 는 클라이언트 walkable(반폭 7·반높이 3)보다 넉넉히 좁은 판정이라
+     별이 장애물 안쪽에 생기는 일이 없다. */
+  fieldStarSpot(gold) {
     const R = this.fieldRules();
     const gap = Math.max(0, R.starGap || 0);
-    let x = 0, y = 0, ok = false;
-    for (let i = 0; i < 60 && !ok; i++) {
+    const okAt = (x, y) => this.fieldFree(x, y, 14) && !this.inFieldSafe(x, y, gap);
+    for (let i = 0; i < 200; i++) {
+      let x, y;
       if (gold) {
         x = 140 + Math.random() * (OUT.maxX - OUT.minX - 140);
         y = OUT_RIVER.y0 + 100 + Math.random() * (OUT_RIVER.y1 - OUT_RIVER.y0 - 180);
@@ -810,14 +829,34 @@ export class AgitRoom {
         x = 140 + Math.random() * (OUT.maxX - OUT.minX - 140);
         y = OUT_RIVER.y0 + 100 + Math.random() * (OUT.maxY - OUT_RIVER.y0 - 180);
       }
-      ok = this.fieldFree(x, y, 12) && !this.inFieldSafe(x, y, gap);
+      if (okAt(x, y)) return { x: Math.round(x), y: Math.round(y) };
     }
-    if (!ok) {
-      /* 마지막 후보 : 입구 앞 (결계 밖일 때만) */
-      x = OUT_ENTRY.x + (Math.random() * 300 - 150); y = OUT_ENTRY.y - 260;
-      if (!this.fieldFree(x, y, 12) || this.inFieldSafe(x, y, gap)) return false;
+    /* 안전 폴백 1 : 격자 탐색 (안전지대 밖 · 걸을 수 있는 땅) */
+    const spots = [];
+    for (let y = OUT.minY + 30; y <= OUT.maxY - 30; y += 48) {
+      for (let x = OUT.minX + 30; x <= OUT.maxX - 30; x += 48) {
+        if (okAt(x, y)) spots.push([x, y]);
+      }
     }
-    this.sql().exec("INSERT INTO stars (x, y, born, taken, by, taken_ts, src) VALUES (?,?,?,0,'',0,?)", x, y, Date.now(), gold ? "gold" : "out");
+    if (spots.length) {
+      const p = spots[Math.floor(Math.random() * spots.length)];
+      return { x: p[0], y: p[1] };
+    }
+    /* 안전 폴백 2 : 그래도 없으면 걸을 수 있는 곳만이라도(안전지대 제한 해제) */
+    for (let y = OUT.minY + 30; y <= OUT.maxY - 30; y += 36) {
+      for (let x = OUT.minX + 30; x <= OUT.maxX - 30; x += 36) {
+        if (this.fieldFree(x, y, 14)) return { x, y };
+      }
+    }
+    return null;
+  }
+  outSpawn(gold) {
+    /* v18 : 안전지대(결계) 밖 최소 거리(starGap) 안에는 별을 만들지 않는다 */
+    /* v24(12) : 상단 물 공간이 사라져 — 별도 필드 전체(상단 새 구역 포함)에 깔린다 */
+    /* v25(3) : 걸어갈 수 없는 좌표에는 절대 생성하지 않는다 */
+    const spot = this.fieldStarSpot(gold);
+    if (!spot) return false;
+    this.sql().exec("INSERT INTO stars (x, y, born, taken, by, taken_ts, src) VALUES (?,?,?,0,'',0,?)", spot.x, spot.y, Date.now(), gold ? "gold" : "out");
     this.starBorn(Date.now(), gold ? "gold" : "out");
     return true;
   }
@@ -843,14 +882,19 @@ export class AgitRoom {
     const want = 7;
     for (let i = near; i < want; i++) {
       let x = 0, y = 0, ok = false;
-      for (let k = 0; k < 40 && !ok; k++) {
+      for (let k = 0; k < 120 && !ok; k++) {
         const a = Math.random() * Math.PI * 2, d = 90 + Math.random() * 210;
         x = OUT_BOSS.x + Math.cos(a) * d;
         y = OUT_BOSS.y + Math.sin(a) * d * 0.7;
-        ok = this.fieldFree(x, y, 12) && !this.inFieldSafe(x, y, gap);
+        ok = this.fieldFree(x, y, 14) && !this.inFieldSafe(x, y, gap);
       }
-      if (!ok) continue;
-      this.sql().exec("INSERT INTO stars (x, y, born, taken, by, taken_ts, src) VALUES (?,?,?,0,'',0,'out')", x, y, Date.now());
+      if (!ok) {
+        /* v25(3) : 주변에 빈 땅이 없으면 필드의 걸을 수 있는 안전한 자리로 폴백 */
+        const fb = this.fieldStarSpot(false);
+        if (!fb) continue;
+        x = fb.x; y = fb.y;
+      }
+      this.sql().exec("INSERT INTO stars (x, y, born, taken, by, taken_ts, src) VALUES (?,?,?,0,'',0,'out')", Math.round(x), Math.round(y), Date.now());
       this.starBorn(Date.now(), "out");
     }
   }
@@ -979,6 +1023,132 @@ export class AgitRoom {
     const inv = this.sql().exec("SELECT * FROM invites WHERE code = ?", c).toArray()[0];
     if (!inv || inv.used || inv.revoked || inv.expires < Date.now()) return { ok: false, code: "invite_bad" };
     return { ok: true, code: inv.code, by: inv.by, expires: inv.expires };
+  }
+
+  /* ── v25(8) : 오류제보 API ──
+     POST /api/bug-report        : 누구나(로그인 전 포함) 접수 — 화면 캡처 + 내용
+     GET  /api/bug-reports       : 관리자 목록 (x-admin-pin 또는 ?key=)
+     GET  /api/bug-report-image  : 관리자 이미지 원본
+     POST /api/bug-reports/ack   : 확인 처리(status done/open) */
+  kstStamp(ts) {
+    const d = new Date((Number(ts) || Date.now()) + 9 * 3600000);
+    return d.toISOString().slice(0, 19).replace("T", " ") + " KST";
+  }
+  bugAdminOk(request, url) {
+    const env = this.env || {};
+    const want = String(env.BUG_REPORT_KEY || env.ADMIN_PIN || "7706");
+    const h = request.headers || new Headers();
+    let got = h.get("x-admin-pin") || h.get("x-bug-key") || h.get("x-bug-report-key") || "";
+    if (!got) {
+      const auth = h.get("authorization") || "";
+      if (/^Bearer\s+/i.test(auth)) got = auth.replace(/^Bearer\s+/i, "").trim();
+    }
+    if (!got && url) got = url.searchParams.get("key") || url.searchParams.get("pin") || "";
+    return String(got) === want;
+  }
+  bugReportCreate(request) {
+    const cl = Number(request.headers.get("content-length") || 0);
+    if (cl > 2200000) return new Response(JSON.stringify({ ok: false, error: "too_large" }), { status: 413, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+    return request.text().then((raw) => {
+      if (raw.length > 2200000) return new Response(JSON.stringify({ ok: false, error: "too_large" }), { status: 413, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+      let b = null;
+      try { b = JSON.parse(raw || "{}"); } catch (e) { b = null; }
+      if (!b || typeof b !== "object") return this.json({ ok: false, error: "bad_json" });
+      let shot = String(b.screenshot_data || "").trim();
+      if (shot && !/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(shot)) {
+        if (/^[A-Za-z0-9+/=\s]+$/.test(shot)) shot = "data:image/jpeg;base64," + shot.replace(/\s+/g, "");
+        else shot = "";
+      }
+      if (shot.length > 2000000) return new Response(JSON.stringify({ ok: false, error: "image_too_large" }), { status: 413, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+      const note = String(b.note || "").trim().slice(0, 2000);
+      if (!note && !shot) return this.json({ ok: false, error: "empty" });
+      const userId = String(b.user_id || b.nickname || "").trim().slice(0, 64);
+      const nickname = String(b.nickname || b.user_id || "").trim().slice(0, 32) || "익명";
+      const scene = String(b.scene || "").trim().slice(0, 120);
+      const now = Date.now();
+      try {
+        this.sql().exec("INSERT INTO bug_reports (user_id, nickname, scene, note, screenshot_data, status, created_at) VALUES (?,?,?,?,?,'open',?)", userId, nickname, scene, note, shot, now);
+        const id = Number(this.sql().exec("SELECT last_insert_rowid() AS id").toArray()[0].id);
+        return this.json({ ok: true, id, status: "open", created_at: now, created_at_kst: this.kstStamp(now) });
+      } catch (e) {
+        console.error("bug_report 저장 실패: " + ((e && (e.stack || e.message)) || e));
+        return this.json({ ok: false, error: "save_failed" });
+      }
+    });
+  }
+  bugReportList(request, url) {
+    if (!this.bugAdminOk(request, url)) return new Response(JSON.stringify({ ok: false, error: "auth" }), { status: 401, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+    const sql = this.sql();
+    const idp = Number(url.searchParams.get("id") || 0);
+    if (idp > 0) {
+      const r = sql.exec("SELECT id, user_id, nickname, scene, note, screenshot_data, status, created_at FROM bug_reports WHERE id = ?", idp).toArray()[0];
+      if (!r) return new Response(JSON.stringify({ ok: false, error: "not_found" }), { status: 404, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+      const shot = r.screenshot_data || "";
+      return this.json({ ok: true, item: {
+        id: r.id, user_id: r.user_id || "", nickname: r.nickname || "", scene: r.scene || "", note: r.note || "",
+        status: r.status || "open", created_at: r.created_at || 0, created_at_kst: this.kstStamp(r.created_at),
+        has_screenshot: !!shot, image_path: "/api/bug-report-image?id=" + r.id, screenshot_data: shot
+      } });
+    }
+    let status = String(url.searchParams.get("status") || "open").toLowerCase();
+    if (status !== "open" && status !== "done" && status !== "all") status = "open";
+    const limit = Math.max(1, Math.min(200, Math.floor(Number(url.searchParams.get("limit") || 50)) || 50));
+    const includeImage = url.searchParams.get("include_image") === "1" || url.searchParams.get("include_image") === "true";
+    const where = status === "all" ? "" : " WHERE status = ?";
+    const args = status === "all" ? [] : [status];
+    const total = Number(sql.exec("SELECT COUNT(*) AS c FROM bug_reports" + where, ...args).toArray()[0].c) || 0;
+    const cols = "id, user_id, nickname, scene, note, status, created_at, COALESCE(LENGTH(screenshot_data),0) AS shot_len" + (includeImage ? ", screenshot_data" : "");
+    const rows = sql.exec("SELECT " + cols + " FROM bug_reports" + where + " ORDER BY created_at DESC, id DESC LIMIT ?", ...args, limit).toArray();
+    const items = rows.map((r) => {
+      const shot = includeImage ? (r.screenshot_data || "") : "";
+      const item = {
+        id: r.id, user_id: r.user_id || "", nickname: r.nickname || "", scene: r.scene || "", note: r.note || "",
+        status: r.status || "open", created_at: r.created_at || 0, created_at_kst: this.kstStamp(r.created_at),
+        has_screenshot: (r.shot_len || 0) > 0, image_path: "/api/bug-report-image?id=" + r.id
+      };
+      if (includeImage) item.screenshot_data = shot;
+      return item;
+    });
+    return this.json({ ok: true, status, total, count: items.length, items, server_time: Date.now(), server_time_kst: this.kstStamp(Date.now()) });
+  }
+  bugReportImage(request, url, pathId) {
+    if (!this.bugAdminOk(request, url)) return new Response(JSON.stringify({ ok: false, error: "auth" }), { status: 401, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+    const id = pathId || Number(url.searchParams.get("id") || 0);
+    if (!(id > 0)) return new Response(JSON.stringify({ ok: false, error: "id" }), { status: 400, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+    const r = this.sql().exec("SELECT screenshot_data FROM bug_reports WHERE id = ?", id).toArray()[0];
+    if (!r) return new Response(JSON.stringify({ ok: false, error: "not_found" }), { status: 404, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+    const raw = String(r.screenshot_data || "");
+    const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.*)$/.exec(raw);
+    if (!m) return new Response(JSON.stringify({ ok: false, error: "no_image" }), { status: 404, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+    let bytes;
+    try {
+      const bin = atob(m[2]);
+      bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    } catch (e) { return new Response(JSON.stringify({ ok: false, error: "bad_image" }), { status: 500, headers: { "content-type": "application/json; charset=utf-8" } }); }
+    return new Response(bytes, { headers: { "content-type": m[1], "cache-control": "no-store", "content-length": String(bytes.byteLength), "content-disposition": "inline; filename=\"bug-report-" + id + ".jpg\"" } });
+  }
+  bugReportAck(request) {
+    if (!this.bugAdminOk(request, null)) return new Response(JSON.stringify({ ok: false, error: "auth" }), { status: 401, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+    return request.json().catch(() => null).then((b) => {
+      if (!b || typeof b !== "object") return this.json({ ok: false, error: "bad_json" });
+      const ids = (Array.isArray(b.ids) ? b.ids : (b.id ? [b.id] : [])).map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0);
+      const st = b.status === "open" ? "open" : (b.status === "done" || !b.status ? "done" : "");
+      if (!ids.length || !st) return this.json({ ok: false, error: "ids" });
+      let n = 0;
+      for (const id of ids) {
+        try { this.sql().exec("UPDATE bug_reports SET status = ? WHERE id = ?", st, id); n++; } catch (e) {}
+      }
+      return this.json({ ok: true, updated: n, status: st, ids });
+    });
+  }
+  bugReportUpdate(request, url) {
+    if (!this.bugAdminOk(request, url)) return new Response(JSON.stringify({ ok: false, error: "auth" }), { status: 401, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+    const id = Number(url.searchParams.get("id") || 0);
+    const st = url.searchParams.get("status") === "open" ? "open" : "done";
+    if (!(id > 0)) return this.json({ ok: false, error: "id" });
+    try { this.sql().exec("UPDATE bug_reports SET status = ? WHERE id = ?", st, id); } catch (e) { return this.json({ ok: false, error: "save_failed" }); }
+    return this.json({ ok: true, id, status: st });
   }
 
   kstDay(ts) {
@@ -1635,6 +1805,10 @@ export class AgitRoom {
     out.dogBarkKinds = {};
     const barkSrc = (base.dogBarkKinds && typeof base.dogBarkKinds === 'object') ? base.dogBarkKinds : {};
     for (const k of MONSTER_KINDS) out.dogBarkKinds[k.id] = num(barkSrc[k.id], (D.dogBarkKinds && D.dogBarkKinds[k.id]) || 0, 0, 1);
+    /* v25 : 종류별 탐지 테두리 표시 — 기본 ON, 레지스트리 순서대로 저장·전달 */
+    out.detectRingKinds = {};
+    const rkSrc = (base.detectRingKinds && typeof base.detectRingKinds === 'object') ? base.detectRingKinds : {};
+    for (const k of MONSTER_KINDS) out.detectRingKinds[k.id] = num(rkSrc[k.id], (D.detectRingKinds && D.detectRingKinds[k.id]) === undefined ? 1 : D.detectRingKinds[k.id], 0, 1);
     /* v20 : 낙뢰 차오름 시간은 소수점 1자리까지 (0.5 ~ 10.0초) */
     out.bossChargeSec = dec1(base.bossChargeSec, D.bossChargeSec, 0.5, 10);
     /* v24 : 축지법 속도 배율은 소수점 1자리까지 (1.1 ~ 5.0배) */
@@ -1679,6 +1853,13 @@ export class AgitRoom {
     for (const k of MONSTER_KINDS) {
       const d = (R.dogBarkKinds && R.dogBarkKinds[k.id]) || 0;
       next.dogBarkKinds[k.id] = barkSrc ? num(barkSrc[k.id], d, 0, 1) : d;
+    }
+    /* v25 : MONSTER_KINDS 종류별 탐지 테두리 표시 */
+    next.detectRingKinds = {};
+    const rkSrc = (src.detectRingKinds && typeof src.detectRingKinds === 'object') ? src.detectRingKinds : null;
+    for (const k of MONSTER_KINDS) {
+      const d = (R.detectRingKinds && R.detectRingKinds[k.id] === undefined) ? 1 : Number((R.detectRingKinds || {})[k.id] === undefined ? 1 : R.detectRingKinds[k.id]);
+      next.detectRingKinds[k.id] = rkSrc ? num(rkSrc[k.id], d, 0, 1) : d;
     }
     this.sql().exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('field_rules', ?)", JSON.stringify(next));
     /* 메모리 사본을 버리고, 몬스터 수·탐지 범위가 바뀌었을 수 있으니 다시 배치한다 */

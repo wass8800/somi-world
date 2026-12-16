@@ -14,10 +14,32 @@
   .hidden{display:none !important}
 
   /* ── 상단 바 ── */
-  #top{flex:0 0 42px;display:flex;align-items:center;gap:6px;padding:0 8px;
+  #top{position:relative;flex:0 0 42px;display:flex;align-items:center;gap:6px;padding:0 8px;
        background:linear-gradient(#2a1710,#1c0f0a);border-bottom:2px solid #0a0604;
        box-shadow:inset 0 -1px 0 #4a2c1a;z-index:7}
   #title{font-size:12.5px;font-weight:800;letter-spacing:-.4px;color:#ffe0b0;text-shadow:1px 1px 0 #3a1c10;white-space:nowrap}
+  /* v25(7) : 화면 상단 중앙 — ⭐ 아이콘 + 숫자만 크게 */
+  #topStar{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;
+       display:flex;align-items:center;justify-content:center;gap:4px;height:32px;padding:0 12px 0 9px;
+       border-radius:999px;border:2px solid #e8b25a;background:linear-gradient(#5a3518,#2f1a0b);
+       color:#fff3c8;font-family:inherit;box-shadow:0 2px 0 #120a05,inset 0 1px 0 #ffd68a,0 0 14px rgba(255,196,74,.22);
+       cursor:pointer;line-height:1}
+  #topStar .tsi{font-size:19px;line-height:1;display:inline-block;filter:drop-shadow(0 0 5px #ffd25a)}
+  #topStar b{font-size:22px;font-weight:900;line-height:1;color:#fff7d6;letter-spacing:-.5px;
+       font-variant-numeric:tabular-nums;text-shadow:0 1px 0 #5a2e08,0 0 10px rgba(255,206,90,.55)}
+  #topStar:active{transform:translate(-50%,-50%) scale(.95)}
+  #topStar.fx{border-color:#ffe9a0;animation:sbGlow .75s ease-out}
+  #topStar.fx .tsi{filter:drop-shadow(0 0 8px #ffd25a) drop-shadow(0 0 3px #fff3b0)}
+  #topStar.fx b{color:#fffbe6;text-shadow:0 0 10px #ffd25a;animation:sbPop .68s cubic-bezier(.2,.9,.28,1.35)}
+  @media (max-width:380px){
+    #top{padding:0 6px}
+    #title{font-size:11px;letter-spacing:-.7px}
+    #topStar{height:30px;padding:0 9px 0 7px;gap:3px}
+    #topStar .tsi{font-size:17px}
+    #topStar b{font-size:20px}
+    #countsBar{padding:0 5px;gap:3px}
+    .cnt{font-size:8.5px;padding:1px 5px}
+  }
   #topRight{margin-left:auto;display:flex;align-items:center;gap:5px}
   #volBtn{background:#3a2318;border:1px solid #6b4227;border-radius:10px;color:#ffdcaa;
           font-size:10px;font-weight:800;padding:5px 8px;font-family:inherit;white-space:nowrap}
@@ -126,7 +148,7 @@
   @keyframes trpop{from{transform:translate(-50%,-40%) scale(.86);opacity:0}to{transform:translate(-50%,-50%) scale(1);opacity:1}}
 
   /* ── 별 생성 알림 (화면 위에서 사뿐히 내려온다 · 다실 안에서만) ── */
-  #starNotice{position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:8;pointer-events:none;
+  #starNotice{position:absolute;left:50%;top:42px;transform:translateX(-50%);z-index:8;pointer-events:none;
        width:max-content;max-width:92%;text-align:center;background:linear-gradient(#4a3212,#241705 70%,#190f04);
        border:2.5px solid #ffd274;border-radius:999px;padding:11px 24px;color:#fff8e2;
        font-size:14px;font-weight:900;letter-spacing:-.2px;line-height:1.35;
@@ -179,8 +201,8 @@
        inset 0 -2px 4px rgba(90,40,10,.35);transform:translate(-50%,-50%)}
 
   /* ── 바깥(밤의 온천 거리) 안내 막대 ── */
-  #outBar{position:absolute;left:50%;top:8px;transform:translateX(-50%);z-index:6;display:flex;gap:7px;align-items:center;
-          background:rgba(14,9,6,.82);border:1.5px solid #7a5320;border-radius:12px;padding:4px 8px;
+  #outBar{position:absolute;left:8px;top:6px;z-index:6;display:flex;gap:7px;align-items:center;
+          background:rgba(14,9,6,.86);border:1.5px solid #7a5320;border-radius:12px;padding:4px 9px;
           font-size:10.5px;font-weight:800;color:#ffe3b8;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,.45)}
   #outBar b{color:#ffefbe}
   #outBar button{background:#7a2418;border:1px solid #5a1a12;border-radius:8px;color:#ffe9c9;font-size:10px;
@@ -533,6 +555,17 @@
   .fskill.off{opacity:.42;border-color:#8a7a5a}
   .fskill.off u{background:#4a4238}
   .fskill.on{box-shadow:0 0 22px rgba(120,235,255,.85),inset 0 1px 0 rgba(255,255,255,.4);border-color:#a8f0ff}
+  /* v25(5) : 스킬 버튼 자체 위에 남은 사용 시간(초) 카운트다운 */
+  .fskill u{z-index:4}
+  .fskill .fsTimer{display:none;position:absolute;inset:2px;border-radius:50%;align-items:center;justify-content:center;
+      flex-direction:column;background:radial-gradient(circle at 50% 35%,rgba(18,38,46,.94),rgba(5,12,16,.96));
+      border:2px solid #a8f0ff;box-shadow:0 0 20px rgba(120,235,255,.85);pointer-events:none;z-index:3}
+  .fskill .fsTimer b{font-size:25px;line-height:1;font-weight:900;color:#fff6d8;font-variant-numeric:tabular-nums;margin:0;
+      text-shadow:0 0 10px rgba(140,240,255,.8)}
+  .fskill .fsTimer small{font-size:8px;font-weight:900;color:#bfefff;line-height:1;margin-top:1px}
+  .fskill.timing .fsTimer{display:flex}
+  .fskill.timing{border-color:#a8f0ff;animation:fsPulse 1s ease-in-out infinite}
+  @keyframes fsPulse{0%,100%{box-shadow:0 0 16px rgba(120,235,255,.65)}50%{box-shadow:0 0 26px rgba(120,235,255,.95)}}
   /* AI 초대 카운트다운 (왼쪽 아래) */
   #aiCount{position:absolute;left:8px;bottom:10px;z-index:7;pointer-events:none;
       background:linear-gradient(#2e1c0a,#160c04);border:1.6px solid #ffcf6a;border-radius:10px;
@@ -574,6 +607,43 @@
   #outGuide #outGuideSay{font-size:15px;line-height:1.62;font-weight:800;color:#4a2a14;text-align:center;margin:0 0 12px;word-break:keep-all}
   #outGuide .tiny{font-size:10.5px;line-height:1.55;margin-top:8px}
   #inGuide #inGuideSay{font-size:13.5px;line-height:1.55}
+  /* v25(4) : 필드 입장 팝업 안의 필드스킬 구매 영역 — 한눈에 보이게 카드로 강조 */
+  #outGuideShop{margin:10px 0 2px;padding:10px;border:2px solid #c8813c;border-radius:10px;text-align:left;
+      background:linear-gradient(#fff9e8,#f4e2b8);box-shadow:0 3px 0 #d1b177,inset 0 0 0 1px #fffdf4}
+  #outGuideShop .ogsHead{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+  #outGuideShop .ogsIc{font-size:21px;line-height:1;filter:drop-shadow(0 1px 2px rgba(120,70,20,.35))}
+  #outGuideShop .ogsTxt{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+  #outGuideShop .ogsTxt b{font-size:13px;font-weight:900;color:#7a2418;letter-spacing:-.3px}
+  #outGuideShop .ogsTxt small{font-size:9.5px;font-weight:700;color:#6b4a30;line-height:1.3}
+  #outGuideShop .ogsHave{flex:0 0 auto;font-size:9.5px;font-weight:900;color:#fff7e2;background:#7a4a1c;border:1px solid #4e2c10;
+      border-radius:999px;padding:3px 7px;white-space:nowrap}
+  #outGuideShopSkills{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}
+  .ogsChip{display:flex;align-items:center;gap:3px;background:#fffaf0;border:1.5px solid #d8bd93;border-radius:999px;
+      padding:3px 7px;font-size:9.5px;font-weight:800;color:#5b3a24;white-space:nowrap}
+  .ogsChip i{font-style:normal;font-size:12px;line-height:1}
+  .ogsChip b{color:#a2542c;font-size:9.5px;margin-left:1px}
+  #outGuideShop .ogsBtn{height:46px;font-size:14px;font-weight:900;letter-spacing:-.3px;
+      background:linear-gradient(#e9a350,#c3722e);color:#2a1408;border:2px solid #6b3a16;
+      box-shadow:inset 0 -3px 0 #8a4f1e,0 2px 0 #d8bd93}
+  #outGuideShop .ogsBtn:active{background:linear-gradient(#d39242,#ad6325)}
+  #outGuideShopMy{font-size:9.5px;font-weight:800;color:#6b4a30;text-align:center;margin-top:5px}
+  /* v25(8) : 전 화면 오류제보 버튼(최상단) · 제보 모달 */
+  #bugReportBtn{position:fixed;top:70px;right:7px;z-index:2000;display:flex;align-items:center;gap:4px;
+      padding:5px 9px;border-radius:999px;border:1.5px solid #ffd27a;background:rgba(26,15,9,.9);color:#ffe9c4;
+      font-family:inherit;font-size:10.5px;font-weight:900;letter-spacing:-.2px;line-height:1.1;
+      box-shadow:0 3px 10px rgba(0,0,0,.55);backdrop-filter:blur(2px);touch-action:manipulation;cursor:pointer}
+  #bugReportBtn span{font-size:12px;line-height:1}
+  #bugReportBtn:active{transform:scale(.95);background:#4a2f16}
+  #bugReport{position:fixed;inset:0;z-index:2100;display:flex;align-items:center;justify-content:center;padding:14px;
+      background:rgba(8,5,4,.8);backdrop-filter:blur(2px);overflow-y:auto}
+  #bugReport .paper{max-width:400px;max-height:calc(var(--vvh,100%) - 24px);overflow-y:auto}
+  #bugShot{display:block;width:100%;max-height:36vh;object-fit:contain;background:#0d0907;border:2px solid #3a2416;border-radius:6px}
+  #bugCtx{font-size:9.5px;color:#6b4a30;font-weight:800;text-align:center;margin:5px 0 7px;word-break:break-all}
+  #bugNote{width:100%;height:88px;resize:vertical;background:#fffaf0;border:1.5px solid #b89468;border-radius:6px;
+      color:#2c1a10;font-family:inherit;font-size:12.5px;padding:8px 9px;outline:none;line-height:1.45;
+      user-select:text;-webkit-user-select:text;touch-action:manipulation}
+  #bugNote:focus{border-color:#7a2418;box-shadow:0 0 0 2px rgba(122,36,24,.12)}
+  #bugErr{min-height:13px;color:#a8321f;font-size:10px;font-weight:800;text-align:center;margin:4px 0 2px}
   /* v18 : 하쿠 필드 설정의 색 선택·켜기/끄기 */
   .clrIn{width:46px;height:28px;padding:0;border:1.6px solid #b89466;border-radius:6px;background:#fff;box-shadow:inset 0 -2px 0 #d8c39c}
   .swWrap{display:inline-flex;align-items:center;gap:4px;font-size:9.5px;color:#6b4a30;font-weight:900}
@@ -581,30 +651,31 @@
   .swWrap input:checked{background:#4faa63;border-color:#2f7a44}
   .swWrap input::after{content:'';position:absolute;left:2px;top:1.5px;width:15px;height:15px;border-radius:50%;background:#fff8e8;transition:left .15s;box-shadow:0 1px 2px rgba(0,0,0,.35)}
   .swWrap input:checked::after{left:19px}
-  /* v20 : 활성 효과(버프) 전용 HUD — 화면 오른쪽 위 한 곳에 모아 보여 준다 */
-  #buffHud{position:absolute;right:6px;top:6px;z-index:8;display:flex;flex-direction:column;gap:4px;
-      align-items:flex-end;pointer-events:none;max-width:56vw}
-  #buffHud.out{top:34px}
-  #buffHud .buff{display:flex;flex-direction:column;gap:1px;padding:4px 8px 5px;border-radius:10px;
-      background:linear-gradient(rgba(14,24,30,.86),rgba(8,14,18,.88));
-      border:1.4px solid rgba(150,220,240,.42);box-shadow:0 4px 12px rgba(0,0,0,.5);
+  /* v25(6) : 활성 효과(버프) HUD — 아이콘 + 짧은 이름 + 큰 핵심 수치만 남긴 알약형으로 단순화 */
+  #buffHud{position:absolute;right:6px;top:44px;z-index:8;display:flex;flex-direction:column;gap:5px;
+      align-items:flex-end;pointer-events:none;max-width:58vw}
+  #buffHud.out{top:44px}
+  #buffHud .buff{display:flex;align-items:center;gap:5px;min-height:36px;padding:4px 9px 4px 7px;border-radius:999px;
+      background:linear-gradient(rgba(9,17,23,.95),rgba(4,9,13,.96));
+      border:2px solid rgba(150,220,240,.62);box-shadow:0 4px 14px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.12);
       max-width:100%}
-  #buffHud .buff .top{display:flex;align-items:center;gap:4px;font-size:11px;font-weight:900;color:#eafbff;white-space:nowrap}
-  #buffHud .buff .top i{font-style:normal;font-size:13px;line-height:1}
-  #buffHud .buff .top em{font-style:normal;color:#ffe9a8;letter-spacing:-.2px}
-  #buffHud .buff .top b{font-variant-numeric:tabular-nums;color:#bfefff;font-size:10.5px}
-  #buffHud .buff .desc{font-size:9px;font-weight:700;color:rgba(214,240,255,.8);white-space:nowrap;
-      letter-spacing:-.2px;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-  #buffHud .buff.dog{background:linear-gradient(rgba(18,26,14,.88),rgba(10,16,8,.9));border-color:rgba(180,235,140,.55)}
-  #buffHud .buff.dog .top em{color:#e6ffc4}
-  #buffHud .buff.dog .desc{color:rgba(216,255,196,.82)}
-  #buffHud .buff.invis{border-color:rgba(150,240,255,.55)}
-  #buffHud .buff.gale{border-color:rgba(150,240,215,.55)}
-  #buffHud .buff.prot{border-color:rgba(255,205,150,.6)}
-  #buffHud .buff.prot .top em{color:#ffdfb0}
-  #buffHud .buff button{pointer-events:auto;margin-left:3px;border:1px solid #e8c070;
-      background:linear-gradient(#4a2f16,#201207);color:#ffe9c4;font-family:inherit;font-size:9px;
-      font-weight:900;border-radius:7px;padding:2px 6px;cursor:pointer;white-space:nowrap}
+  #buffHud .buff .bi{font-size:19px;line-height:1;filter:drop-shadow(0 1px 2px rgba(0,0,0,.65))}
+  #buffHud .buff .bn{font-size:12px;font-weight:900;color:#f2fbff;white-space:nowrap;letter-spacing:-.3px;text-shadow:0 1px 2px #000}
+  #buffHud .buff .bt{font-size:17px;font-weight:900;color:#ffe27a;font-variant-numeric:tabular-nums;letter-spacing:-.5px;
+      line-height:1;white-space:nowrap;min-width:30px;text-align:right;text-shadow:0 1px 0 #000,0 0 8px rgba(255,214,90,.4)}
+  #buffHud .buff.dog{background:linear-gradient(rgba(15,24,12,.95),rgba(8,14,6,.96));border-color:rgba(180,235,140,.72)}
+  #buffHud .buff.dog .bn{color:#eaffcb}
+  #buffHud .buff.dog .bt{color:#d8ff9e}
+  #buffHud .buff.invis{border-color:rgba(150,240,255,.78)}
+  #buffHud .buff.invis .bt{color:#a8f3ff}
+  #buffHud .buff.gale{border-color:rgba(150,245,215,.78)}
+  #buffHud .buff.gale .bt{color:#a8ffe0}
+  #buffHud .buff.prot{border-color:rgba(255,205,150,.8)}
+  #buffHud .buff.prot .bn{color:#fff0dd}
+  #buffHud .buff.prot .bt{color:#ffd08a}
+  #buffHud .buff button{pointer-events:auto;margin-left:2px;border:1.5px solid #e8c070;
+      background:linear-gradient(#4a2f16,#201207);color:#ffe9c4;font-family:inherit;font-size:10px;
+      font-weight:900;border-radius:999px;padding:4px 8px;cursor:pointer;white-space:nowrap;line-height:1}
   #buffHud .buff button:active{transform:scale(.94)}
   /* ── v21 : 필드 배경음 볼륨 (필드 왼쪽 위 · 아무것도 가리지 않는 자리) ── */
   #fieldVol{position:absolute;left:8px;top:38px;z-index:9;display:flex;flex-direction:column;align-items:flex-start;gap:4px}
@@ -638,6 +709,7 @@
 <div id="app">
   <div id="top">
     <div id="title">🏮 어느 신비한 다실</div>
+    <button id="topStar" title="내 별 · 별 메뉴" aria-label="내가 모은 별"><span class="tsi">⭐</span><b id="topStars">0</b></button>
     <div id="topRight">
       <button id="logout">로그아웃</button>
     </div>
@@ -656,14 +728,14 @@
     <div id="toast"></div>
     <div id="boardTag">📜 메모장</div>
     <div id="starNotice" class="hidden">✨ 다실에 반짝이는 별이 나타났어요!</div>
-    <div id="outBar" class="hidden"><span>⭐ <b id="outStars">0</b></span><span>💥 <b id="outHits">0</b></span><span id="outHint">🏮 입구 문으로 들어가요</span></div>
+    <div id="outBar" class="hidden"><span>💥 <b id="outHits">0</b></span><span id="outHint">🏮 입구 문으로 들어가요</span></div>
     <div id="zoneBadge" class="hidden">안전구역</div>
     <div id="bossWarn" class="hidden"><b>⚠️ ⚡ 벼락 도깨비의 구역이에요</b><span>오래 감지되면 번개를 맞아요!!</span></div>
     <div id="fieldBar" class="hidden">
-      <button class="fskill" data-fs="teleport" title="질풍"><i>⚡</i><b>질풍</b><u id="fsTeleport">0</u></button>
-      <button class="fskill" data-fs="return" title="귀환"><i>🏮</i><b>귀환</b><u id="fsReturn">0</u></button>
-      <button class="fskill" data-fs="invis" title="투명"><i>👻</i><b>투명</b><u id="fsInvis">0</u></button>
-      <button class="fskill" data-fs="gale" title="축지법"><i>💨</i><b>축지법</b><u id="fsGale">0</u></button>
+      <button class="fskill" data-fs="teleport" title="질풍"><i>⚡</i><b>질풍</b><u id="fsTeleport">0</u><span class="fsTimer"><b></b><small>초</small></span></button>
+      <button class="fskill" data-fs="return" title="귀환"><i>🏮</i><b>귀환</b><u id="fsReturn">0</u><span class="fsTimer"><b></b><small>초</small></span></button>
+      <button class="fskill" data-fs="invis" title="투명"><i>👻</i><b>투명</b><u id="fsInvis">0</u><span class="fsTimer"><b></b><small>초</small></span></button>
+      <button class="fskill" data-fs="gale" title="축지법"><i>💨</i><b>축지법</b><u id="fsGale">0</u><span class="fsTimer"><b></b><small>초</small></span></button>
     </div>
     <div id="aiCount" class="hidden"></div>
     <div id="dogTimer" class="hidden"></div>
@@ -693,7 +765,6 @@
   <div id="chatPanel">
     <div id="tools">
       <button id="btnChar" class="rbtn"><i>🎭</i><b>캐릭터</b></button>
-      <button id="btnRank" class="rbtn"><i>⭐</i><b>순위</b></button>
       <button id="btnSkill" class="rbtn"><i>✨</i><b>스킬</b></button>
       <button id="btnPhoto" class="rbtn"><i>📷</i><b>사진</b></button>
       <button id="btnSettings" class="rbtn"><i>⚙️</i><b>설정</b></button>
@@ -955,12 +1026,22 @@
   <div class="paper">
     <p class="modalTitle">🌉 밤의 온천 거리</p>
     <p class="modalSub" id="outGuideSay">밖에 나가면 별을 얻을 수 있지만 요괴를 조심해. 닿으면 별이 깎이고, 별이 0개가 되면 내가 구해 줄게.</p>
-    <div class="row2" style="margin-top:0">
+    <!-- v25(4) : 필드스킬 구매 영역을 팝업 안에서 한눈에 보이는 카드로 재구성 -->
+    <div id="outGuideShop">
+      <div class="ogsHead">
+        <span class="ogsIc">🛒</span>
+        <div class="ogsTxt"><b>필드스킬 구매</b><small>질풍·귀환·투명·축지법을 별로 미리 준비해요</small></div>
+        <span class="ogsHave" id="outGuideShopHave">보유 0회</span>
+      </div>
+      <div id="outGuideShopSkills"></div>
+      <button class="btn ogsBtn" id="outShopBtn">🛒 필드스킬 구매하러 가기</button>
+      <div id="outGuideShopMy">내 별 ⭐ 0개</div>
+    </div>
+    <div class="row2">
       <button class="btn" id="outGo">밖으로 나갈게</button>
       <button class="btn ghost" id="outStay">다실에 있을게</button>
     </div>
     <div class="tiny" id="outGuideTip"></div>
-    <button class="btn" id="outShopBtn" style="margin-top:8px">🛒 필드스킬 구매 (별로 사기)</button>
   </div>
 </div>
 
@@ -1351,7 +1432,11 @@
         <div class="adminRow"><label>마릿수 (필드에 자동 배치)</label><input id="frMonCount" type="number" min="1" max="24" value="6"></div>
         <div class="adminRow"><label>공격력 (닿으면 깎이는 별)</label><input id="frMonStar" type="number" min="1" max="10" value="1"></div>
         <div class="adminRow"><label>탐지 범위 표시 (원)</label><input id="frMonShow" type="number" min="0" max="1" value="1" style="width:40px"></div>
-        <div class="adminRow"><label>몬스터 탐지 테두리 표시 (원/타원)</label><label class="swWrap"><input id="frDetectRingOn" type="checkbox" checked><span>ON / OFF</span></label></div>
+        <div class="adminRow"><label>몬스터 탐지 테두리 표시 (전체)</label><label class="swWrap"><input id="frDetectRingOn" type="checkbox" checked><span>ON / OFF</span></label></div>
+        <div class="adminRow" style="display:block">
+          <label style="display:block;margin-bottom:4px;text-align:left">요괴 종류별 탐지 테두리 표시</label>
+          <div class="barkRow" id="frDetectKinds"></div>
+        </div>
         <div class="adminRow"><label>크기 배율 (%)</label><input id="frMonScale" type="number" min="50" max="200" step="5" value="100"></div>
         <div class="adminRow"><label>탐지 테두리 색</label><input id="frMonEdge" type="color" value="#c6ccda" class="clrIn"></div>
         <div class="adminRow"><label>탐지 내부 색</label><input id="frMonFill" type="color" value="#8fa0bd" class="clrIn"></div>
@@ -1511,6 +1596,23 @@
     <button class="btn" id="starMenuGift">⭐ 별 선물하기</button>
     <button class="btn ghost" id="starMenuRank" style="margin-top:6px">⭐ 별 순위 보기</button>
     <div class="row2"><button class="btn ghost" id="starMenuClose">닫기</button></div>
+  </div>
+</div>
+
+<!-- v25(8) : 전 화면 오류제보 버튼 · 모달 (최상단 z-index) -->
+<button id="bugReportBtn" type="button" aria-label="오류제보"><span>📷</span> 오류제보</button>
+<div id="bugReport" class="hidden" role="dialog" aria-modal="true" aria-label="오류제보">
+  <div class="paper">
+    <p class="modalTitle">📷 오류제보</p>
+    <p class="modalSub">누른 순간의 화면과 열린 팝업을 그대로 담았어요.<br>어떤 문제가 있었는지 적어서 보내 주세요.</p>
+    <img id="bugShot" alt="오류제보 캡처">
+    <div id="bugCtx"></div>
+    <textarea id="bugNote" maxlength="1000" placeholder="예: 필드 입장 팝업에서 구매 버튼이 가려져요 / 여기서 멈춰요"></textarea>
+    <div id="bugErr"></div>
+    <div class="row2">
+      <button class="btn" id="bugSend">📨 제보 보내기</button>
+      <button class="btn ghost" id="bugClose">닫기</button>
+    </div>
   </div>
 </div>
 
