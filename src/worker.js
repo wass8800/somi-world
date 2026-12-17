@@ -349,6 +349,7 @@ export class AgitRoom {
     this._botRows = null;       /* 봇 목록 사본 (봇이 바뀔 때만 무효화) */
     this._botRowsAt = 0;
     this._outSet = null;        /* 바깥(필드)에 나가 있는 닉네임 (Set) */
+    this._eliteZoneOrder = null; /* v32 : 정예 자리를 뽑을 때 쓸 테마 구역 순서 (배치마다 새로 섞는다) */
     this._sleepSet = new Set(); /* 자고 있는 닉네임 (봇이 쫓아가지 않게) */
     this._star = { live: null, last: 0, born: [], src: {} };  /* 별 개수·생성 시각 메모리 카운터 */
     this._aiLive = new Map();   /* AI 방문 만료 시각 (메모리) */
@@ -884,6 +885,35 @@ export class AgitRoom {
     if (!nick) return;
     if (this._outSet) this._outSet.delete(nick);
     else this.outNicks().delete(nick);
+    /* v32 : 마지막 사람이 필드에서 나가면(귀환·강제 귀환·접속 끊김 포함) 요괴·정예 자리를 비워 둔다.
+       다음에 들어온 사람이 새 랜덤 자리에서 만난다. */
+    if (this.outOnlineOthers("") === 0) this.fieldResetMonsters();
+  }
+  /* v32 : 나 말고 '지금 접속 중이면서' 필드(zone === 'out')에 나와 있는 사람 수.
+     · 접속이 끊겨 잠든 사람의 DB 행(zone='out')이나 자는 사람은 세지 않는다
+     · 한 명이라도 남아 있으면 몬스터 자리를 그대로 둬서 모두가 같은 자리를 본다 */
+  outOnlineOthers(exclude) {
+    const here = new Set();
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = this.me(ws);
+      if (a && a.nick) here.add(a.nick);
+    }
+    let n = 0;
+    for (const nick of this.outNicks()) {
+      if (nick === exclude) continue;
+      if (this._sleepSet && this._sleepSet.has(nick)) continue;
+      if (!here.has(nick)) continue;
+      n++;
+    }
+    return n;
+  }
+  /* v32 : 필드 몬스터 자리 모두 비우기 — 일반 요괴·정예(⚡ 벼락 도깨비)·정예 보너스 별까지 지운다.
+     DB 는 건드리지 않고 메모리만 비우므로 다음 ensureYokai() 가 새 랜덤 자리로 다시 배치한다. */
+  fieldResetMonsters() {
+    this.yokai = [];
+    this.elites = [];
+    this.bonusStars = [];
+    this._eliteZoneOrder = null;   /* 정예 구역 순서도 다시 섞는다 */
   }
   /* v25(3) : 필드 별 생성 좌표 — 이용자가 실제로 걸어갈 수 있는 곳(fieldFree)만 고른다.
      · 랜덤 재추첨(최대 200번)으로 벽·바위·장식물·경계·안전지대 밖 빈 땅을 찾고
@@ -2104,6 +2134,8 @@ export class AgitRoom {
     this.elites = this.elites.filter((e) => e.kind === 'elite');
     const wantE = Math.max(0, R.bossCount);
     while (this.elites.length > wantE) this.elites.pop();
+    /* v32 : 새로 배치하는 판이면 정예 구역 순서를 다시 섞는다 (매번 같은 구역 순서가 되지 않게) */
+    if (this.elites.length === 0) this._eliteZoneOrder = null;
     let eid = 0;
     for (const e of this.elites) e.id = 'e' + (eid++);
     const taken = this.elites.map((e) => e.home || { x: e.x, y: e.y });
@@ -2130,7 +2162,17 @@ export class AgitRoom {
       { x0: 2200, x1: 4380, y0: 1000, y1: 1460 },   /* 북동 몬스터 구역 (옛 강) */
       { x0: 3000, x1: 4300, y0: 2100, y1: 2360 }    /* 동남 마당 */
     ];
-    const z = Z[((idx % Z.length) + Z.length) % Z.length];
+    /* v32 : 정예는 idx 순서대로 늘 같은 구역(서쪽→동쪽→북쪽…)에만 나왔다.
+       배치 한 판마다 구역 순서를 한 번 섞어, 재입장할 때마다 다른 쪽에서 마주치게 한다. */
+    if (!Array.isArray(this._eliteZoneOrder) || this._eliteZoneOrder.length !== Z.length) {
+      const ord = Z.map((_, i) => i);
+      for (let i = ord.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const swap = ord[i]; ord[i] = ord[j]; ord[j] = swap;
+      }
+      this._eliteZoneOrder = ord;
+    }
+    const z = Z[this._eliteZoneOrder[((idx % Z.length) + Z.length) % Z.length]];
     const pad = this.yokaiPad(80);
     let best = null, bestD = -1;
     for (let k = 0; k < 48; k++) {
@@ -3114,6 +3156,10 @@ export class AgitRoom {
         }
       }
       if (role !== "haku") trips += 1;
+      /* v32 : 나 말고 필드에 접속 중인 사람이 0명이면 요괴·정예 자리를 비우고 들어간다.
+         (혼자 나갔다 들어올 때마다 새 랜덤 자리 · 여럿이 있으면 기존 자리 그대로) */
+      const outOthersBefore = this.outOnlineOthers(nick);
+      if (outOthersBefore === 0) this.fieldResetMonsters();
       sql.exec("UPDATE players SET zone = 'out', out_gain = ?, out_day = ?, out_trips = ?, out_trip_day = ?, out_ban = 0, seated = '' WHERE nick = ?", gain, today, trips, today, nick);
       this.posLive.set(nick, { x: OUT_ENTRY.x, y: OUT_ENTRY.y, dir: "down", walking: 0, ts: Date.now() });
       this.outAdd(nick);
