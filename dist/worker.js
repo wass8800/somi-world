@@ -2363,6 +2363,68 @@ export class AgitRoom {
     this._fzSpots[zi] = arr;
     return arr;
   }
+  /* v35 : 필드 구역 순서 — 배치 한 판마다 한 번 섞어 쓰고, 새 판이면 다시 섞는다.
+     예전에는 `i % FIELD_ZONES.length` 로 늘 같은 순서(서→북서→북동→동→남)에 차례로 놓여
+     재입장해도 같은 자리 패턴이 반복됐다. */
+  fieldZoneOrder() {
+    const n = FIELD_ZONES.length;
+    if (!Array.isArray(this._zoneOrder) || this._zoneOrder.length !== n) {
+      const ord = [];
+      for (let i = 0; i < n; i++) ord.push(i);
+      for (let i = n - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const t = ord[i]; ord[i] = ord[j]; ord[j] = t;
+      }
+      this._zoneOrder = ord;
+    }
+    return this._zoneOrder;
+  }
+  /* v35 : 구역 사각형 안의 '걸을 수 있고 안전지대 밖' 랜덤 좌표 (연속값 — 격자에 붙지 않는다) */
+  zoneRandSpot(zi, pad, rad) {
+    const n = FIELD_ZONES.length;
+    const z = FIELD_ZONES[((zi % n) + n) % n];
+    if (!z) return null;
+    const x = Math.round(z.x0 + Math.random() * (z.x1 - z.x0));
+    const y = Math.round(z.y0 + Math.random() * (z.y1 - z.y0));
+    if (!this.fieldFree(x, y, rad || 15)) return null;
+    if (this.inFieldSafe(x, y, this.yokaiPad(pad))) return null;
+    return { x, y };
+  }
+  /* v35 : 구역 자리가 다 찼을 때 쓰는 마지막 폴백 — 필드 전체에서 '걸을 수 있고 안전지대 밖' 랜덤 좌표.
+     (예전에는 안전지대 안인 OUT_ENTRY 앞자리로 떨어뜨려 결계 안에 요괴가 서기도 했다.) */
+  fieldRandSpot(pad, rad) {
+    const x = Math.round(OUT.minX + 40 + Math.random() * (OUT.maxX - OUT.minX - 80));
+    const y = Math.round(OUT.minY + 40 + Math.random() * (OUT.maxY - OUT.minY - 80));
+    if (!this.fieldFree(x, y, rad || 15)) return null;
+    if (this.inFieldSafe(x, y, this.yokaiPad(pad))) return null;
+    return { x, y };
+  }
+  /* v35 : 후보 한 점에서 가장 가까운 기존 자리까지의 거리 */
+  spotGap(p, taken) {
+    let md = 1e9;
+    for (const o of taken) {
+      const ox = (o && o.x !== undefined) ? o.x : (o ? o[0] : 0);
+      const oy = (o && o.y !== undefined) ? o.y : (o ? o[1] : 0);
+      const d = Math.hypot(ox - p.x, oy - p.y);
+      if (d < md) md = d;
+    }
+    return md;
+  }
+  /* v35 : '가장 먼 자리(bestD)' 대신 '최소 거리만 지킨 첫 랜덤 자리'를 그대로 채택한다.
+     gaps 는 점점 완화되는 최소 거리 목록(예: 200→140→90)이고, 끝내 못 지키면 그 중 가장 먼 자리로 폴백. */
+  spreadPick(pick, taken, gaps, tries) {
+    let best = null, bestD = -1;
+    for (const gap of gaps) {
+      for (let k = 0; k < tries; k++) {
+        const c = pick();
+        if (!c) continue;
+        const md = this.spotGap(c, taken);
+        if (md >= gap) return c;
+        if (md > bestD) { bestD = md; best = c; }
+      }
+    }
+    return best;
+  }
   ensureYokai() {
     const R = this.fieldRules();
     if (!Array.isArray(this.yokai)) this.yokai = [];
@@ -2371,23 +2433,28 @@ export class AgitRoom {
     let id = 0;
     for (const y of this.yokai) y.id = 'y' + (id++);
     while (this.yokai.length > want) this.yokai.pop();
+    /* v35 : 새 배치 판이면 구역 순서를 다시 섞는다 */
+    if (this.yokai.length === 0) this._zoneOrder = null;
+    const zord = this.fieldZoneOrder();
     for (let i = this.yokai.length; i < want; i++) {
-      const zi = i % FIELD_ZONES.length;
-      const spots = this.fieldZoneSpots(zi);
-      let p = null;
-      if (spots.length) {
-        /* 골고루 : 권역 안에서 가장 멀리 떨어진 후보를 고른다 */
-        let best = null, bestD = -1;
-        for (let k = 0; k < 24; k++) {
-          const c = spots[Math.floor(Math.random() * spots.length)];
-          let md = 1e9;
-          for (const o of this.yokai) md = Math.min(md, Math.hypot(o.x - c[0], o.y - c[1]));
-          if (md > bestD) { bestD = md; best = c; }
+      const zi = zord[i % FIELD_ZONES.length];
+      /* v35 : 구역 안 아무 자리나 랜덤으로 뽑되 '다른 요괴와 200px 이상'만 지키면 바로 채택 —
+         구역 안쪽·가운데·길가·외곽 어디에나 고르게 놓인다. 자리가 모자라면 140→90px 로 완화. */
+      let p = this.spreadPick(() => this.zoneRandSpot(zi, 30, 15), this.yokai, [200, 140, 90], 32);
+      if (!p) {
+        /* 한 구역이 꽉 찼으면 다른 구역 자리로 넘어간다 */
+        for (let t = 0; t < FIELD_ZONES.length && !p; t++) {
+          p = this.spreadPick(() => this.zoneRandSpot(zord[(i + t + 1) % FIELD_ZONES.length], 30, 15), this.yokai, [140, 90], 24);
         }
-        p = best;
       }
-      if (!p) p = [OUT_ENTRY.x, OUT_ENTRY.y - 200];
-      this.yokai.push({ id: 'y' + i, kind: 'mon', zone: zi, x: p[0], y: p[1], tx: p[0], ty: p[1], dir: 'down', walking: false, chase: false, alert: 0, next: 0, stuck: 0, side: i % 2 ? 1 : -1, step: Math.random() * 6 });
+      if (!p) {
+        const spots = this.fieldZoneSpots(zi);
+        if (spots.length) { const c = spots[Math.floor(Math.random() * spots.length)]; p = { x: c[0], y: c[1] }; }
+      }
+      /* v35 : 그래도 자리가 없으면 필드 전체에서 안전지대 밖 랜덤 자리로 */
+      if (!p) p = this.spreadPick(() => this.fieldRandSpot(30, 15), this.yokai, [140, 90], 40);
+      if (!p) p = { x: OUT_ENTRY.x, y: OUT_ENTRY.y - 200 };
+      this.yokai.push({ id: 'y' + i, kind: 'mon', zone: zi, x: p.x, y: p.y, tx: p.x, ty: p.y, dir: 'down', walking: false, chase: false, alert: 0, next: 0, stuck: 0, side: i % 2 ? 1 : -1, step: Math.random() * 6 });
     }
     /* v22 : 정예 ⚡ 벼락 도깨비 — 마릿수 설정만큼 '필드 전역(테마 구역별)'에 고르게 퍼뜨린다 */
     if (!Array.isArray(this.elites)) this.elites = [];
@@ -2410,8 +2477,9 @@ export class AgitRoom {
     }
     return this.yokai;
   }
-  /* v22 : 정예 자리 — 테마 구역(서·동·북·남…)을 돌면서 그 안에서 '이미 놓인 정예와 가장 먼 자리'를 고른다.
-     bossCount 가 늘어도 같은 구역 안에서 서로 떨어져 서고, 한 지점에 몰리지 않는다. */
+  /* v22 : 정예 자리 — 테마 구역(서·동·북·남…)을 돌면서 그 안에서 자리를 고른다.
+     bossCount 가 늘어도 같은 구역 안에서 서로 떨어져 서고, 한 지점에 몰리지 않는다.
+     v35 : '가장 먼 자리'가 아니라 '최소 거리만 지킨 첫 랜덤 자리'를 채택해 구역 안 어디든 자유롭게 선다. */
   eliteHomePick(idx, taken) {
     const Z = [
       { x0: 260, x1: 1400, y0: 1580, y1: 2180 },    /* 서쪽 대나무 숲 */
@@ -2434,28 +2502,30 @@ export class AgitRoom {
     }
     const z = Z[this._eliteZoneOrder[((idx % Z.length) + Z.length) % Z.length]];
     const pad = this.yokaiPad(80);
-    let best = null, bestD = -1;
-    for (let k = 0; k < 48; k++) {
-      const x = z.x0 + Math.random() * (z.x1 - z.x0);
-      const y = z.y0 + Math.random() * (z.y1 - z.y0);
-      if (!this.fieldFree(x, y, 26) || this.inFieldSafe(x, y, pad)) continue;
-      let md = 1e9;
-      for (const o of taken) md = Math.min(md, Math.hypot(o.x - x, o.y - y));
-      if (md > bestD) { bestD = md; best = { x: Math.round(x), y: Math.round(y) }; }
-    }
-    return best;
+    /* v35 : 48번 뽑아 '가장 먼 자리'를 고르면 늘 구역 맨 끝 모서리로 몰렸다.
+       구역 안 아무 자리나 뽑되 기존 정예와 240px 이상이면 바로 채택, 마릿수가 많아 안 나오면
+       140px 로 완화하고, 그래도 없으면 그 중 가장 먼 자리로 폴백한다. */
+    const pick = () => {
+      const x = Math.round(z.x0 + Math.random() * (z.x1 - z.x0));
+      const y = Math.round(z.y0 + Math.random() * (z.y1 - z.y0));
+      if (!this.fieldFree(x, y, 26) || this.inFieldSafe(x, y, pad)) return null;
+      return { x, y };
+    };
+    return this.spreadPick(pick, taken, [240, 140], 48);
   }
-  /* 테마 구역 안에서 못 찾았을 때 — 필드 전체 후보(권역 4곳)에서 아무 데나 빈 자리 */
+  /* 테마 구역 안에서 못 찾았을 때 — 구역을 섞어 돌며 '최소 거리만 지킨 첫 랜덤 자리'
+     v35 : 예전에는 권역마다 40번 뽑아 가장 먼 자리를 골라, 정예가 필드 맨 끝으로만 몰렸다. */
   eliteAnyHome(taken) {
+    const n = FIELD_ZONES.length;
+    const ord = this.fieldZoneOrder();
     let best = null, bestD = -1;
-    for (let zi = 0; zi < FIELD_ZONES.length; zi++) {
-      const spots = this.fieldZoneSpots(zi);
-      for (let k = 0; k < 40 && spots.length; k++) {
-        const c = spots[Math.floor(Math.random() * spots.length)];
-        let md = 1e9;
-        for (const o of taken) md = Math.min(md, Math.hypot(o.x - c[0], o.y - c[1]));
-        if (md > bestD) { bestD = md; best = { x: c[0], y: c[1] }; }
-      }
+    for (let k = 0; k < n; k++) {
+      const zi = ord[k % n];
+      const p = this.spreadPick(() => this.zoneRandSpot(zi, 80, 26), taken, [240, 140], 20);
+      if (!p) continue;
+      const md = this.spotGap(p, taken);
+      if (md >= 140) return p;
+      if (md > bestD) { bestD = md; best = p; }
     }
     return best;
   }

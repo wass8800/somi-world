@@ -50,7 +50,7 @@ consts = dist[c0:c1]
 # 메서드 (dist 기준 — 배포본과 같은 코드인지도 함께 본다)
 names = ["fieldFree(x, y, r)", "inFieldSafe(x, y, pad)", "yokaiPad(extra)", "outNicks()",
          "outAdd(nick)", "outDel(nick)", "outOnlineOthers(exclude)", "fieldResetMonsters()",
-         "fieldZoneSpots(zi)", "ensureYokai()", "eliteHomePick(idx, taken)", "eliteAnyHome(taken)"]
+         "fieldZoneSpots(zi)", "fieldZoneOrder()", "zoneRandSpot(zi, pad, rad)", "fieldRandSpot(pad, rad)", "spotGap(p, taken)", "spreadPick(pick, taken, gaps, tries)", "ensureYokai()", "eliteHomePick(idx, taken)", "eliteAnyHome(taken)"]
 body = "\n".join(method(dist, "  " + s) for s in names).replace("this.", "self.")
 
 # out_enter 처리부 (요청 본문 그대로 — 배선까지 검증한다)
