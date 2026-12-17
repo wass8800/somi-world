@@ -1660,10 +1660,13 @@ function update(dt, now) {
     if (S.role !== 'haku' && !invisibleNow) for (const st of S.outStars) {
       /* v27(15) : 시간이 다 된 보너스 별은 줍지 않는다 */
       if (st.bonus && st.until && Number(st.until) <= Date.now()) continue;
-      if (S.pickSent.has('o' + st.id) && now - (S.pickAt.get('o' + st.id) || 0) < 3000) continue;
+      /* v30(1) : 바깥 별 재시도 대기를 3초 → 0.8초로 줄여 스쳐 지나가거나 렉이 걸려도 곧바로 다시 줍는다 */
+      if (S.pickSent.has('o' + st.id) && now - (S.pickAt.get('o' + st.id) || 0) < 800) continue;
       const d1 = dist(me.x, me.y, st.x, st.y);
       const d2 = dist(me.x, me.y - 46, st.x, st.y);
-      if (Math.min(d1, d2) < 56) {
+      /* v30(1) : 정예 보너스 별은 판정 반경을 56 → 76 으로 넓힌다 (발 위치·몸통 중심 모두) */
+      const pickR = st.bonus ? 76 : 56;
+      if (Math.min(d1, d2) < pickR) {
         S.pickSent.add('o' + st.id);
         S.pickAt.set('o' + st.id, now);
         addAbsorb(st.x, st.y - 8, 1);

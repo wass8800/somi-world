@@ -3191,7 +3191,9 @@ export class AgitRoom {
       const today = this.kstDay(Date.now());
       let gain = cur.day === today ? cur.gain : 0;
       let got = want;
-      if (role !== "haku") {
+      /* v30(2) : 정예 보너스 별(bonusSeq)은 하루 바컸 한도(starCap) 확인·차감 대상에서 뺐다 —
+         한도(기본 200개 등)를 다 콸아도 보너스 별은 언제나 그대로 주워진다. */
+      if (role !== "haku" && !bonusSeq) {
         const cap = this.fieldRules().starCap;
         const left = cap - gain;
         if (left <= 0) {
@@ -3207,7 +3209,8 @@ export class AgitRoom {
         got = Math.min(want, left);
       }
       const stars = (cur.stars || 0) + got;
-      gain += got;
+      /* v30(2) : 보너스 별은 out_gain 에도 넣지 않는다 (일반 바깥 별 누적 규칙은 그대로) */
+      if (!bonusSeq) gain += got;
       if (bonusSeq) {
         this.bonusStars = (this.bonusStars || []).filter((b) => b.seq !== bonusSeq);
       } else {
