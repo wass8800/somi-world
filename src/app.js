@@ -2737,9 +2737,11 @@ function positionBubbles(now) {
     const el = bubbleEls.get(key);
     const shown = e._tagY != null && e._drawn && now - e._drawn < 260;
     /* v28(19) : 캐릭터(이름표 기준점)가 화면 밖으로 나가면 말풍선을 화면 가장자리에 붙여 두지 않고 숨긴다.
-       화면 안에 있을 때만 캐릭터를 따라 움직인다. */
+       화면 안에 있을 때만 캐릭터를 따라 움직인다. (말풍선은 이름표 위로 뜨므로 화면 위쪽은 잘리지 않는 높이까지) */
     const bpx = sx(e.rx), bpy = e._tagY == null ? -1e9 : e._tagY;
-    const inView = shown && bpx > -6 && bpx < VW + 6 && bpy >= 20 && bpy <= VH + 30;
+    const inX = bpx > -6 && bpx < VW + 6;
+    const inView = shown && inX && bpy >= 70 && bpy <= VH + 6;
+    const emoView = shown && inX && bpy >= 34 && bpy <= VH + 6;
     if (e.bubble && e.bubble.until > now && inView) {
       let d = el;
       if (!d) {
@@ -2757,7 +2759,7 @@ function positionBubbles(now) {
 
     /* 감정 표현 말풍선 */
     const ee = emoEls.get(key);
-    if (e.emo && e.emo.until > now && inView) {
+    if (e.emo && e.emo.until > now && emoView) {
       let d = ee;
       if (!d) {
         d = document.createElement('div');
