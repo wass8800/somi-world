@@ -1181,6 +1181,14 @@ function yokaiSmoothVel(old, y, span) {
   const vx = ovx + (nvx - ovx) * a, vy = ovy + (nvy - ovy) * a;
   return [vx, vy];
 }
+/* v34 : 같은 id 라도 새 자리가 180px 넘게 벌어지면(재입장·재배치로 자리가 다시 뽑힘)
+   이전 좌표에서 끌어오지 않고 새 자리에 즉시 세운다 — 몬스터가 옛 자리에 머무는 현상 방지 */
+const YOKAI_SNAP_DIST = 180;
+function yokaiJumped(old, y) {
+  if (!old) return false;
+  const d = Math.hypot(Number(y.x) - Number(old.rx), Number(y.y) - Number(old.ry));
+  return Number.isFinite(d) && d >= YOKAI_SNAP_DIST;
+}
 /* v16 : 서버가 보낸 몬스터 위치를 그대로 쓴다 (모든 화면이 같은 자리) */
 function applyYokai(m) {
   if (S.scene !== 'out') return;
@@ -1198,7 +1206,8 @@ function applyYokai(m) {
   S.yokaiSeen = !!(S.me && seen.has(S.me.nick));
   const prev = new Map((S.yokai || []).map((y) => [y.id, y]));
   const sync = (y) => {
-    const old = prev.get(y.id);
+    const o0 = prev.get(y.id);
+    const old = yokaiJumped(o0, y) ? null : o0;   /* v34 : 멀리 새로 놓였으면 새 자리로 */
     const alertPerf = toPerf(y.at || y.alert || 0);
     if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0, vx: 0, vy: 0, dvx: 0, dvy: 0, walking: !!y.w, chAt: now, seed: 1 + Math.random() * 5, alert: alertPerf, at: alertPerf });
     const span = Math.max(60, now - (old.st0 || now));
@@ -1219,7 +1228,8 @@ function applyYokai(m) {
   S.yokai = (m.list || []).map(sync);
   const prevElite = new Map(((S.elite || []).length ? S.elite : (S.boss ? [S.boss] : [])).map((y) => [y.id, y]));
   const syncE = (y) => {
-    const old = prevElite.get(y.id);
+    const o0 = prevElite.get(y.id);
+    const old = yokaiJumped(o0, y) ? null : o0;   /* v34 : 멀리 새로 놓였으면 새 자리로 */
     const alertPerf = toPerf(y.at || y.alert || 0);
     if (!old) return Object.assign({}, y, { rx: y.x, ry: y.y, px: y.x, py: y.y, st0: now, dt0: 0, vx: 0, vy: 0, dvx: 0, dvy: 0, walking: !!y.w, seed: 1 + Math.random() * 5, chAt: now, alert: alertPerf, at: alertPerf });
     const span = Math.max(60, now - (old.st0 || now));
@@ -6155,6 +6165,11 @@ $('#outGo').addEventListener('click', () => {
   S.outHits = 0;
   send({ t: 'out_enter' });
 });
+/* v34 : 필드 몬스터 화면 상태를 깨끗이 비운다 — 재입장 때 옛 자리·옛 연출이 남지 않게 */
+function clearFieldMonsters() {
+  S.yokai = []; S.elite = []; S.boss = null;
+  S.bossSwing = []; S.strikeFx = []; S.bossNear = 0; S.yokaiSeen = false;
+}
 function enterOutScene() {
   if (!S.me) return;
   clearWorldBubbles();
@@ -6170,12 +6185,7 @@ function enterOutScene() {
   S.me.x = S.me.rx = OUT_SPAWN.x;
   S.me.y = S.me.ry = OUT_SPAWN.y;
   S.invisUntil = 0;
-  S.yokai = [];
-  S.elite = [];
-  S.boss = null;
-  S.yokaiSeen = false;
-  S.bossSwing = [];
-  S.strikeFx = [];
+  clearFieldMonsters();
   zoneKind = '';
   S.cam.x = clamp(S.me.rx - VW / ZOOM / 2, 0, OUTWORLD.W - VW / ZOOM);
   S.cam.y = clamp(S.me.ry - VH / ZOOM * 0.6, 0, OUTWORLD.H - VH / ZOOM);
@@ -6190,8 +6200,8 @@ function leaveOutScene(silent) {
   S.outKnock = null; S.outLock = 0;
   S.retRise = null;
   S.scene = 'in';
-  S.yokai = [];
-  S.elite = []; S.boss = null; S.bossSwing = []; S.strikeFx = []; S.invisUntil = 0; S.bossNear = 0; S.yokaiSeen = false;
+  clearFieldMonsters();
+  S.invisUntil = 0;
   S.galeUntil = 0; S.comboPop = null; S.outArrow = null;
   const bw = $('#bossWarn'); if (bw) bw.classList.add('hidden');
   S.outHits = 0;
