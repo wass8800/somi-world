@@ -2293,7 +2293,6 @@ export class AgitRoom {
     };
   }
   dogLevelOf(nick) {
-    if (!nick) return 1;
     if (!this._dogLv) {
       /* 메모리 사본 — 레벨업할 때만 DB 를 다시 읽는다 (0.8초 틱에서 읽기 금지) */
       this._dogLv = new Map();
@@ -2301,6 +2300,7 @@ export class AgitRoom {
         for (const r of this.sql().exec("SELECT owner, lv FROM dog_levels").toArray()) this._dogLv.set(r.owner, Math.max(1, Math.min(10, Number(r.lv) || 1)));
       } catch (e) {}
     }
+    if (!nick) return 1;
     return Math.max(1, Math.min(10, this._dogLv.get(nick) || 1));
   }
   dogLevelSet(nick, lv) {
@@ -2311,7 +2311,8 @@ export class AgitRoom {
   }
   dogLevelAll() {
     const out = {};
-    if (!this._dogLv) this.dogLevelOf('');
+    this.dogLevelOf('');          /* 메모리 사본을 먼저 읽어 온다 */
+    if (!this._dogLv) return out;
     for (const [k, v] of this._dogLv) out[k] = v;
     return out;
   }
@@ -3268,7 +3269,7 @@ export class AgitRoom {
       this.dogLevelSet(nick, lv + 1);
       this.send(ws, { t: "stars_you", n: stars - need, spent: need });
       this.send(ws, { t: "dog_level", nick, lv: lv + 1, prev: lv, spent: need, cfg });
-      this.broadcastZone("", { t: "dog_level", nick, lv: lv + 1 });
+      this.broadcastZone("", { t: "dog_level", nick, lv: lv + 1 }, ws);
       return;
     }
     /* ── v16 : 소환 캐릭터 상호작용 (달구 산책·밥, 가오나시 별 뿌리기) ── */

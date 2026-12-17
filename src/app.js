@@ -7807,7 +7807,10 @@ function dogLvOf(b) {
   if (!b) return 1;
   const own = b.owner || '';
   const lv = own && S.dogLv ? S.dogLv[own] : 0;
-  return Math.max(1, Math.min(10, Number(lv) || 1));
+  if (Number(lv)) return Math.max(1, Math.min(10, Number(lv)));
+  /* 필드 달구처럼 주인 정보가 없는 그리기는 내 레벨을 쓴다 */
+  const mine = (S.me && S.dogLv) ? S.dogLv[S.me.nick] : 0;
+  return Math.max(1, Math.min(10, Number(mine) || 1));
 }
 function dogLvCfg() {
   const cfg = S.dogCfg || {};
