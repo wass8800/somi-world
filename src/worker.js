@@ -216,7 +216,7 @@ const FIELD_DEFAULT = {
 /* 각 설정값의 허용 범위 [최소, 최대] */
 const FIELD_BOUNDS = {
   monSpeed: [5, 120], monDetect: [80, 1600], monShow: [0, 1], monCount: [1, 24], monStar: [1, 10], monScale: [50, 200],
-  bossSpeed: [5, 120], bossDetect: [80, 1600], bossCount: [0, 6], bossStar: [1, 10], bossShow: [0, 1], bossScale: [50, 200],
+  bossSpeed: [5, 120], bossDetect: [80, 1600], bossCount: [0, 6], bossStar: [1, Infinity], bossShow: [0, 1], bossScale: [50, 200],
   monDetectRx: [80, 1600], monDetectRy: [80, 1600], monDetectOffX: [-600, 600], monDetectOffY: [-600, 600],
   bossDetectRx: [80, 1600], bossDetectRy: [80, 1600], bossDetectOffX: [-600, 600], bossDetectOffY: [-600, 600],
   trainMin: [1, 60], trainStar: [1, 20], charSpeed: [40, 200],
@@ -1018,7 +1018,8 @@ export class AgitRoom {
     const nowH = Date.now();
     if (nowH - (this.hitAt.get(nick) || 0) < 700) return;
     this.hitAt.set(nick, nowH);
-    const n = Math.max(1, Math.min(9, Number(dmg) || 1));
+    /* v28(20) : 별 공격력 상한 없음 — 최소 1 이상 정수만 보장 */
+    const n = Math.max(1, Math.floor(Number(dmg) || 1));
     const stars = Math.max(0, (cur.stars || 0) - n);
     const R = this.fieldRules();
     /* v24 : 별 0개가 되면 강제 귀환(하쿠가 구해줌) — 하쿠가 [필드] 설정에서 끌 수 있다 */
@@ -2288,7 +2289,8 @@ export class AgitRoom {
             y.charge = 0;
             y.strikeAt = now;
             /* v26(2) : 맞은 사람 화면에 '별 -N' 이 또렷이 뜨도록 잃는 별 수를 함께 보낸다 */
-            const lostN = Math.max(1, Math.min(9, Number(R.bossStar) || 1));
+            /* v28(20) : 별 공격력 상한 없음 — 최소 1 이상 정수만 보장하고 설정값 그대로 쓴다 */
+            const lostN = Math.max(1, Math.floor(Number(R.bossStar) || 1));
             this.outBroadcast({ t: 'elite_strike', id: y.id, x: Math.round(target.x * 10) / 10, y: Math.round(target.y * 10) / 10, nick: target.nick, n: lostN });
             this.fieldDamage(target.nick, lostN, true);
           }
@@ -3136,7 +3138,8 @@ export class AgitRoom {
       this.hitAt.set(nick, nowH);
       const R = this.fieldRules();
       const boss = m.kind === "boss" || m.kind === "elite";
-      const dmg = Math.max(1, Math.min(9, boss ? R.bossStar : R.monStar));
+      /* v28(20) : 별 공격력 상한 없음 — 최소 1 이상 정수만 보장 */
+      const dmg = Math.max(1, Math.floor(Number(boss ? R.bossStar : R.monStar)) || 1);
       const stars = Math.max(0, (cur.stars || 0) - dmg);
       /* v24 : 별 0개가 되면 강제 귀환(하쿠가 구해줌) — 하쿠가 [필드] 설정에서 끌 수 있다 */
       if (stars <= 0 && Number(R.zeroRescue)) {

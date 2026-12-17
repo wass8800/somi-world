@@ -932,7 +932,9 @@ function onMsg(m) {
       break;
     /* v27(15) : 정예 ⚡ 벼락 도깨비가 몸에서 튀어내는 보너스 별 */
     case 'elite_bonus': {
-      const st = { id: m.id, x: m.x, y: m.y, gold: true, bonus: true, val: m.val, until: Date.now() + (Number(m.life) || 15000) };
+      /* v28(21) : 사라지기까지의 시간(life)을 함께 저장 — 별 아래 소멸 게이지가 이 값으로 찬다 */
+      const bLife = Math.max(1000, Number(m.life) || 15000);
+      const st = { id: m.id, x: m.x, y: m.y, gold: true, bonus: true, val: m.val, life: bLife, until: Date.now() + bLife };
       S.outStars = (S.outStars || []).filter((o) => o.id !== st.id).concat([st]);
       bonusBurst(m.ex, m.ey, m.x, m.y, m.val, m.id);
       break;
@@ -1088,7 +1090,8 @@ function onMsg(m) {
         S.shakeT0 = performance.now(); S.shakeDur = 420; S.shakeAmp = 12;
         /* 하쿠는 별이 깎이지 않으니 잃었다는 안내를 띄우지 않는다 */
         if (S.role !== 'haku') {
-          const lost = Math.max(1, Math.min(9, Number(m.n) || 1));
+          /* v28(20) : 별 공격력은 상한 없이 설정값 그대로 — 서버가 보낸 잃은 개수를 그대로 보여 준다 */
+          const lost = Math.max(1, Math.floor(Number(m.n) || 1));
           toast('⚡ 벼락에 맞았어! 별 -' + lost);
           addLossFx(lost);
         }
@@ -2541,7 +2544,8 @@ function drawChar(e, isBot, now) {
     g2.textBaseline = 'middle';
     const bw = g2.measureText(txt).width + 8 * K;
     const bh = 10.5 * K;
-    const by = e._tagY - 8.5 * K;
+    /* v28(18) : 이름표(높이 13px)를 파고들지 않게 이름표 위로 배지 높이만큼 띄운다 — 이름표 윗변 + 2px 여백 */
+    const by = e._tagY - (6.5 + 2 + bh / 2);
     g2.fillStyle = 'rgba(58,32,10,.86)';
     roundRect(px - bw / 2, by - bh / 2, bw, bh, 4 * K);
     g2.fill();
@@ -2732,7 +2736,11 @@ function positionBubbles(now) {
     const key = e.nick || e.id;
     const el = bubbleEls.get(key);
     const shown = e._tagY != null && e._drawn && now - e._drawn < 260;
-    if (e.bubble && e.bubble.until > now && shown) {
+    /* v28(19) : 캐릭터(이름표 기준점)가 화면 밖으로 나가면 말풍선을 화면 가장자리에 붙여 두지 않고 숨긴다.
+       화면 안에 있을 때만 캐릭터를 따라 움직인다. */
+    const bpx = sx(e.rx), bpy = e._tagY == null ? -1e9 : e._tagY;
+    const inView = shown && bpx > -6 && bpx < VW + 6 && bpy >= 20 && bpy <= VH + 30;
+    if (e.bubble && e.bubble.until > now && inView) {
       let d = el;
       if (!d) {
         d = document.createElement('div');
@@ -2743,13 +2751,13 @@ function positionBubbles(now) {
       if (d.textContent !== e.bubble.txt) d.textContent = e.bubble.txt;
       d.style.display = 'block';
       const bw = d.offsetWidth || 100;
-      d.style.left = clamp(sx(e.rx), bw / 2 + 4, VW - bw / 2 - 4) + 'px';
-      d.style.top = Math.max(16, e._tagY - 14) + 'px';
+      d.style.left = clamp(bpx, bw / 2 + 4, VW - bw / 2 - 4) + 'px';
+      d.style.top = (bpy - 14) + 'px';
     } else if (el) { el.remove(); bubbleEls.delete(key); }
 
     /* 감정 표현 말풍선 */
     const ee = emoEls.get(key);
-    if (e.emo && e.emo.until > now && shown) {
+    if (e.emo && e.emo.until > now && inView) {
       let d = ee;
       if (!d) {
         d = document.createElement('div');
@@ -2758,8 +2766,8 @@ function positionBubbles(now) {
         emoEls.set(key, d);
         d.textContent = e.emo.e;
       }
-      d.style.left = clamp(sx(e.rx), 18, VW - 18) + 'px';
-      d.style.top = Math.max(12, e._tagY - 18) + 'px';
+      d.style.left = clamp(bpx, 18, VW - 18) + 'px';
+      d.style.top = (bpy - 18) + 'px';
     } else if (ee) { ee.remove(); emoEls.delete(key); }
   }
 }
@@ -6321,10 +6329,13 @@ function drawOutStar(st, now) {
   const px = sx(st.x), py = sy(st.y) + Math.sin(now / (bonus ? 480 : 620) + seed * 1.7) * bob * k;
   if (px < -40 || px > VW + 40 || py < -40 || py > VH + 40) return;
   /* 보너스 별은 사라지기 직전 3초 동안 깜박인다 */
+  /* v28(21) : 깜박임 대신 별 아래에 남은 시간 게이지를 그린다 */
+  let bonusLeft = 0, bonusLife = 0;
   if (bonus && st.until) {
-    const left = Number(st.until) - Date.now();
-    if (left <= 0) return;
-    if (left < 3000 && Math.floor(left / 180) % 2 === 0) return;
+    bonusLeft = Number(st.until) - Date.now();
+    if (bonusLeft <= 0) return;
+    bonusLife = Number(st.life) || (Number(S.field && S.field.eliteStarLife) || 15) * 1000;
+    if (!(bonusLife > 0)) bonusLife = 15000;
   }
   const gold = !!st.gold || bonus;
   if (bonus) {
@@ -6382,6 +6393,30 @@ function drawOutStar(st, now) {
     g2.font = '900 ' + ((bonus ? 11 : 9) * k).toFixed(1) + 'px "Apple SD Gothic Neo",sans-serif';
     g2.textAlign = 'center';
     g2.fillText('+' + num, px, py - (bonus ? 20 : 12) * k);
+  }
+  /* v28(21) : 보너스 별 소멸 게이지 — 별 아래에 배경 트랙 + 남은 시간만큼 차는 금빛 막대 */
+  if (bonus && bonusLife > 0) {
+    const p = clamp(bonusLeft / bonusLife, 0, 1);
+    const bw = 30 * k, bh = 4.4 * k;
+    const bx = px - bw / 2, byy = py + 15.5 * k;
+    g2.save();
+    g2.fillStyle = 'rgba(22,13,4,.66)';
+    roundRect(bx, byy, bw, bh, bh / 2);
+    g2.fill();
+    if (p > 0.015) {
+      const fw = Math.max(bh, bw * p);
+      const gp = g2.createLinearGradient(bx, 0, bx + bw, 0);
+      gp.addColorStop(0, p <= 0.3 ? '#ff9a4a' : '#fff0bc');
+      gp.addColorStop(1, p <= 0.3 ? '#ff5424' : '#ffc63e');
+      g2.fillStyle = gp;
+      roundRect(bx + 0.7, byy + 0.7, Math.max(0, fw - 1.4), bh - 1.4, Math.min((bh - 1.4) / 2, Math.max(0, fw - 1.4) / 2));
+      g2.fill();
+    }
+    g2.strokeStyle = 'rgba(255,214,120,.55)';
+    g2.lineWidth = 1;
+    roundRect(bx, byy, bw, bh, bh / 2);
+    g2.stroke();
+    g2.restore();
   }
 }
 
@@ -7827,15 +7862,23 @@ function openBotMenu(b, acts, cx, cy) {
   el.style.pointerEvents = 'none';
   S.botMenu = { id: b.id };
   const n = acts.length;
+  /* v28(18) : 버튼(지름 58px)끼리 겹치지 않게 반지름(74→96)과 각도 간격(0.52→0.74rad)을 넓히고,
+     부채가 화면 밖으로 잘리지 않도록 기준점을 화면 안쪽으로 당긴다 */
+  const RAD = 96, GAP_ANG = 0.74;
+  const spread = n <= 1 ? 0 : Math.abs((n - 1) / 2 * GAP_ANG);
+  const halfW = Math.round(Math.cos(Math.PI / 2 - spread) * RAD) + 34;
+  const halfH = RAD + 60;
+  const ax = clamp(cx, halfW, Math.max(halfW, VW - halfW));
+  const ay = clamp(cy, halfH, Math.max(halfH, VH - 40));
   acts.forEach((a, i) => {
     const wrap = document.createElement('div');
-    wrap.style.cssText = 'position:absolute;left:' + cx + 'px;top:' + cy + 'px;width:0;height:0;pointer-events:auto';
+    wrap.style.cssText = 'position:absolute;left:' + ax + 'px;top:' + ay + 'px;width:0;height:0;pointer-events:auto';
     const btn = document.createElement('button');
     btn.className = 'bm';
     /* 여러 개면 위쪽으로 부채 모양으로 펼친다 (v26 : 달구는 3개까지) */
-    const ang = -Math.PI / 2 + (n <= 1 ? 0 : (i - (n - 1) / 2) * 0.52);
-    btn.style.left = Math.round(Math.cos(ang) * 74) + 'px';
-    btn.style.top = Math.round(Math.sin(ang) * 74) + 'px';
+    const ang = -Math.PI / 2 + (n <= 1 ? 0 : (i - (n - 1) / 2) * GAP_ANG);
+    btn.style.left = Math.round(Math.cos(ang) * RAD) + 'px';
+    btn.style.top = Math.round(Math.sin(ang) * RAD) + 'px';
     btn.innerHTML = a.icon + '<span>' + a.label + '</span>';
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -7847,7 +7890,7 @@ function openBotMenu(b, acts, cx, cy) {
     el.appendChild(wrap);
   });
   const x = document.createElement('div');
-  x.style.cssText = 'position:absolute;left:' + cx + 'px;top:' + cy + 'px;width:0;height:0;pointer-events:auto';
+  x.style.cssText = 'position:absolute;left:' + ax + 'px;top:' + ay + 'px;width:0;height:0;pointer-events:auto';
   const xb = document.createElement('button');
   xb.className = 'bm';
   xb.style.cssText += 'width:34px;height:34px;margin:-17px 0 0 -17px;font-size:14px;border-color:#8a7a5a;background:rgba(30,18,8,.92)';
