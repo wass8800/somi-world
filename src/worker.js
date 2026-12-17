@@ -216,7 +216,8 @@ const FIELD_DEFAULT = {
 /* 각 설정값의 허용 범위 [최소, 최대] */
 const FIELD_BOUNDS = {
   monSpeed: [5, 120], monDetect: [80, 1600], monShow: [0, 1], monCount: [1, 24], monStar: [1, 10], monScale: [50, 200],
-  bossSpeed: [5, 120], bossDetect: [80, 1600], bossCount: [0, 6], bossStar: [1, Infinity], bossShow: [0, 1], bossScale: [50, 200],
+  /* v33 : 정예 마릿수 상한 해제 — 하쿠가 정한 값 그대로 적용 (0 ~ 무제한) */
+  bossSpeed: [5, 120], bossDetect: [80, 1600], bossCount: [0, Infinity], bossStar: [1, Infinity], bossShow: [0, 1], bossScale: [50, 200],
   monDetectRx: [80, 1600], monDetectRy: [80, 1600], monDetectOffX: [-600, 600], monDetectOffY: [-600, 600],
   bossDetectRx: [80, 1600], bossDetectRy: [80, 1600], bossDetectOffX: [-600, 600], bossDetectOffY: [-600, 600],
   trainMin: [1, 60], trainStar: [1, 20], charSpeed: [40, 200],
