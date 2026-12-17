@@ -400,6 +400,7 @@ function onMsg(m) {
       S.fieldBgmVer = (m.meta && m.meta.fieldBgm) || 0;
       S.myStars = m.you.stars || 0;
       S.field = m.field || (m.meta && m.meta.field) || S.field;
+      syncDogCfg();
       if (m.meta && m.meta.out && m.meta.out.safe) applySafeSize(m.meta.out.safe.rx || m.meta.out.safe.r, m.meta.out.safe.ry || m.meta.out.safe.r);
       S.fieldSkills = m.fieldSkills || { teleport: 0, return: 0, invis: 0 };
       S.seat = {};
@@ -967,6 +968,7 @@ function onMsg(m) {
     /* ── v16 : 필드 설정 · 필드스킬 · 몬스터 동기화 ── */
     case 'field_rules':
       S.field = m.rules || S.field;
+      syncDogCfg();
       if (m.stats) S.fieldStats = m.stats;
       applyFieldSafe(S.field);
       mergeYokaiRules(m.rules);
@@ -980,6 +982,7 @@ function onMsg(m) {
       break;
     case 'field_rules_saved':
       S.field = m.rules || S.field;
+      syncDogCfg();
       S.fieldStats = m.stats || S.fieldStats;
       applyFieldSafe(S.field);
       mergeYokaiRules(m.rules);
@@ -7821,6 +7824,16 @@ function dogLvCfg() {
   };
 }
 function paintDogBadge() { /* 배지는 캔버스에 바로 그리므로 DOM 갱신은 없다 */ }
+/* v26 : 하쿠가 달구 레벨 수치를 바꿔 저장하면 화면 설정도 함께 맞춘다 */
+function syncDogCfg() {
+  const f = S.field || {};
+  if (!Array.isArray(f.dogLvSpeed) && !Array.isArray(f.dogLvRange)) return;
+  S.dogCfg = {
+    cost: Array.isArray(f.dogLvCost) ? f.dogLvCost : (S.dogCfg && S.dogCfg.cost),
+    speed: Array.isArray(f.dogLvSpeed) ? f.dogLvSpeed : (S.dogCfg && S.dogCfg.speed),
+    range: Array.isArray(f.dogLvRange) ? f.dogLvRange : (S.dogCfg && S.dogCfg.range)
+  };
+}
 function dogRingOn() {
   const f = S.field || {};
   return f.dogRingOn === undefined ? true : !!Number(f.dogRingOn);
