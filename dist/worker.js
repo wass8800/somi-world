@@ -2795,20 +2795,25 @@ export class AgitRoom {
     this.broadcast({ t: 'rank', list: this.rankList() });
   }
 
-  /* ── v16 : 테스트 계정 (테스트 / 1111 / 별 1000) ── */
+  /* ── v16 : 테스트 계정 (테스트 / 1111 / 별 999) · v29 : 접속할 때마다 999로 초기화 ── */
   async ensureTestAccount() {
     const ex = this.sql().exec("SELECT nick FROM players WHERE nick = '테스트'").toArray()[0];
     if (ex) {
       const r = this.sql().exec("SELECT COALESCE(role,'') AS role FROM players WHERE nick = '테스트'").toArray()[0];
-      if (!r || r.role !== 'test') this.sql().exec("UPDATE players SET role = 'test', stars = 1000, away = 1, sleeping = 1, sid = '' WHERE nick = '테스트'");
+      if (!r || r.role !== 'test') this.sql().exec("UPDATE players SET role = 'test', stars = 999, away = 1, sleeping = 1, sid = '' WHERE nick = '테스트'");
       return;
     }
     const pw = await hashPw('테스트', '1111');
     const prof = JSON.stringify({ kind: 'spr', spr: 'girl2', facing: 'right', role: 'test' });
     this.sql().exec(
-      "INSERT OR IGNORE INTO players (nick, pw, prof, x, y, dir, walking, sleeping, sid, role, ts, stars, away, sleep_ts, facing) VALUES ('테스트',?,?,520,760,'down',0,1,'','test',?,1000,1,0,'right')",
+      "INSERT OR IGNORE INTO players (nick, pw, prof, x, y, dir, walking, sleeping, sid, role, ts, stars, away, sleep_ts, facing) VALUES ('테스트',?,?,520,760,'down',0,1,'','test',?,999,1,0,'right')",
       pw, prof, Date.now()
     );
+  }
+  /* v29 : [테스트] 계정은 접속(로그인·재접속)할 때마다 별 999개로 초기화한다.
+     접속 중 별 획득·사용·벼락 차감은 일반 규칙 그대로 — 무한 사용 우회는 없다. */
+  resetTestStars(nick) {
+    try { this.sql().exec("UPDATE players SET stars = 999 WHERE nick = ?", nick); } catch (e) {}
   }
 
   /* ── 별사탕 리스폰 ──
@@ -3233,7 +3238,7 @@ export class AgitRoom {
 
       /* login */
       let row = sql.exec("SELECT * FROM players WHERE nick = ?", nickIn).toArray()[0];
-      /* v16 : [테스트] 계정 (비번 1111 · 별 1000개) — 처음 들어올 때 만들어 둔다 */
+      /* v16 : [테스트] 계정 (비번 1111 · 별 999개) — 처음 들어올 때 만들어 둔다 */
       if (!row && nickIn === "테스트" && pw === "1111") {
         await this.ensureTestAccount();
         row = sql.exec("SELECT * FROM players WHERE nick = ?", nickIn).toArray()[0];
@@ -3266,6 +3271,12 @@ export class AgitRoom {
       }
       const prof = JSON.parse(row.prof);
       const role = row.role || prof.role || "";
+      /* v29 : [테스트] 계정은 접속할 때마다 별 999개로 초기화한다 (새로고침·재접속 포함)
+         DB 와 welcome 의 you.stars 가 함께 999 가 되고, 접속 중 증감은 일반 규칙을 따른다 */
+      if (role === "test") {
+        this.resetTestStars(nickIn);
+        row.stars = 999;
+      }
       /* v24 : 하쿠는 NPC 하쿠가 서 있던 좌표 그대로 입장 */
       if (role === "haku") {
         const hs = this.hakuNpcSpot(sql);
