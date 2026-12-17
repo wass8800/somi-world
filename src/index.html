@@ -534,8 +534,14 @@
       background:rgba(58,10,6,.92);border:2px solid #ff9a6a;color:#ffe6da;font-size:12.5px;font-weight:900;
       text-shadow:0 0 10px rgba(255,120,80,.8);box-shadow:0 8px 22px rgba(0,0,0,.6);animation:bwPulse 1.4s ease-in-out infinite;
       line-height:1.5;word-break:keep-all}
-  #bossWarn b{display:block;font-size:13px;color:#fff3ea}
+  #bossWarn b{display:block}
   #bossWarn span{display:block;font-size:11.5px;color:#ffd6c4;font-weight:800;margin-top:1px}
+  /* v26(4) : 경고창 안 가로형 탐지 게이지 */
+  #bossWarn .bwGauge{display:block;position:relative;margin-top:4px;height:7px;border-radius:999px;
+      background:rgba(90,16,8,.75);border:1px solid rgba(255,150,120,.6);overflow:hidden}
+  #bossWarn .bwGauge b{display:block;height:100%;width:0%;border-radius:999px;
+      background:linear-gradient(90deg,#ffd15a,#ff8a3c 55%,#ff3b1f);
+      box-shadow:0 0 8px rgba(255,120,60,.8);transition:width .12s linear}
   @keyframes bwPulse{0%,100%{box-shadow:0 8px 22px rgba(0,0,0,.6),0 0 0 rgba(255,120,80,0)}
       50%{box-shadow:0 8px 22px rgba(0,0,0,.6),0 0 24px rgba(255,120,80,.85)}}
   /* 필드 전용 둥근 스킬 버튼 */
@@ -628,11 +634,11 @@
   #outGuideShop .ogsBtn:active{background:linear-gradient(#d39242,#ad6325)}
   #outGuideShopMy{font-size:9.5px;font-weight:800;color:#6b4a30;text-align:center;margin-top:5px}
   /* v25(8) : 전 화면 오류제보 버튼(최상단) · 제보 모달 */
-  #bugReportBtn{position:fixed;top:70px;right:7px;z-index:2000;display:flex;align-items:center;gap:4px;
-      padding:5px 9px;border-radius:999px;border:1.5px solid #ffd27a;background:rgba(26,15,9,.9);color:#ffe9c4;
-      font-family:inherit;font-size:10.5px;font-weight:900;letter-spacing:-.2px;line-height:1.1;
-      box-shadow:0 3px 10px rgba(0,0,0,.55);backdrop-filter:blur(2px);touch-action:manipulation;cursor:pointer}
-  #bugReportBtn span{font-size:12px;line-height:1}
+  #bugReportBtn{position:fixed;top:44px;right:6px;z-index:2000;display:block;
+      padding:2px 7px;border-radius:0 0 8px 8px;border:1.5px solid #ffd27a;border-top:0;background:rgba(26,15,9,.92);color:#ffe9c4;
+      font-family:inherit;font-size:9.5px;font-weight:900;letter-spacing:-.2px;line-height:1.15;
+      box-shadow:0 3px 10px rgba(0,0,0,.45);backdrop-filter:blur(2px);touch-action:manipulation;cursor:pointer;opacity:.94}
+  #bugReportBtn span{font-size:10.5px;line-height:1}
   #bugReportBtn:active{transform:scale(.95);background:#4a2f16}
   #bugReport{position:fixed;inset:0;z-index:2100;display:flex;align-items:center;justify-content:center;padding:14px;
       background:rgba(8,5,4,.8);backdrop-filter:blur(2px);overflow-y:auto}
@@ -730,7 +736,7 @@
     <div id="starNotice" class="hidden">✨ 다실에 반짝이는 별이 나타났어요!</div>
     <div id="outBar" class="hidden"><span>💥 <b id="outHits">0</b></span><span id="outHint">🏮 입구 문으로 들어가요</span></div>
     <div id="zoneBadge" class="hidden">안전구역</div>
-    <div id="bossWarn" class="hidden"><b>⚠️ ⚡ 벼락 도깨비의 구역이에요</b><span>오래 감지되면 번개를 맞아요!!</span></div>
+    <div id="bossWarn" class="hidden"><span>오래 탐지되면 벼락을 맞아요</span><i class="bwGauge"><b></b></i></div>
     <div id="fieldBar" class="hidden">
       <button class="fskill" data-fs="teleport" title="질풍"><i>⚡</i><b>질풍</b><u id="fsTeleport">0</u><span class="fsTimer"><b></b><small>초</small></span></button>
       <button class="fskill" data-fs="return" title="귀환"><i>🏮</i><b>귀환</b><u id="fsReturn">0</u><span class="fsTimer"><b></b><small>초</small></span></button>
@@ -776,7 +782,6 @@
     </div>
     <div id="panelBody">
       <div id="panelLeft">
-        <button id="starBtn" title="내 별 · 별 메뉴"><span class="sbi">⭐</span><span class="sbl">내가 모은 별</span><b id="myStars">0</b></button>
         <div id="joy"><div id="joyKnob"></div></div>
       </div>
       <div id="chatMain">
@@ -1294,6 +1299,18 @@
         <div class="adminRow"><label>목줄/탐지 가로 (px)</label><input id="frDogRange" type="number" min="60" max="450" step="10" value="140"><span class="tiny ryAuto" id="frDogRyAuto">세로 자동 84px</span></div>
         <div class="adminRow"><label>목줄 지속 시간 (초)</label><input id="frDogWalkSec" type="number" min="30" max="600" step="10" value="120"></div>
         <div class="adminRow"><label>목줄 쿨타임 (초)</label><input id="frDogCoolSec" type="number" min="0" max="1800" step="10" value="60"></div>
+        <div class="adminRow" style="display:block">
+          <label style="display:block;margin-bottom:3px;text-align:left">🏅 레벨업 필요 별 (Lv1→2 … Lv9→10 · 9개)</label>
+          <input id="frDogLvCost" type="text" inputmode="numeric" style="width:100%" placeholder="2,3,4,5,6,8,10,13,16">
+        </div>
+        <div class="adminRow" style="display:block">
+          <label style="display:block;margin-bottom:3px;text-align:left">🏃 레벨별 이동 속도 (px/s · 10개)</label>
+          <input id="frDogLvSpeed" type="text" inputmode="numeric" style="width:100%" placeholder="175,185,196,208,220,233,247,262,278,295">
+        </div>
+        <div class="adminRow" style="display:block">
+          <label style="display:block;margin-bottom:3px;text-align:left">📡 레벨별 목줄·탐지 가로 (px · 10개)</label>
+          <input id="frDogLvRange" type="text" inputmode="numeric" style="width:100%" placeholder="140,158,176,196,218,242,268,296,326,360">
+        </div>
         <div class="adminRow"><label>탐지 테두리 표시 (점선 타원)</label><label class="swWrap"><input id="frDogRingOn" type="checkbox" checked><span>ON / OFF</span></label></div>
         <div class="adminRow" style="display:block">
           <label style="display:block;margin-bottom:4px;text-align:left">멍멍! 짖을 몬스터</label>
@@ -1633,6 +1650,7 @@
 <script>__V5SPR__</script>
 <script>__V6SPR__</script>
 <script>__V11SPR__</script>
+<script>__V26SPR__</script>
 <script>__MAP__</script>
 <script>__ART__</script>
 <script>__APP__</script>

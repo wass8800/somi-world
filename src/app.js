@@ -86,7 +86,8 @@ const S = {
   bossSwing: [], bossNear: 0, dog: {}, botMenu: null, fieldShopMsg: '', yokaiRules: null,
   /* v17 */ elite: [], yokaiSeen: false, strikeFx: [], moveBuf: { dir: 'down', t: 0 }, retRise: null, landedAt: 0,
   /* v18 */ fieldBgmVer: 0, galeUntil: 0, comboPop: null,
-  /* v21 */ fieldVolPct: null, tpGhosts: [], tpNote: null
+  /* v21 */ fieldVolPct: null, tpGhosts: [], tpNote: null,
+  /* v26 */ dogLv: {}, dogCfg: null, lossFx: []
 };
 window.__somi = S;
 window.__spriteFor = (e, isBot) => spriteFor(e, !!isBot);
@@ -403,6 +404,8 @@ function onMsg(m) {
       S.fieldSkills = m.fieldSkills || { teleport: 0, return: 0, invis: 0 };
       S.seat = {};
       if (m.seated) S.seat[m.you.nick] = m.seated;
+      /* v26 : 달구 레벨 목록을 받아 둔다 */
+      send({ t: 'dog_level_get' });
       S.players.clear();
       (m.players || []).forEach((p) => { if (p.nick !== m.you.nick) addPlayer(p); });
       S.chat = m.chat || [];
@@ -1056,7 +1059,11 @@ function onMsg(m) {
       if (S.me && m.nick === S.me.nick) {
         S.shakeT0 = performance.now(); S.shakeDur = 420; S.shakeAmp = 12;
         /* 하쿠는 별이 깎이지 않으니 잃었다는 안내를 띄우지 않는다 */
-        if (S.role !== 'haku') toast('⚡ 벼락에 맞았어! 별을 잃었어요');
+        if (S.role !== 'haku') {
+          const lost = Math.max(1, Math.min(9, Number(m.n) || 1));
+          toast('⚡ 벼락에 맞았어! 별 -' + lost);
+          addLossFx(lost);
+        }
       } else if (S.scene === 'out') {
         S.shakeT0 = performance.now(); S.shakeDur = 240; S.shakeAmp = 5;
       }
@@ -1079,6 +1086,20 @@ function onMsg(m) {
       if (S.fieldDog) S.fieldDog.barkT = performance.now();
       break;
     }
+    case 'dog_levels':
+      S.dogLv = m.list || {};
+      if (m.cfg) S.dogCfg = m.cfg;
+      break;
+    case 'dog_level':
+      if (m.nick) S.dogLv[m.nick] = Math.max(1, Math.min(10, Number(m.lv) || 1));
+      if (m.cfg) S.dogCfg = m.cfg;
+      if (m.nick && S.me && m.nick === S.me.nick) {
+        toast('🐕 달구가 lv.' + m.lv + ' 이 되었어요!' + (m.spent ? ' (별 ' + m.spent + '개 사용)' : ''));
+        SFX.chime();
+        closeBotMenu();
+      }
+      paintDogBadge();
+      break;
     case 'dog_state':
       if (!m.id) break;
       S.dog[m.id] = { walk: !!m.walk, walkUntil: m.walkUntil || 0, follow: !!m.follow, followUntil: m.followUntil || 0, feed: !!m.feed, nick: m.nick || '' };
@@ -1235,6 +1256,7 @@ function applyRoster(list) {
 function addBot(b, old) {
   const rec = {
     id: b.id, char: b.char, name: b.name || b.char, mode: b.mode || 'bot', controlled: !!b.controlled,
+    owner: b.owner || '',
     sleeping: !!b.sleeping,
     x: b.x, y: b.y, rx: b.x, ry: b.y, tx: b.x, ty: b.y,
     dir: b.dir || 'down', walking: !!b.walking && !b.sleeping,
@@ -1293,9 +1315,14 @@ canvas.addEventListener('pointerdown', (e) => {
         return;
       }
     }
-    /* v16 : 방석을 터치하면 앉는다 */
+    /* v16 : 방석을 터치하면 앉는다 · v26(11) : 바이킹·회전목마·미끄럼틀·그네·트램폴린은 타고 논다 */
     const furn = hitFurn(p.x, p.y);
-    if (furn && furn.type === 'cushion') { seatMe(furn); return; }
+    const RIDE = ['cushion', 'viking', 'carousel', 'slide', 'swing', 'trampoline'];
+    if (furn && RIDE.indexOf(furn.type) >= 0) {
+      if (dist(S.me.x, S.me.y, furn.x, furn.y) > 190) { toast('조금 더 가까이 가서 터치해 주세요'); return; }
+      seatMe(furn);
+      return;
+    }
     /* v23 : 크리스마스 트리를 터치하면 전구가 반짝이고 따뜻한 한마디 */
     if (furn && furn.type === 'xmas_tree') {
       xmasTapFx(furn.id);
@@ -1833,6 +1860,8 @@ function draw(now) {
   /* 가구 + 캐릭터 (y 순) */
   /* 바깥 입구 안전 구역 : 숨쉬는 황금빛 테두리 (캐릭터 뒤) */
   if (S.scene === 'out') drawSafeFx(now);
+  /* v26(8) : 달구 탐지 원의 뒤쪽(위) 반원은 캐릭터를 그리기 전에 바닥에 깐다 */
+  if (S.scene === 'out') drawDogRing(now, 'back');
 
   tagBoxes.length = 0;
   const list = [];
@@ -1908,6 +1937,8 @@ function draw(now) {
     drawGaleFx(now);
   }
   drawAbsorb(now);
+  /* v26(2) : 벼락에 잃은 별 수(-N) */
+  if (S.scene === 'out') drawLossFx(now);
   /* 기차가 떨어뜨린 별 */
   drawFalling(now);
   /* 가구·잠자는 친구를 놓았을 때의 스파클 */
@@ -2033,6 +2064,43 @@ function drawTrainSpan(now) {
 }
 const STAR_COLORS = [['#ffe9a8', '#ffc44d', '#e8981f'], ['#ffd0e0', '#ff8fb4', '#e05a86'], ['#cdf3d8', '#7fe0a8', '#33b070'], ['#d6e6ff', '#8fbaff', '#4a76d8']];
 /* ── v16 : 별이 캐릭터 쪽으로 빨려들어가며 작아지는 모션 ── */
+/* v26(2) : 벼락에 맞아 잃은 별 수(-N)를 캐릭터 위에 크게 띄운다 */
+function addLossFx(n) {
+  S.lossFx.push({ n: Math.max(1, n || 1), t0: performance.now() });
+  while (S.lossFx.length > 4) S.lossFx.shift();
+}
+function drawLossFx(now) {
+  if (!S.lossFx.length || !S.me) return;
+  const K = Math.max(0.9, Math.min(1.35, VW / 400));
+  const px = sx(S.me.rx), py = sy(S.me.ry);
+  for (const f of S.lossFx) {
+    const age = now - f.t0;
+    if (age < 0 || age > 1400) continue;
+    const p = age / 1400;
+    const rise = Math.pow(p, 0.72) * 64 * K;
+    const a = age < 900 ? 1 : Math.max(0, 1 - (age - 900) / 500);
+    const pop = age < 170 ? 1.5 - 0.5 * (age / 170) : 1;
+    g2.save();
+    g2.globalAlpha = a;
+    g2.textAlign = 'center';
+    g2.textBaseline = 'middle';
+    g2.font = '900 ' + (25 * K * pop).toFixed(1) + 'px "Arial Black","Noto Sans KR",sans-serif';
+    g2.lineJoin = 'round';
+    g2.lineWidth = 5 * K;
+    g2.strokeStyle = 'rgba(58,4,0,.92)';
+    g2.strokeText('-' + f.n, px, py - 96 * K - rise);
+    g2.fillStyle = '#ff4a2a';
+    g2.shadowColor = 'rgba(255,90,40,.9)';
+    g2.shadowBlur = 16 * K;
+    g2.fillText('-' + f.n, px, py - 96 * K - rise);
+    g2.shadowBlur = 0;
+    g2.font = '900 ' + (12 * K * pop).toFixed(1) + 'px "Apple SD Gothic Neo","Noto Sans KR",sans-serif';
+    g2.fillStyle = '#ffd98a';
+    g2.fillText('⭐ ' + f.n + '개 잃었어요', px, py - 96 * K - rise + 20 * K);
+    g2.restore();
+  }
+  S.lossFx = S.lossFx.filter((f) => now - f.t0 <= 1500);
+}
 function addAbsorb(x, y, n) {
   const now = performance.now();
   for (let i = 0; i < Math.max(1, Math.min(3, n || 1)); i++) {
@@ -2428,6 +2496,29 @@ function drawChar(e, isBot, now) {
   if (!isBot && e.role === 'somi') label = '👑 ' + name;
   if (!isBot && (e.role === 'haku' || e.nick === '하쿠')) label = '🐉 ' + name;
   e._tagY = S.photoMode ? null : tag(px, tagY, label, nameColor(name));
+  /* v26(10) : 달구 이름 위에 이름보다 작은 lv.N 배지 */
+  if (isBot && e.char === 'dalgu' && !S.photoMode && e._tagY) {
+    const lv = dogLvOf(e);
+    const txt = 'lv.' + lv;
+    const K = Math.max(0.9, ZOOM);
+    g2.save();
+    g2.font = '900 ' + (7.4 * K).toFixed(1) + 'px "Apple SD Gothic Neo","Noto Sans KR",sans-serif';
+    g2.textAlign = 'center';
+    g2.textBaseline = 'middle';
+    const bw = g2.measureText(txt).width + 8 * K;
+    const bh = 10.5 * K;
+    const by = e._tagY - 8.5 * K;
+    g2.fillStyle = 'rgba(58,32,10,.86)';
+    roundRect(px - bw / 2, by - bh / 2, bw, bh, 4 * K);
+    g2.fill();
+    g2.strokeStyle = 'rgba(255,206,120,.7)';
+    g2.lineWidth = 1;
+    roundRect(px - bw / 2, by - bh / 2, bw, bh, 4 * K);
+    g2.stroke();
+    g2.fillStyle = '#ffe3a3';
+    g2.fillText(txt, px, by + 0.4 * K);
+    g2.restore();
+  }
 }
 
 /* ═══════════ 꾸미기 · 옮기기 시각 피드백 ═══════════ */
@@ -2830,16 +2921,19 @@ function paintStars() {
 /* 별이 늘었을 때 : 조이스틱 위 ⭐ 배지에 크게 튀는 바운스 + 황금빛 번쩍임 + 반짝이 파티클 */
 let starFxTimer = 0;
 function starGainFx(n) {
-  const b = $('#starBtn');
+  /* v26(1) : 조이스틱 위 별 배지는 없앴다 — 상단 중앙 별 배지 하나로만 효과를 보인다 */
+  const b = $('#starBtn') || $('#topStar');
   if (!b) return;
-  b.classList.remove('fx');
-  void b.offsetWidth;
-  b.classList.add('fx');
-  clearTimeout(starFxTimer);
-  starFxTimer = setTimeout(() => b.classList.remove('fx'), 760);
+  if ($('#starBtn')) {
+    b.classList.remove('fx');
+    void b.offsetWidth;
+    b.classList.add('fx');
+    clearTimeout(starFxTimer);
+    starFxTimer = setTimeout(() => b.classList.remove('fx'), 760);
+  }
   /* v25(7) : 상단 중앙 별 배지도 같이 튀어 오른다 */
   const tb = $('#topStar');
-  if (tb) {
+  if (tb && tb !== b) {
     tb.classList.remove('fx');
     void tb.offsetWidth;
     tb.classList.add('fx');
@@ -3981,15 +4075,26 @@ $('#ticketClose').addEventListener('click', () => $('#ticket').classList.add('hi
 $('#ticketNew').addEventListener('click', () => send({ t: 'invite_new' }));
 
 /* ═══════════ 방 꾸미기 ═══════════ */
-const DECO_ORDER = ['xmas_tree', 'cushion', 'table', 'lamp', 'plant', 'shelf', 'bear', 'drawers'];
+const DECO_ORDER = ['xmas_tree', 'cushion', 'table', 'lamp', 'plant', 'shelf', 'bear', 'drawers',
+  /* v26(11) : 아이들 놀이 가구 */
+  'viking', 'carousel', 'slide', 'swing', 'trampoline', 'ballpool', 'sandbox'];
+/* v26 : 탈 수 있는 놀이 가구 가격(별) — 서버 FURN_PRICE 와 같은 값 */
+const FURN_PRICE = { viking: 20, carousel: 25, slide: 12, swing: 10, trampoline: 15 };
 function buildDecoBar() {
   const row = $('#decoRow');
   row.innerHTML = '';
   DECO_ORDER.forEach((type) => {
     if (!FURN[type]) return;
+    const price = FURN_PRICE[type] || 0;
+    const canBuy = !price || S.role === 'haku' || (S.myStars || 0) >= price;
     const b = document.createElement('button');
-    b.className = 'fchip';
-    b.textContent = FURN[type].label;
+    b.className = 'fchip' + (canBuy ? '' : ' locked');
+    b.textContent = FURN[type].label + (price ? ' · ★' + price : '');
+    if (!canBuy) {
+      b.addEventListener('click', () => toast('별 ' + price + '개가 있어야 놓을 수 있어요 (지금 ' + (S.myStars || 0) + '개)'));
+      row.appendChild(b);
+      return;
+    }
     b.addEventListener('click', () => {
       const wx = clamp(S.cam.x + VW / ZOOM / 2, WORLD.minX, WORLD.maxX);
       const wy = clamp(S.cam.y + VH / ZOOM * 0.62, WORLD.minY + 40, WORLD.maxY);
@@ -4097,6 +4202,36 @@ const BGM = {
     this.want = true;
     if (this.ac.state === 'suspended') this.ac.resume();
     this.applyZone();
+    this.watch();
+  },
+  /* v26(6) : 배경음이 저절로 멈추거나 끊기면 다시 틀어 준다 (폰 화면 잠금·앱 전환 뒤 복귀) */
+  watch() {
+    if (this.watchT) return;
+    this.watchT = setInterval(() => {
+      const a = this.audio;
+      if (!a || !this.want) return;
+      if (document.visibilityState === 'hidden') return;
+      const need = S.scene === 'out' || !!S.bgmVer || !!S.fieldBgmVer;
+      if (!need) return;
+      if (a.paused) {
+        try { const p = a.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+      }
+    }, 2500);
+  },
+  /* v26(6) : 필드 BGM 을 끊기지 않게 — 곡 전체를 blob 으로 받아 두고 그 주소로 튼다
+     (스트리밍 도중 범위 요청이 밀려 '중간중간 끊기던' 문제를 없앤다) */
+  blob: {},
+  async localSrc(v, src) {
+    if (this.blob[v]) return this.blob[v];
+    try {
+      const r = await fetch(src, { cache: 'force-cache' });
+      if (!r.ok) return src;
+      const b = await r.blob();
+      if (!b || !b.size) return src;
+      const u = URL.createObjectURL(b);
+      this.blob[v] = u;
+      return u;
+    } catch (e) { return src; }
   },
   /* v18 : 다실 · 필드마다 다른 배경 음악 (v21 : 필드에는 올린 곡이 없으면 내장 기본 필드 음악이 나온다) */
   applyZone() {
@@ -4194,7 +4329,15 @@ const BGM = {
       this.audio.loop = true;
       this.audio.preload = 'auto';
       this.audio.setAttribute('playsinline', '');
+      /* v26(6) : 끝에 닿아 멈춰도 바로 이어서 다시 튼다 */
+      this.audio.addEventListener('ended', () => {
+        try { this.audio.currentTime = 0; const p = this.audio.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+      });
+      this.audio.addEventListener('stalled', () => {
+        try { const p = this.audio.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+      });
     }
+    this.watch();
     const used = ver || (field ? S.fieldBgmVer : S.bgmVer) || 0;
     const v = (field ? 'f' : 'r') + String(used);
     const target = field ? fieldVolGain() : volAudio();
@@ -4242,7 +4385,22 @@ const BGM = {
       } catch (e) {}
       this.fadeTo(target, 420);
     };
-    if (!a.src || a.paused) { start(); return; }
+    /* v26(6) : 먼저 곡을 통째로 받아 blob 주소로 튼다 — 받는 동안은 지금 곡을 계속 틀어 둔다 */
+    const begin = () => {
+      this.localSrc(v, src).then((u) => {
+        if (a.dataset.v === v) return;      /* 그 사이 다른 곡으로 바뀌었으면 버린다 */
+        a.dataset.v = v;
+        const wasPlaying = !a.paused && a.src;
+        if (u === src) { if (!wasPlaying) start(); return; }
+        const from = a.volume;
+        a.src = u;
+        try { a.load(); } catch (e) {}
+        a.volume = wasPlaying ? from : 0;
+        try { const p = a.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+        this.fadeTo(target, 420);
+      });
+    };
+    if (!a.src || a.paused) { begin(); return; }
     const from = a.volume, t0 = performance.now(), d = 220;
     this.fadeT = setInterval(() => {
       const p = Math.min(1, (performance.now() - t0) / d);
@@ -5662,6 +5820,8 @@ $('#skAdd').addEventListener('click', () => {
   $('#skMsg').textContent = '등록했어요. [스킬 준비중]으로 보여요.';
 });
 if ($('#skCommon')) $('#skCommon').addEventListener('change', (e) => send({ t: 'skill_common_set', on: e.target.checked ? 1 : 0 }));
+/* v26(3) : 공통 1세트에 포함되는 다실 기본 스킬 목록 (서버 ROOM_COMMON_SKILLS 와 같다) */
+const ROOM_COMMON_IDS = ['deco', 'invite', 'kick', 'myfriend', 'movefriend', 'stargift'];
 function renderSkillAdmin() {
   const box = $('#skillAdminList');
   if (!box) return;
@@ -5675,6 +5835,40 @@ function renderSkillAdmin() {
     p.className = 'modalSub';
     p.textContent = '불러오는 중…';
     box.appendChild(p);
+    return;
+  }
+  /* v26(3) : 공통 적용이 켜져 있으면 이용자별 목록 대신 공통 1세트만 보여 준다 */
+  if (Number(data.common)) {
+    const d = document.createElement('div');
+    d.className = 'li';
+    d.style.flexWrap = 'wrap';
+    const nm = document.createElement('span');
+    nm.className = 'nm';
+    nm.style.flexBasis = '100%';
+    nm.textContent = '🌟 전체 이용자 공통 1세트';
+    d.appendChild(nm);
+    const nm2 = document.createElement('span');
+    nm2.className = 'tm';
+    nm2.style.flexBasis = '100%';
+    nm2.textContent = '아래 한 세트가 모든 이용자에게 똑같이 적용돼요.';
+    d.appendChild(nm2);
+    const set = data.commonSet || {};
+    const ids = Array.isArray(data.commonIds) ? data.commonIds : ROOM_COMMON_IDS;
+    ids.forEach((sid) => {
+      const s = (data.skills || []).find((x) => x.id === sid) || { id: sid, name: sid, ready: 1 };
+      const label = document.createElement('label');
+      label.style.cssText = 'display:flex;align-items:center;gap:3px;font-size:9px;font-weight:800;color:#5b3a24;background:#f6e8cd;border:1px solid #d8bd93;border-radius:9px;padding:2px 5px';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = set[sid] === undefined ? true : !!Number(set[sid]);
+      cb.style.accentColor = '#7a2418';
+      cb.addEventListener('change', () => send({ t: 'skill_common_skill', skill: sid, on: cb.checked ? 1 : 0 }));
+      const t = document.createElement('span');
+      t.textContent = s.name + (s.ready === 0 ? ' (준비중)' : '');
+      label.appendChild(cb); label.appendChild(t);
+      d.appendChild(label);
+    });
+    box.appendChild(d);
     return;
   }
   data.users.forEach((u) => {
@@ -6247,21 +6441,27 @@ function updateYokai(dt, now) {
   if (fdog) {
     const dd = Math.hypot(fdog.ax - fdog.rx, fdog.ay - fdog.ry);
     if (dd > 0.4) {
-      const mv = Math.min(dd, 250 * dt);
+      const mv = Math.min(dd, 400 * dt);
       fdog.rx += (fdog.ax - fdog.rx) / dd * mv;
       fdog.ry += (fdog.ay - fdog.ry) / dd * mv;
       fdog.walking = true;
     }
   }
-  /* 정예 근처 : 화면 위쪽 경고 */
-  let near = false;
+  /* v26(4) : 벼락 도깨비에게 실제로 '내가' 탐지됐을 때만 경고창을 띄운다 */
+  let watcher = null;
   for (const e of (S.elite || [])) {
-    if (Math.hypot(S.me.x - e.x, S.me.y - e.y) < 460) { near = true; break; }
+    if (S.me && e.tg && e.tg === S.me.nick) { watcher = e; break; }
   }
+  const near = !!watcher;
   if (!!near !== !!S.bossNear) {
     S.bossNear = near ? 1 : 0;
     const el = $('#bossWarn');
     if (el) el.classList.toggle('hidden', !near);
+  }
+  /* 경고창 안 가로형 탐지 게이지 — 낙뢰가 차오르는 만큼 채운다 */
+  if (watcher) {
+    const bar = document.querySelector('#bossWarn .bwGauge b');
+    if (bar) bar.style.width = Math.round(yokaiCharge(watcher, performance.now()) * 100) + '%';
   }
 }
 
@@ -6302,6 +6502,8 @@ function drawYokai(y, now) {
   const kindOn = !kindMap || kindMap[ringKind] === undefined ? true : !!Number(kindMap[ringKind]);
   const showDetect = (elite ? R.bossShow : R.monShow) && ringOn && kindOn;
   const nearMe = S.me ? Math.hypot(S.me.x - y.x, S.me.y - y.y) < 1100 : false;
+  /* v26(8) : 바닥 탐지 원의 입체감 — 뒤쪽(위) 반원은 몸 뒤, 앞쪽(아래) 반원은 몸 앞에 그린다 */
+  let ring = null;
   if (showDetect && S.scene === 'out' && (elite || nearMe)) {
     /* v20 : 가로 × 세로 타원 + 중심 오프셋 — 서버 판정 ((dx/rx)^2 + (dy/ry)^2 < 1) 과 똑같은 도형 */
     const rxW = (elite ? (R.bossDetectRx || R.bossDetect || 560) : (R.monDetectRx || R.monDetect || 520));
@@ -6325,10 +6527,16 @@ function drawYokai(y, now) {
     g2.restore();
     g2.setLineDash([7, 9]);
     g2.lineDashOffset = -(now / 90) % 16;
-    g2.strokeStyle = y.chase ? (elite ? 'rgba(255,86,54,.55)' : 'rgba(255,120,96,.46)') : hexA(edge, elite ? 0.46 : 0.34);
-    g2.lineWidth = elite ? 2 : 1.2;
-    g2.beginPath(); g2.ellipse(ex, ey, rx, ry, 0, 0, 7); g2.stroke();
+    const ringColor = y.tg && S.me && y.tg === S.me.nick
+      ? (elite ? 'rgba(255,86,54,.72)' : 'rgba(255,120,96,.62)')
+      : (y.chase ? (elite ? 'rgba(255,86,54,.55)' : 'rgba(255,120,96,.46)') : hexA(edge, elite ? 0.46 : 0.34));
+    const ringW = elite ? 2 : 1.2;
+    /* 뒤쪽(위) 반원만 지금 그린다 — 몸을 그린 뒤 앞쪽(아래) 반원을 덮어 그려 몸이 원 안에 서 있는 느낌 */
+    g2.strokeStyle = ringColor;
+    g2.lineWidth = ringW;
+    g2.beginPath(); g2.ellipse(ex, ey, rx, ry, 0, Math.PI, Math.PI * 2); g2.stroke();
     g2.restore();
+    ring = { ex, ey, rx, ry, color: ringColor, w: ringW };
   }
   /* 정예 : 내 발밑에 붉은 경고 원이 2초 동안 스르륵 차오른다 */
   if (elite && (y.ch || 0) > 0.005) drawEliteCharge(y, now);
@@ -6571,6 +6779,16 @@ function drawYokai(y, now) {
     g2.shadowBlur = 0;
     g2.fillStyle = '#ff2a10';
     g2.fillText('!', bx, by);
+    g2.restore();
+  }
+  /* v26(8) : 원의 앞쪽(아래) 반원은 몸 위에 그린다 — 바닥 원 안에 서 있는 입체감 */
+  if (ring) {
+    g2.save();
+    g2.setLineDash([7, 9]);
+    g2.lineDashOffset = -(now / 90) % 16;
+    g2.strokeStyle = ring.color;
+    g2.lineWidth = ring.w;
+    g2.beginPath(); g2.ellipse(ring.ex, ring.ey, ring.rx, ring.ry, 0, 0, Math.PI); g2.stroke();
     g2.restore();
   }
   /* 이름표 : 일반 '그림자 요괴'(회색) · 정예 '⚡ 벼락 도깨비'(파란색) */
@@ -7430,12 +7648,30 @@ function botActions(b) {
   if (art === 'dalgu') {
     const d = S.dog[b.id];
     const walking = !!(d && d.walk && d.walkUntil > Date.now());
+    /* v26(9) : 달구 레벨업 — 최대 lv.10 */
+    const up = { icon: '⬆️', label: '레벨업', act: 'levelup' };
     return walking
-      ? [{ icon: '🔓', label: '목줄 해제', act: 'off' }, { icon: '🍚', label: '밥', act: 'feed' }]
-      : [{ icon: '🐕', label: '산책', act: 'walk' }, { icon: '🍚', label: '밥', act: 'feed' }];
+      ? [{ icon: '🔓', label: '목줄 해제', act: 'off' }, { icon: '🍚', label: '밥', act: 'feed' }, up]
+      : [{ icon: '🐕', label: '산책', act: 'walk' }, { icon: '🍚', label: '밥', act: 'feed' }, up];
   }
   if (art === 'noface') return [{ icon: '⭐', label: '별 뿌리기', act: 'star' }];
   return [];
+}
+/* v26(9) : 달구 레벨업 확인 카드 — 현재 수치 >> 레벨업 후 수치를 보여 주고 별을 쓴다 */
+function showDogLevel(b) {
+  const lv = dogLvOf(b);
+  if (lv >= 10) { toast('🐕 달구는 이미 최고 레벨(lv.10)이에요'); return; }
+  const cfg = dogLvCfg();
+  const cost = Math.max(1, Math.min(99, Number(cfg.cost[lv - 1]) || 3));
+  const curSp = Number(cfg.speed[lv - 1]) || 175, nextSp = Number(cfg.speed[lv]) || curSp;
+  const curRg = Number(cfg.range[lv - 1]) || 140, nextRg = Number(cfg.range[lv]) || curRg;
+  askConfirm(
+    '🐕 달구 레벨업  lv.' + lv + ' → lv.' + (lv + 1),
+    '이동 속도  ' + curSp + ' >> ' + nextSp + ' px/s\n' +
+    '탐지·목줄  ' + curRg + ' >> ' + nextRg + ' px\n' +
+    '필요한 별  ' + cost + '개 (지금 ' + (S.myStars || 0) + '개)',
+    () => send({ t: 'dog_levelup' })
+  );
 }
 function closeBotMenu() {
   const el = $('#botMenu');
@@ -7454,13 +7690,14 @@ function openBotMenu(b, acts, cx, cy) {
     wrap.style.cssText = 'position:absolute;left:' + cx + 'px;top:' + cy + 'px;width:0;height:0;pointer-events:auto';
     const btn = document.createElement('button');
     btn.className = 'bm';
-    /* 두 개면 위 좌/우로, 한 개면 위로 펼친다 */
-    const ang = n === 1 ? -Math.PI / 2 : (-Math.PI / 2 + (i === 0 ? -0.62 : 0.62));
+    /* 여러 개면 위쪽으로 부채 모양으로 펼친다 (v26 : 달구는 3개까지) */
+    const ang = -Math.PI / 2 + (n <= 1 ? 0 : (i - (n - 1) / 2) * 0.52);
     btn.style.left = Math.round(Math.cos(ang) * 74) + 'px';
     btn.style.top = Math.round(Math.sin(ang) * 74) + 'px';
     btn.innerHTML = a.icon + '<span>' + a.label + '</span>';
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
+      if (a.act === 'levelup') { closeBotMenu(); showDogLevel(b); return; }
       send({ t: 'bot_act', id: b.id, act: a.act });
       closeBotMenu();
     });
@@ -7555,9 +7792,32 @@ function paintDogTimer() {
 /* v20.1 : 목줄 길이·처짐 — 그린 자리와 줄 끝을 같은 좌표로 맞추기 위한 도우미 */
 /* v21 : 목줄 최대 길이는 하쿠가 [🌉 필드] 에서 정한 값(dogRange)을 쓴다 (기본 140px) */
 function dogRange() {
+  /* v26 : 레벨이 있으면 그 레벨의 목줄·탐지 범위를 쓴다 (서버 판정과 같은 값) */
+  const lv = (S.me && S.dogLv && S.dogLv[S.me.nick]) ? S.dogLv[S.me.nick] : 1;
+  const cfg = S.dogCfg;
+  if (cfg && Array.isArray(cfg.range)) {
+    const r = Number(cfg.range[lv - 1]);
+    if (Number.isFinite(r) && r > 0) return Math.max(60, Math.min(450, r));
+  }
   const v = Number(S.field && S.field.dogRange);
   return Math.max(60, Math.min(450, Number.isFinite(v) && v > 0 ? v : 140));
 }
+/* v26 : 달구 레벨 — 봇(달구)의 주인 레벨 */
+function dogLvOf(b) {
+  if (!b) return 1;
+  const own = b.owner || '';
+  const lv = own && S.dogLv ? S.dogLv[own] : 0;
+  return Math.max(1, Math.min(10, Number(lv) || 1));
+}
+function dogLvCfg() {
+  const cfg = S.dogCfg || {};
+  return {
+    cost: Array.isArray(cfg.cost) ? cfg.cost : [2, 3, 4, 5, 6, 8, 10, 13, 16],
+    speed: Array.isArray(cfg.speed) ? cfg.speed : [175, 185, 196, 208, 220, 233, 247, 262, 278, 295],
+    range: Array.isArray(cfg.range) ? cfg.range : [140, 158, 176, 196, 218, 242, 268, 296, 326, 360]
+  };
+}
+function paintDogBadge() { /* 배지는 캔버스에 바로 그리므로 DOM 갱신은 없다 */ }
 function dogRingOn() {
   const f = S.field || {};
   return f.dogRingOn === undefined ? true : !!Number(f.dogRingOn);
@@ -7608,24 +7868,33 @@ function leashSag(now, dist, moving, zoom) {
   const rhythm = moving ? Math.sin(now / 110) : 0;
   return { sag, rhythm, wob: rhythm * 2.2 * zoom, side: rhythm * 1.6 * zoom };
 }
+/* v26(8) : 달구 목줄/탐지 원 — 뒤쪽 반원은 캐릭터 몸 뒤, 앞쪽 반원은 몸 앞에 그려 입체감을 준다 */
+function drawDogRing(now, part) {
+  if (!S.me || S.scene !== 'out') return;
+  if (!dogRingOn()) return;
+  const rg = dogRange();
+  const cx = sx(S.me.rx), cy = sy(S.me.ry) - 6 * ZOOM;
+  const rx = rg * ZOOM, ry = rg * 0.6 * ZOOM;
+  const pulse = 0.5 + 0.5 * Math.sin(now / 900);
+  g2.save();
+  g2.strokeStyle = 'rgba(255,206,120,' + (0.22 + 0.14 * pulse).toFixed(3) + ')';
+  g2.lineWidth = 1.4;
+  g2.setLineDash([6, 7]);
+  g2.lineDashOffset = -(now / 55) % 13;
+  if (part === 'back') {
+    g2.beginPath(); g2.ellipse(cx, cy, rx, ry, 0, Math.PI, Math.PI * 2); g2.stroke();
+  } else {
+    g2.strokeStyle = 'rgba(255,216,140,' + (0.26 + 0.16 * pulse).toFixed(3) + ')';
+    g2.beginPath(); g2.ellipse(cx, cy, rx, ry, 0, 0, Math.PI); g2.stroke();
+  }
+  g2.restore();
+}
 /* v20 : 필드에 함께 나온 달구 — 사람과 목줄로 이어 그리고, 짖으면 '멍멍!' 말풍선 */
 function drawFieldDog(now) {
   const fd = S.fieldDog;
   if (!fd || !S.me || S.scene !== 'out') return;
-  /* v21 : 목줄 최대 길이 = 달구 탐지 반지름 — 주인 중심의 은은한 점선 원 */
-  if (dogRingOn()) {
-    const rg = dogRange();
-    const cx = sx(S.me.rx), cy = sy(S.me.ry);
-    const rx = rg * ZOOM, ry = rg * 0.6 * ZOOM;
-    const pulse = 0.5 + 0.5 * Math.sin(now / 900);
-    g2.save();
-    g2.strokeStyle = 'rgba(255,206,120,' + (0.22 + 0.14 * pulse).toFixed(3) + ')';
-    g2.lineWidth = 1.4;
-    g2.setLineDash([6, 7]);
-    g2.lineDashOffset = -(now / 55) % 13;
-    g2.beginPath(); g2.ellipse(cx, cy - 6 * ZOOM, rx, ry, 0, 0, 7); g2.stroke();
-    g2.restore();
-  }
+  /* v26(8) : 탐지 원의 앞쪽(아래) 반원 — 캐릭터 발 위로 덮어 그린다 */
+  drawDogRing(now, 'front');
   /* v20.1 : 그린 자리(rx,ry)를 그대로 줄 끝으로 — 줄이 허공에 뜨지 않는다 */
   const dd = Math.hypot(fd.rx - S.me.rx, fd.ry - S.me.ry);
   const x1 = sx(fd.rx), y1 = sy(fd.ry) - 14 * ZOOM;
@@ -7745,7 +8014,8 @@ function seatMe(furn) {
   }
   send({ t: 'seat', furn: fid });
   send({ t: 'move', x: Math.round(S.me.x), y: Math.round(S.me.y), d: 'down', w: 0 });
-  toast(fid ? '🪑 방석에 앉았어요 (움직이면 일어나요)' : '일어났어요');
+  const isCushion = !!(furn && furn.type === 'cushion');
+  toast(fid ? (isCushion ? '🪑 방석에 앉았어요 (움직이면 일어나요)' : '🎠 타고 있어요! 움직이면 내려와요') : '일어났어요');
 }
 
 /* ── 필드스킬 : 사용 · 상점 ── */
@@ -7996,6 +8266,13 @@ function renderFieldAdmin() {
   if (gsk && document.activeElement !== gsk) gsk.value = String(R.galeSpeed === undefined ? 1.8 : R.galeSpeed);
   const gse = $('#frGaleSec');
   if (gse && document.activeElement !== gse) gse.value = String(R.galeSec === undefined ? 5 : R.galeSec);
+  /* v26 : 달구 레벨별 필요 별·속도·범위 (쉼표 목록) */
+  const lvFill = [['frDogLvCost', R.dogLvCost, [2, 3, 4, 5, 6, 8, 10, 13, 16]], ['frDogLvSpeed', R.dogLvSpeed, [175, 185, 196, 208, 220, 233, 247, 262, 278, 295]], ['frDogLvRange', R.dogLvRange, [140, 158, 176, 196, 218, 242, 268, 296, 326, 360]]];
+  lvFill.forEach(([id, val, dflt]) => {
+    const el = $('#' + id);
+    if (!el || document.activeElement === el) return;
+    el.value = (Array.isArray(val) && val.length ? val : dflt).join(',');
+  });
   const sk = R.skills || {};
   FSKILL_ROWS.forEach(([id, cap]) => {
     const pi = $('#fsPrice' + cap), ci = $('#fsCount' + cap), si = $('#fsShow' + cap);
@@ -8026,6 +8303,16 @@ function collectFieldRules() {
     if (!Number.isFinite(n) || n <= 0) return d;
     return Math.max(0.5, Math.min(10, n));
   };
+  /* v26 : "2,3,4" 처럼 쉼표로 적은 배열 — 개수가 맞지 않으면 지금 값을 유지한다 */
+  const listNum = (id, d) => {
+    const el = $('#' + id);
+    if (!el) return d;
+    const parts = String(el.value || '').split(/[,\s]+/).filter((x) => x !== '');
+    if (!parts.length) return d;
+    const arr = parts.map((x) => Math.floor(Number(x)).valueOf());
+    if (arr.some((n) => !Number.isFinite(n)) || arr.length !== d.length) return d;
+    return arr;
+  };
   return {
     roomView: num('frRoomView', 860), outView: num('frOutView', 1160),
     safeRx: num('frSafeRx', 410), starGap: num('frStarGap', 120),
@@ -8051,6 +8338,10 @@ function collectFieldRules() {
     dogWalkSec: Math.max(30, Math.min(600, num('frDogWalkSec', 120))),
     dogCoolSec: Math.max(0, Math.min(1800, num('frDogCoolSec', 60))),
     dogRingOn: sw('frDogRingOn', 1),
+    /* v26 : 달구 레벨별 필요 별·속도·범위 */
+    dogLvCost: listNum('frDogLvCost', [2, 3, 4, 5, 6, 8, 10, 13, 16]),
+    dogLvSpeed: listNum('frDogLvSpeed', [175, 185, 196, 208, 220, 233, 247, 262, 278, 295]),
+    dogLvRange: listNum('frDogLvRange', [140, 158, 176, 196, 218, 242, 268, 296, 326, 360]),
     /* v24 : 축지법 속도(배)·시간(초) · 탐지 테두리 표시 · 필드 입장 규칙 */
     galeSpeed: (function () {
       const el = $('#frGaleSpeed');
@@ -8104,8 +8395,21 @@ AUTO_RY.forEach(([inId]) => {
 const SUMMON_CATALOG = [
   { id: 'dalgu', icon: '🐶', name: '달구', desc: '목줄로 따라다니며 가까운 요괴에게 짖어 쫓아요', panel: '#summon-dalgu' },
   { id: 'gona', icon: '🌫️', name: '가오나시', desc: '터치하면 5분마다 별 1개를 뿌려요', panel: '' },
-  { id: 'soot', icon: '🐾', name: '먼지 친구', desc: '다실을 부지런히 돌아다녀요', panel: '' }
+  { id: 'soot', icon: '🐾', name: '먼지 친구', desc: '다실을 부지런히 돌아다녀요', panel: '' },
+  /* v26(11) : 아이들 취향 소환 캐릭터 5종 — 초대 창 캐릭터 카드에서 소환해요 */
+  { id: 'hamzzi', icon: '🐹', name: '햄찌', desc: '불룩한 볼에 먹이를 모으는 햄스터예요', panel: '' },
+  { id: 'tokki', icon: '🐰', name: '토끼', desc: '긴 귀를 갸웃거리며 따라다녀요', panel: '' },
+  { id: 'nyangi', icon: '🐱', name: '냥이', desc: '회색 꼬리를 살랑이는 고양이예요', panel: '' },
+  { id: 'ppiyak', icon: '🐤', name: '삐약이', desc: '노란 병아리가 뒤뚱뒤뚱 걸어요', panel: '' },
+  { id: 'gongryong', icon: '🦕', name: '공룡이', desc: '등가시가 앙증맞은 아기 공룡이에요', panel: '' }
 ];
+/* v26 : 달구 레벨 설명 한 줄 — 지금 레벨과 다음 레벨 수치 */
+function dogLvText() {
+  const lv = (S.me && S.dogLv && S.dogLv[S.me.nick]) ? S.dogLv[S.me.nick] : 1;
+  if (lv >= 10) return 'lv.10 (최고) · 속도 ' + (dogLvCfg().speed[9] || 295) + 'px/s';
+  const c = dogLvCfg();
+  return 'lv.' + lv + ' → lv.' + (lv + 1) + ' · 속도 ' + (c.speed[lv - 1] || 175) + '→' + (c.speed[lv] || 185) + 'px/s · 범위 ' + (c.range[lv - 1] || 140) + '→' + (c.range[lv] || 158) + 'px · 별 ' + (c.cost[lv - 1] || 3) + '개';
+}
 function summonSummary(id) {
   const f = S.field || {};
   if (id === 'dalgu') {
@@ -8117,7 +8421,8 @@ function summonSummary(id) {
     return [
       ' 목줄·탐지 가로 ' + rx + 'px (세로 자동 ' + Math.round(rx * 0.6) + 'px)',
       ' 지속 ' + (Number(f.dogWalkSec) || 120) + '초 · 쿨타임 ' + (f.dogCoolSec === undefined ? 60 : f.dogCoolSec) + '초',
-      ' 짖는 대상 ' + on
+      ' 짖는 대상 ' + on,
+      ' 레벨 ' + dogLvText()
     ];
   }
   return [];

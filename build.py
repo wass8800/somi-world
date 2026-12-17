@@ -21,6 +21,7 @@ parts = {
     "__V5SPR__": (src / "v5sprites.js").read_text(encoding="utf-8"),
     "__V6SPR__": (src / "v6sprites.js").read_text(encoding="utf-8"),
     "__V11SPR__": (src / "v11sprites.js").read_text(encoding="utf-8"),
+    "__V26SPR__": (src / "v26sprites.js").read_text(encoding="utf-8"),
     "__MAP__": with_themes((src / "map.js").read_text(encoding="utf-8")),
     "__ART__": (src / "art.js").read_text(encoding="utf-8"),
     "__APP__": (src / "app.js").read_text(encoding="utf-8"),

@@ -21,8 +21,8 @@ const BOT_LINES = {
   gunppang: ['건빵이 왔어요!', '같이 놀자~', '냠냠, 별사탕 냄새가 나!' ]
 };
 /* 그릴 수 있는 그림(스프라이트) 크기 */
-const ARTS = { haku: 202, chihiro: 182, lin: 206, noface: 212, soot: 82, girl1: 196, girl2: 196, boy1: 196, boy2: 196, asrarada: 196, gunppang: 196, dalgu: 86, koko: 78, fubao: 150, chiikawa: 104, hachiware: 104, usagi: 118 };
-const ART_NAME = { haku: '하쿠', chihiro: '치히로', lin: '린', noface: '가오나시', soot: '숯검댕이', girl1: '소녀', girl2: '소녀2', boy1: '소년', boy2: '소년2', asrarada: '아스라다', gunppang: '건빵이', dalgu: '달구', koko: '코코', fubao: '푸바오', chiikawa: '치이카와', hachiware: '하치와레', usagi: '우사기' };
+const ARTS = { haku: 202, chihiro: 182, lin: 206, noface: 212, soot: 82, girl1: 196, girl2: 196, boy1: 196, boy2: 196, asrarada: 196, gunppang: 196, dalgu: 86, koko: 78, fubao: 150, chiikawa: 104, hachiware: 104, usagi: 118, hamzzi: 92, tokki: 100, nyangi: 96, ppiyak: 84, gongryong: 104 };
+const ART_NAME = { haku: '하쿠', chihiro: '치히로', lin: '린', noface: '가오나시', soot: '숯검댕이', girl1: '소녀', girl2: '소녀2', boy1: '소년', boy2: '소년2', asrarada: '아스라다', gunppang: '건빵이', dalgu: '달구', koko: '코코', fubao: '푸바오', chiikawa: '치이카와', hachiware: '하치와레', usagi: '우사기', hamzzi: '햄찌', tokki: '토끼', nyangi: '냥이', ppiyak: '삐약이', gongryong: '공룡이' };
 /* AI 전용 방문 캐릭터 */
 const AI_CHARS = { asrarada: { name: '아스라다', desc: '하늘색 ㅁ 피클' }, gunppang: { name: '건빵이', desc: '보들보들 크림 친구' } };
 /* 하쿠가 다실을 돌아다니며 차례대로 알려 주는 이용 방법·규칙·팁 (순환 · 중복 없음) */
@@ -77,7 +77,13 @@ const DEFAULT_CHARS = [
   { id: 'fubao', name: '푸바오', art: 'fubao', cost: 8, sort: 7 },
   { id: 'chiikawa', name: '치이카와', art: 'chiikawa', cost: 5, sort: 8 },
   { id: 'hachiware', name: '하치와레', art: 'hachiware', cost: 6, sort: 9 },
-  { id: 'usagi', name: '우사기', art: 'usagi', cost: 7, sort: 10 }
+  { id: 'usagi', name: '우사기', art: 'usagi', cost: 7, sort: 10 },
+  /* v26 : 아이들 취향 소환 캐릭터 5종 */
+  { id: 'hamzzi', name: '햄찌', art: 'hamzzi', cost: 4, sort: 11 },
+  { id: 'tokki', name: '토끼', art: 'tokki', cost: 5, sort: 12 },
+  { id: 'nyangi', name: '냥이', art: 'nyangi', cost: 6, sort: 13 },
+  { id: 'ppiyak', name: '삐약이', art: 'ppiyak', cost: 3, sort: 14 },
+  { id: 'gongryong', name: '공룡이', art: 'gongryong', cost: 8, sort: 15 }
 ];
 /* 별사탕(콘페이토) 리스폰 규칙 */
 const STAR = { maxLive: 30, perHour: 5, per12h: 15, per24h: 30, minGap: 60000, inviteCost: 5, inviteHours: 48 };
@@ -92,7 +98,13 @@ const SOLIDS = [
   { x: 1132, y: 380, w: 28, h: 880 },
   { x: 0, y: 1224, w: 1160, h: 36 }
 ];
-const FURN_SOLID = { cushion: [70, 30], table: [150, 40], plant: [44, 26], shelf: [108, 32], lamp: [26, 22], bear: [34, 20], drawers: [96, 30], snack: [98, 34], dragon: [52, 26], footbath: [98, 30], doghouse: [116, 30], bowl: [56, 14], xmas_tree: [56, 26] };
+const FURN_SOLID = { cushion: [70, 30], table: [150, 40], plant: [44, 26], shelf: [108, 32], lamp: [26, 22], bear: [34, 20], drawers: [96, 30], snack: [98, 34], dragon: [52, 26], footbath: [98, 30], doghouse: [116, 30], bowl: [56, 14], xmas_tree: [56, 26],
+  /* v26(11) : 아이들 놀이 가구 — 탈 수 있는 것(ride)은 별을 주고 사서 다실에 놓는다 */
+  viking: [150, 40], carousel: [128, 40], slide: [70, 30], swing: [110, 26], ballpool: [96, 30], sandbox: [110, 34], trampoline: [90, 30] };
+/* v26 : 타고 놀 수 있는 가구 — 터치하면 올라타고 움직이면 내린다 */
+const RIDE_FURN = ['cushion', 'viking', 'carousel', 'slide', 'swing', 'trampoline'];
+/* v26 : 탈 수 있는 놀이 가구 가격(별) — 하쿠는 무료 */
+const FURN_PRICE = { viking: 20, carousel: 25, slide: 12, swing: 10, trampoline: 15 };
 /* 바깥 맵(밤의 온천 거리) 경계 — v16 : 필드를 2배로 넓혔다 (4640×2520, 다실의 4배 넓이) */
 const OUT = { minX: 70, maxX: 4570, minY: 924, maxY: 2436, W: 4640, H: 2520 };
 const OUT_RIVER = { y0: 900, y1: 1520 };
@@ -182,6 +194,10 @@ const FIELD_DEFAULT = {
   dogRange: 140, dogRingOn: 1, dogWalkSec: 120,
   /* v22 : 목줄 쿨타임(초) · 짖을 수 있는 몬스터 종류 (레지스트리 MONSTER_KINDS 순서) */
   dogCoolSec: 60, dogBarkKinds: { shadow: 1, elite: 1 },
+  /* v26 : 달구 레벨업(1~10) — 레벨별 필요 별·이동 속도(px/s)·목줄/탐지 가로(px) */
+  dogLvCost: [2, 3, 4, 5, 6, 8, 10, 13, 16],
+  dogLvSpeed: [175, 185, 196, 208, 220, 233, 247, 262, 278, 295],
+  dogLvRange: [140, 158, 176, 196, 218, 242, 268, 296, 326, 360],
   /* v18 : 다실·필드 가로 시야(px) · 안전지대 반지름 · 안전지대 밖 별 최소 거리 */
   roomView: 860, outView: 1160, safeR: 410, safeRx: 170, safeRy: 170, starGap: 120,
   /* v20 : 안전지대 둘레로 요괴가 들어오지 못하는 여백(px) */
@@ -381,6 +397,8 @@ export class AgitRoom {
     sql.exec("CREATE TABLE IF NOT EXISTS bug_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT DEFAULT '', nickname TEXT DEFAULT '', scene TEXT DEFAULT '', note TEXT DEFAULT '', screenshot_data TEXT DEFAULT '', status TEXT DEFAULT 'open', created_at INTEGER DEFAULT 0)");
     /* v6 : 오프닝 튜토리얼 · 바깥(밖) 상태 · 세계 기억 */
     sql.exec("CREATE TABLE IF NOT EXISTS world_meta (k TEXT PRIMARY KEY, v TEXT)");
+    /* v26 : 달구 레벨(주인별 1~10) — 레벨이 오르면 이동 속도·목줄(탐지) 반지름이 함께 자란다 */
+    sql.exec("CREATE TABLE IF NOT EXISTS dog_levels (owner TEXT PRIMARY KEY, lv INTEGER DEFAULT 1, ts INTEGER DEFAULT 0)");
     /* 기존 DB 에 v3 열을 더한다 */
     const add = [
       ["players", "stars", "INTEGER DEFAULT 0"],
@@ -429,7 +447,7 @@ export class AgitRoom {
     sql.exec("INSERT OR IGNORE INTO bots (id, char, x, y, dir, walking, mode, controlled, ts) VALUES ('haku','haku',860,700,'down',0,'bot',0,0)");
     try { sql.exec("UPDATE bots SET art = char WHERE art = '' OR art IS NULL"); } catch (e) {}
     sql.exec("CREATE TABLE IF NOT EXISTS schema_meta (id INTEGER PRIMARY KEY, v INTEGER)");
-    sql.exec("INSERT OR REPLACE INTO schema_meta (id, v) VALUES (1, 14)");
+    sql.exec("INSERT OR REPLACE INTO schema_meta (id, v) VALUES (1, 15)");
   }
 
   /* 콜드 스타트에서 스키마 만들기가 한도·일시 오류로 실패해도, 살아 있는 인스턴스가
@@ -443,7 +461,7 @@ export class AgitRoom {
   ensureSchema() {
     try {
       const row = this.sql().exec("SELECT v FROM schema_meta WHERE id = 1").toArray()[0];
-      if (!row || (row.v || 0) < 14) this.initSchema();
+      if (!row || (row.v || 0) < 15) this.initSchema();
     } catch (e) {}
   }
 
@@ -860,8 +878,27 @@ export class AgitRoom {
     this.starBorn(Date.now(), gold ? "gold" : "out");
     return true;
   }
+  /* v26(5) : 이동 불가 좌표(바위·건물·경계)에 남아 있는 필드 별을 일괄 제거.
+     한 번만 돌면 되므로 인스턴스 메모리 플래그로 표시해 무료 D1 쓰기를 아낀다. */
+  pruneBlockedStars() {
+    if (this._prunedStars) return 0;
+    this._prunedStars = true;
+    let n = 0;
+    try {
+      const rows = this.sql().exec("SELECT id, x, y FROM stars WHERE taken = 0 AND taken_ts = 0 AND COALESCE(src,'') IN ('out','gold')").toArray();
+      for (const s of rows) {
+        if (this.fieldFree(s.x, s.y, 14)) continue;
+        this.sql().exec("DELETE FROM stars WHERE id = ?", s.id);
+        n++;
+      }
+    } catch (e) {}
+    if (n) this.broadcastZone("", { t: "stars", list: this.outList() });
+    return n;
+  }
   ensureOutStars() {
     const R = this.fieldRules();
+    /* v26(5) : 장애물·이동 불가 좌표에 남아 있던 예전 별을 한 번 걷어 낸다 */
+    this.pruneBlockedStars();
     /* v18 : 하쿠가 필드 별 자동 생성을 껐으면(starOn=0) 새로 깔지 않는다 */
     if (!R.starOn) return this.outList();
     const list = this.outList();
@@ -1201,7 +1238,24 @@ export class AgitRoom {
     try { this.sql().exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('room_skill_common', ?)", this._rsc ? '1' : '0'); } catch (e) {}
     return this._rsc;
   }
+  /* v26(3) : 공통 1세트 — 다실 기본 스킬을 한 번에 켜고 끄는 값 (기본 모두 ON) */
+  roomSkillCommonMap() {
+    if (this._rscm) return this._rscm;
+    const out = {};
+    for (const id of ROOM_COMMON_SKILLS) out[id] = 1;
+    try {
+      const row = this.sql().exec("SELECT v FROM world_meta WHERE k = 'room_skill_common_set'").toArray()[0];
+      if (row && row.v) {
+        const j = JSON.parse(row.v);
+        for (const id of ROOM_COMMON_SKILLS) if (j && j[id] !== undefined) out[id] = Number(j[id]) ? 1 : 0;
+      }
+    } catch (e) {}
+    this._rscm = out;
+    return out;
+  }
   skillOn(nick, role, sid) {
+    /* v26(3) : 전체 적용이 켜져 있으면 이용자별 목록 대신 '공통 1세트'만 본다 */
+    if (role !== "ai" && this.roomSkillCommon() && ROOM_COMMON_SKILLS.includes(sid)) return this.roomSkillCommonMap()[sid] ? 1 : 0;
     const row = this.sql().exec("SELECT onoff FROM user_skills WHERE nick = ? AND skill = ?", nick, sid).toArray()[0];
     if (row) return row.onoff ? 1 : 0;
     /* v24 : 공통 적용이 켜져 있으면 이용자별 설정이 없는 다실 기본 스킬을 모두에게 열어 준다 */
@@ -1224,6 +1278,8 @@ export class AgitRoom {
     const skills = this.skillsAll();
     return {
       common: this.roomSkillCommon(),
+      commonSet: this.roomSkillCommonMap(),
+      commonIds: ROOM_COMMON_SKILLS.slice(),
       skills,
       users: users.map((u) => ({ nick: u.nick, role: u.role, on: skills.reduce((o, s) => { o[s.id] = this.skillOn(u.nick, u.role, s.id); return o; }, {}) }))
     };
@@ -1693,8 +1749,8 @@ export class AgitRoom {
               if (this.freeSpot(tx, ty, furn)) { nx = tx; ny = ty; moved = true; break; }
             }
             /* 그래도 막혔는데 줄이 최대 길이를 넘었으면 줄에 끌려 조금씩 당겨진다 */
-            if (!moved && leash && d2 > this.dogLeashMax()) {
-              const pull = Math.min(d2 - this.dogLeashMax(), 5);
+            if (!moved && leash && d2 > this.dogLeashMax(st.follow && st.follow.nick)) {
+              const pull = Math.min(d2 - this.dogLeashMax(st.follow && st.follow.nick), 5);
               nx = st.x + ux * pull; ny = st.y + uy * pull; moved = true;
             }
             if (moved) {
@@ -1805,6 +1861,15 @@ export class AgitRoom {
     out.dogBarkKinds = {};
     const barkSrc = (base.dogBarkKinds && typeof base.dogBarkKinds === 'object') ? base.dogBarkKinds : {};
     for (const k of MONSTER_KINDS) out.dogBarkKinds[k.id] = num(barkSrc[k.id], (D.dogBarkKinds && D.dogBarkKinds[k.id]) || 0, 0, 1);
+    /* v26 : 달구 레벨별 수치(별·속도·범위) — 9개(별)·10개(속도·범위)를 기본값으로 채워 둔다 */
+    const arrN = (v, d, lo, hi) => d.map((dv, i) => {
+      const n = Math.floor(Number(Array.isArray(v) ? v[i] : NaN));
+      return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : dv;
+    });
+    out.dogLvCost = arrN(base.dogLvCost, D.dogLvCost, 1, 99);
+    out.dogLvSpeed = arrN(base.dogLvSpeed, D.dogLvSpeed, 40, 400);
+    out.dogLvRange = arrN(base.dogLvRange, D.dogLvRange, 40, 450);
+    out.dogLvMax = out.dogLvSpeed.length;
     /* v25 : 종류별 탐지 테두리 표시 — 기본 ON, 레지스트리 순서대로 저장·전달 */
     out.detectRingKinds = {};
     const rkSrc = (base.detectRingKinds && typeof base.detectRingKinds === 'object') ? base.detectRingKinds : {};
@@ -1848,6 +1913,16 @@ export class AgitRoom {
     next.monDetectRy = ellRy(next.monDetectRx);
     next.bossDetectRy = ellRy(next.bossDetectRx);
     next.dogRy = ellRy(next.dogRange);
+    /* v26 : 달구 레벨 수치 — 배열이면 그대로, 아니면 지금 값을 유지한다 */
+    const arrKeep = (v, cur, d, lo, hi) => d.map((dv, i) => {
+      const n = Math.floor(Number(Array.isArray(v) ? v[i] : NaN));
+      if (Number.isFinite(n)) return Math.max(lo, Math.min(hi, n));
+      const c = Math.floor(Number(Array.isArray(cur) ? cur[i] : NaN));
+      return Number.isFinite(c) ? c : dv;
+    });
+    next.dogLvCost = arrKeep(src.dogLvCost, R.dogLvCost, FIELD_DEFAULT.dogLvCost, 1, 99);
+    next.dogLvSpeed = arrKeep(src.dogLvSpeed, R.dogLvSpeed, FIELD_DEFAULT.dogLvSpeed, 40, 400);
+    next.dogLvRange = arrKeep(src.dogLvRange, R.dogLvRange, FIELD_DEFAULT.dogLvRange, 40, 450);
     next.dogBarkKinds = {};
     const barkSrc = (src.dogBarkKinds && typeof src.dogBarkKinds === 'object') ? src.dogBarkKinds : null;
     for (const k of MONSTER_KINDS) {
@@ -2152,8 +2227,10 @@ export class AgitRoom {
           if (y.charge >= 1) {
             y.charge = 0;
             y.strikeAt = now;
-            this.outBroadcast({ t: 'elite_strike', id: y.id, x: Math.round(target.x * 10) / 10, y: Math.round(target.y * 10) / 10, nick: target.nick });
-            this.fieldDamage(target.nick, Math.max(1, R.bossStar), true);
+            /* v26(2) : 맞은 사람 화면에 '별 -N' 이 또렷이 뜨도록 잃는 별 수를 함께 보낸다 */
+            const lostN = Math.max(1, Math.min(9, Number(R.bossStar) || 1));
+            this.outBroadcast({ t: 'elite_strike', id: y.id, x: Math.round(target.x * 10) / 10, y: Math.round(target.y * 10) / 10, nick: target.nick, n: lostN });
+            this.fieldDamage(target.nick, lostN, true);
           }
         } else {
           y.target = '';
@@ -2206,7 +2283,52 @@ export class AgitRoom {
   }
   /* v20 : 달구 목줄 — 필드에서도 함께 다니며, 사람 곁에 가까이 온 요괴에게 멍멍 짖어 쫓는다 */
   /* v21 : 목줄 최대 길이 = 하쿠가 정한 dogRange (실내 봇 달구도 같은 값을 쓴다) */
-  dogLeashMax() {
+  /* v26 : 달구 레벨 — 주인별 1~10. 레벨이 오르면 이동 속도·목줄(탐지) 범위가 자란다 */
+  dogLvCfg() {
+    const R = this.fieldRules();
+    return {
+      cost: Array.isArray(R.dogLvCost) ? R.dogLvCost : FIELD_DEFAULT.dogLvCost,
+      speed: Array.isArray(R.dogLvSpeed) ? R.dogLvSpeed : FIELD_DEFAULT.dogLvSpeed,
+      range: Array.isArray(R.dogLvRange) ? R.dogLvRange : FIELD_DEFAULT.dogLvRange
+    };
+  }
+  dogLevelOf(nick) {
+    if (!nick) return 1;
+    if (!this._dogLv) {
+      /* 메모리 사본 — 레벨업할 때만 DB 를 다시 읽는다 (0.8초 틱에서 읽기 금지) */
+      this._dogLv = new Map();
+      try {
+        for (const r of this.sql().exec("SELECT owner, lv FROM dog_levels").toArray()) this._dogLv.set(r.owner, Math.max(1, Math.min(10, Number(r.lv) || 1)));
+      } catch (e) {}
+    }
+    return Math.max(1, Math.min(10, this._dogLv.get(nick) || 1));
+  }
+  dogLevelSet(nick, lv) {
+    if (!nick) return;
+    if (!this._dogLv) this._dogLv = new Map();
+    this._dogLv.set(nick, Math.max(1, Math.min(10, lv || 1)));
+    try { this.sql().exec("INSERT INTO dog_levels (owner, lv, ts) VALUES (?,?,?) ON CONFLICT(owner) DO UPDATE SET lv = excluded.lv, ts = excluded.ts", nick, Math.max(1, Math.min(10, lv || 1)), Date.now()); } catch (e) {}
+  }
+  dogLevelAll() {
+    const out = {};
+    if (!this._dogLv) this.dogLevelOf('');
+    for (const [k, v] of this._dogLv) out[k] = v;
+    return out;
+  }
+  /* 주인의 달구 최대 레벨 수치 — 목줄/탐지 가로(px) · 이동 속도(px/s) */
+  dogLvRangeOf(nick) {
+    const cfg = this.dogLvCfg();
+    const lv = this.dogLevelOf(nick);
+    return Math.max(40, Math.min(450, Number(cfg.range[lv - 1]) || Number(this.fieldRules().dogRange) || 140));
+  }
+  dogLvSpeedOf(nick) {
+    const cfg = this.dogLvCfg();
+    const lv = this.dogLevelOf(nick);
+    return Math.max(60, Math.min(400, Number(cfg.speed[lv - 1]) || 175));
+  }
+  dogLeashMax(nick) {
+    /* v26 : 주인 레벨의 범위를 우선 (레벨이 없으면 하쿠가 정한 기본 dogRange) */
+    if (nick) return this.dogLvRangeOf(nick);
     const v = Number(this.fieldRules().dogRange);
     return Math.max(60, Math.min(450, Number.isFinite(v) && v > 0 ? v : 140));
   }
@@ -2234,8 +2356,8 @@ export class AgitRoom {
     const me = w ? humans.find((h) => h.nick === w.nick) : null;
     if (!w || !me) { this.fieldDog = null; return; }
     const R = this.fieldRules();
-    /* v21 : 하쿠가 정한 '달구 목줄/탐지 반지름' — 목줄 길이·탐지·짖는 거리를 모두 이 값으로 통일한다 */
-    const dogR = this.dogLeashMax();
+    /* v26 : 레벨에 따라 목줄(탐지) 범위가 자란다 */
+    const dogR = this.dogLeashMax(w.nick);
     /* v22 : 탐지 범위는 가로(dogR) × 세로(dogR × 0.6) 타원 — 화면의 점선 타원과 같은 공식 */
     const dogRy = Math.max(24, Math.round(dogR * ELL));
     let fd = this.fieldDog;
@@ -2259,8 +2381,8 @@ export class AgitRoom {
     let gx = me.x, gy = me.y;
     if (tg && Math.hypot(tg.x - me.x, tg.y - me.y) < dogR + 5) { gx = tg.x; gy = tg.y; }
     const dx = gx - fd.x, dy = gy - fd.y, dd = Math.hypot(dx, dy);
-    /* v20 : 사람 속도(장갑)에 뒤처지지 않는 속도로 따라온다 */
-    const spd = Math.max(175, Math.min(185, (Number(R.charSpeed) || 78) * 1.15));
+    /* v20 : 사람 속도(장갑)에 뒤처지지 않는 속도로 따라온다 · v26 : 달구 레벨 속도 */
+    const spd = Math.max(120, Math.min(400, this.dogLvSpeedOf(w.nick)));
     if (dd > 26) {
       const step = Math.min(dd, spd * dt);
       const ux = dx / dd, uy = dy / dd;
@@ -3118,12 +3240,35 @@ export class AgitRoom {
       const fid = String(m.furn || "");
       if (fid) {
         const f = sql.exec("SELECT id, type FROM furniture WHERE id = ?", Number(fid)).toArray()[0];
-        if (!f || f.type !== "cushion") return this.send(ws, { t: "err", code: "no_floor" });
+        if (!f || RIDE_FURN.indexOf(f.type) < 0) return this.send(ws, { t: "err", code: "no_floor" });
       }
       sql.exec("UPDATE players SET seated = ? WHERE nick = ?", fid, nick);
       if (!this._seatLive) this._seatLive = new Set();
       if (fid) this._seatLive.add(nick); else this._seatLive.delete(nick);
       this.broadcastZone(row.zone || "", { t: "seat", nick, furn: fid, zone: row.zone || "" });
+      return;
+    }
+    /* ── v26 : 달구 레벨업 · 레벨 조회 ── */
+    if (m.t === "dog_level_get") {
+      this.send(ws, { t: "dog_levels", list: this.dogLevelAll(), cfg: this.dogLvCfg() });
+      return;
+    }
+    if (m.t === "dog_levelup") {
+      if (role === "ai") return;
+      /* 내가 소환한 달구가 있어야 레벨업할 수 있다 */
+      const dog = sql.exec("SELECT id FROM bots WHERE art = 'dalgu' AND mode <> 'test'").toArray()[0];
+      if (!dog) return this.send(ws, { t: "err", code: "dog_none" });
+      const lv = this.dogLevelOf(nick);
+      if (lv >= 10) return this.send(ws, { t: "err", code: "dog_max" });
+      const cfg = this.dogLvCfg();
+      const need = Math.max(1, Math.min(99, Number(cfg.cost[lv - 1]) || 3));
+      const stars = Number(row.stars) || 0;
+      if (stars < need) return this.send(ws, { t: "err", code: "stars", need, have: stars });
+      sql.exec("UPDATE players SET stars = COALESCE(stars,0) - ? WHERE nick = ?", need, nick);
+      this.dogLevelSet(nick, lv + 1);
+      this.send(ws, { t: "stars_you", n: stars - need, spent: need });
+      this.send(ws, { t: "dog_level", nick, lv: lv + 1, prev: lv, spent: need, cfg });
+      this.broadcastZone("", { t: "dog_level", nick, lv: lv + 1 });
       return;
     }
     /* ── v16 : 소환 캐릭터 상호작용 (달구 산책·밥, 가오나시 별 뿌리기) ── */
@@ -3538,6 +3683,18 @@ export class AgitRoom {
       this.send(ws, { t: "skill_common_saved", on });
       return;
     }
+    /* v26(3) : 다실 스킬 공통 1세트 — 전체 적용이 켜져 있을 때 이 한 세트가 모든 이용자에게 적용된다 */
+    if (m.t === "skill_common_skill") {
+      if (role !== "haku") return this.send(ws, { t: "err", code: "protect" });
+      const sid = String(m.skill || "").trim();
+      if (!sid || ROOM_COMMON_SKILLS.indexOf(sid) < 0) return;
+      const set = this.roomSkillCommonMap();
+      set[sid] = m.on ? 1 : 0;
+      try { this.sql().exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('room_skill_common_set', ?)", JSON.stringify(set)); } catch (e) {}
+      this._rscm = set;
+      this.pushSkills();
+      return;
+    }
     if (m.t === "skill_add") {
       if (role !== "haku") return;
       const name = String(m.name || "").trim().slice(0, 12);
@@ -3745,6 +3902,14 @@ export class AgitRoom {
       const type = String(m.type || "");
       const x = Math.max(WORLD.minX, Math.min(WORLD.maxX, Number(m.x) || 0));
       const y = Math.max(WORLD.minY + 10, Math.min(WORLD.maxY, Number(m.y) || 0));
+      /* v26(11) : 탈 수 있는 놀이 가구는 별을 주고 산다 (하쿠는 무료) */
+      const price = FURN_PRICE[type] || 0;
+      if (price > 0 && role !== "haku") {
+        const stars = Number(row.stars) || 0;
+        if (stars < price) return this.send(ws, { t: "err", code: "stars", need: price, have: stars });
+        sql.exec("UPDATE players SET stars = COALESCE(stars,0) - ? WHERE nick = ?", price, nick);
+        this.send(ws, { t: "stars_you", n: stars - price, spent: price });
+      }
       sql.exec("INSERT INTO furniture (type, x, y, rot) VALUES (?,?,?,0)", type, x, y);
       this.furnChanged();
       this.broadcast({ t: "furn", list: this.furnList() });

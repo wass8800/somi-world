@@ -1050,6 +1050,45 @@ function buildOutside(W, H, FLOOR_Y) {
         ell(x + w / 2, y + h / 2, w / 2, h / 2, '#6a6862');
         ell(x + w * 0.4, y + h * 0.35, w / 4, h / 4, '#8a877e');
         R(x + w * 0.25, y + h * 0.2, w * 0.3, 3, 'rgba(230,226,214,.35)');
+      } else if (s.t === 'bigrock' || s.t === 'medrock') {
+        /* v26(10) : 눈에 확 띄는 큰 바위 · 중간 바위 — 이 모양 그대로가 이동 불가 구역이다 */
+        const big = s.t === 'bigrock';
+        const cx = x + w / 2, by = y + h;
+        const bw = w / 2, bh = h * 0.62;
+        /* 바닥 그림자 */
+        ell(cx, by - 2, bw + (big ? 10 : 6), big ? 12 : 8, 'rgba(6,8,10,.46)');
+        /* 몸통 : 아래는 넓고 위는 좁은 둥근 바위 */
+        const gr = g.createLinearGradient(0, y, 0, by);
+        gr.addColorStop(0, big ? '#7f8590' : '#8b8f98');
+        gr.addColorStop(0.55, big ? '#606672' : '#767b85');
+        gr.addColorStop(1, big ? '#3c414b' : '#565b64');
+        g.fillStyle = gr;
+        g.beginPath();
+        g.moveTo(cx - bw, by - bh * 0.15);
+        g.quadraticCurveTo(cx - bw * 1.02, by - bh * 0.95, cx - bw * 0.36, by - bh * 1.12);
+        g.quadraticCurveTo(cx, by - bh * 1.3, cx + bw * 0.42, by - bh * 1.08);
+        g.quadraticCurveTo(cx + bw * 1.02, by - bh * 0.9, cx + bw, by - bh * 0.15);
+        g.quadraticCurveTo(cx, by + bh * 0.12, cx - bw, by - bh * 0.15);
+        g.closePath(); g.fill();
+        /* 윗면 밝은 결 · 이끼 */
+        ell(cx - bw * 0.18, by - bh * 1.02, bw * 0.46, bh * 0.30, big ? 'rgba(196,202,214,.34)' : 'rgba(206,210,220,.30)');
+        ell(cx + bw * 0.30, by - bh * 0.72, bw * 0.26, bh * 0.22, 'rgba(140,170,120,.22)');
+        /* 갈라진 금 */
+        g.strokeStyle = 'rgba(24,28,34,.42)';
+        g.lineWidth = big ? 2.4 : 1.6;
+        g.beginPath();
+        g.moveTo(cx + bw * 0.06, by - bh * 1.06);
+        g.lineTo(cx + bw * 0.18, by - bh * 0.62);
+        g.lineTo(cx + bw * 0.04, by - bh * 0.22);
+        g.stroke();
+        if (big) {
+          g.beginPath();
+          g.moveTo(cx - bw * 0.52, by - bh * 0.80);
+          g.lineTo(cx - bw * 0.30, by - bh * 0.46);
+          g.stroke();
+        }
+        /* 앞쪽 아래 능선 */
+        ell(cx, by - bh * 0.06, bw * 0.96, bh * 0.22, 'rgba(20,24,30,.24)');
       }
     });
     /* 도리이 상인방 — 기둥 사이 위쪽으로 걸쳐 있어 사람은 그 밑으로 지나간다 */
