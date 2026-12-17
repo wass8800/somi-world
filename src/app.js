@@ -8072,8 +8072,9 @@ function leashSag(now, dist, moving, zoom) {
   return { sag, rhythm, wob: rhythm * 2.2 * zoom, side: rhythm * 1.6 * zoom };
 }
 /* v26(8) : 달구 목줄/탐지 원 — 뒤쪽 반원은 캐릭터 몸 뒤, 앞쪽 반원은 몸 앞에 그려 입체감을 준다 */
+/* v31 : 달구가 필드에 함께 나와 있지 않으면 반원을 그리지 않는다 (미소환 시 바닥 반원 버그) */
 function drawDogRing(now, part) {
-  if (!S.me || S.scene !== 'out') return;
+  if (!S.fieldDog || !S.me || S.scene !== 'out') return;
   if (!dogRingOn()) return;
   const rg = dogRange();
   const cx = sx(S.me.rx), cy = sy(S.me.ry) - 6 * ZOOM;
