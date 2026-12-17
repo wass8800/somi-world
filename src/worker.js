@@ -182,6 +182,8 @@ const FIELD_DEFAULT = {
   trainMin: 5, trainStar: 1,
   charSpeed: 78,
   starMax: 20, starCap: 20, starRespawn: 15, starOn: 1,
+  /* v27(15) : 정예 보너스 별 — 주기(초) · 한 알에 든 개수 · 사라지기까지(초) */
+  eliteStarSec: 20, eliteStarN: 3, eliteStarLife: 15,
   /* v21 : 필드 배경음 기본 볼륨(%) — 은은하게 35% 에서 시작한다 */
   fieldBgmVol: 35,
   /* v24 : 축지법 — 이동 속도 배율(배) · 지속 시간(초) · 몬스터 탐지 테두리 표시 ON/OFF */
@@ -219,6 +221,7 @@ const FIELD_BOUNDS = {
   bossDetectRx: [80, 1600], bossDetectRy: [80, 1600], bossDetectOffX: [-600, 600], bossDetectOffY: [-600, 600],
   trainMin: [1, 60], trainStar: [1, 20], charSpeed: [40, 200],
   starMax: [1, 80], starCap: [1, 200], starRespawn: [3, 600], starOn: [0, 1],
+  eliteStarSec: [3, 120], eliteStarN: [1, 10], eliteStarLife: [3, 60],
   roomView: [480, 1600], outView: [600, 2200], safeR: [120, 900], starGap: [0, 800],
   safeRx: [40, 1200], safeRy: [40, 1200], safeYokaiBuffer: [0, 600],
   bossChargeSec: [0.5, 10],
@@ -804,10 +807,61 @@ export class AgitRoom {
 
   /* ── v6 : 바깥 별 · 오프닝 상태 ── */
   outList() {
-    return this.sql()
+    const list = this.sql()
       .exec("SELECT id, x, y, born, src FROM stars WHERE taken = 0 AND taken_ts = 0 AND COALESCE(src,'') IN ('out','gold') ORDER BY id ASC")
       .toArray()
       .map((s) => ({ id: s.id, x: s.x, y: s.y, gold: s.src === "gold" }));
+    /* v27(15) : 정예가 뿌린 보너스 별은 DB 행 없이 메모리에서 합쳐 보낸다 */
+    for (const b of this.bonusList()) list.push({ id: "b" + b.seq, x: b.x, y: b.y, gold: true, bonus: true, val: b.val, until: b.until });
+    return list;
+  }
+  /* v27(15) : 정예 ⚡ 벼락 도깨비의 보너스 별 — DB 행을 만들지 않고 메모리에만 둔다.
+     (무료 Durable Objects 하루 10만 행 한도를 건드리지 않으려는 것)
+     · 정예마다 eliteStarSec 초마다 한 번, 몸에서 튀어나오듯 가까운 자리에 생긴다
+     · 별 한 알에 eliteStarN 개가 들어 있고, eliteStarLife 초가 지나면 스스로 사라진다 */
+  bonusList(now) {
+    const t = now || Date.now();
+    if (!Array.isArray(this.bonusStars)) this.bonusStars = [];
+    if (this.bonusStars.length) this.bonusStars = this.bonusStars.filter((b) => b.until > t);
+    return this.bonusStars;
+  }
+  spawnBonusStar(e, now) {
+    const R = this.fieldRules();
+    const life = Math.max(3, Math.min(60, R.eliteStarLife || 15)) * 1000;
+    const val = Math.max(1, Math.min(10, R.eliteStarN || 3));
+    let x = 0, y = 0, ok = false;
+    for (let k = 0; k < 40 && !ok; k++) {
+      const a = Math.random() * Math.PI * 2, d = 46 + Math.random() * 84;
+      const cx = e.x + Math.cos(a) * d, cy = e.y + Math.sin(a) * d * 0.75;
+      if (!this.fieldFree(cx, cy, 14)) continue;
+      if (this.inFieldSafe(cx, cy, 0)) continue;
+      x = Math.round(cx); y = Math.round(cy); ok = true;
+    }
+    if (!ok) {
+      const s = this.fieldStarSpot(false);
+      if (!s) return null;
+      x = s.x; y = s.y;
+    }
+    if (!Array.isArray(this.bonusStars)) this.bonusStars = [];
+    this.bonusSeq = (this.bonusSeq || 0) + 1;
+    const b = { seq: this.bonusSeq, x, y, val, born: now, until: now + life };
+    this.bonusStars.push(b);
+    this.outBroadcast({ t: "elite_bonus", id: "b" + b.seq, x, y, val, life, ex: Math.round(e.x), ey: Math.round(e.y) });
+    return b;
+  }
+  bonusTick(now) {
+    if (!Array.isArray(this.bonusStars)) this.bonusStars = [];
+    const R = this.fieldRules();
+    const sec = Math.max(3, Math.min(120, R.eliteStarSec || 20)) * 1000;
+    for (const e of (this.elites || [])) {
+      if (!(e.bonusAt > 0)) e.bonusAt = now + 1500;
+      if (now < e.bonusAt) continue;
+      e.bonusAt = now + sec;
+      this.spawnBonusStar(e, now);
+    }
+    const before = this.bonusStars.length;
+    this.bonusStars = this.bonusStars.filter((b) => b.until > now);
+    if (before !== this.bonusStars.length) this.outBroadcast({ t: "out_stars", list: this.outList() });
   }
   /* ── v17 : 바깥에 나가 있는 사람 — 메모리 사본 ──
      (player 표를 0.8초마다 읽지 않도록, 장면 이동·종료 때만 갱신한다) */
@@ -893,6 +947,12 @@ export class AgitRoom {
         this.sql().exec("DELETE FROM stars WHERE id = ?", s.id);
         n++;
       }
+      /* v27(15) : 예전에 자동으로 깔리던 여러 개짜리(금색) 별은 이제 만들지 않는다 — 한 번 걷어 낸다 */
+      const golds = this.sql().exec("SELECT id FROM stars WHERE taken = 0 AND taken_ts = 0 AND COALESCE(src,'') = 'gold'").toArray();
+      for (const s of golds) {
+        this.sql().exec("DELETE FROM stars WHERE id = ?", s.id);
+        n++;
+      }
     } catch (e) {}
     if (n) this.broadcastZone("", { t: "stars", list: this.outList() });
     return n;
@@ -903,12 +963,9 @@ export class AgitRoom {
     this.pruneBlockedStars();
     /* v18 : 하쿠가 필드 별 자동 생성을 껐으면(starOn=0) 새로 깔지 않는다 */
     if (!R.starOn) return this.outList();
-    const list = this.outList();
-    const norm = list.filter((s) => !s.gold && !s.boss).length;
-    const gold = list.filter((s) => s.gold).length;
-    const goldWant = Math.max(1, Math.min(6, Math.round(R.starMax * 0.1)));
-    for (let i = norm + gold; i < R.starMax; i++) this.outSpawn(false);
-    for (let i = gold; i < goldWant; i++) this.outSpawn(true);
+    /* v27(15) : 자동으로 깔리는 필드 별은 모두 1개짜리 — 여러 개짜리 별은 정예가 뿌린다 */
+    const list = this.outList().filter((s) => !s.bonus);
+    for (let i = list.length; i < R.starMax; i++) this.outSpawn(false);
     this.ensureBossStars();
     return this.outList();
   }
@@ -992,9 +1049,8 @@ export class AgitRoom {
     const live = this.starLiveOut();
     if (live >= R.starMax) return;
     this.outNext = now;
-    const goldWant = Math.max(1, Math.min(6, Math.round(R.starMax * 0.1)));
-    const goldN = this.starLiveGold();
-    this.outSpawn(goldN < goldWant && Math.random() < 0.3);
+    /* v27(15) : 자동 별은 1개짜리만 — 보너스 별은 정예 몬스터가 만든다 */
+    this.outSpawn(false);
     this.outBroadcast({ t: "out_stars", list: this.outList() });
   }
   nextKstMidnight() {
@@ -2129,6 +2185,8 @@ export class AgitRoom {
     const humans = this.outHumans();
     this.ensureYokai();
     const now = Date.now();
+    /* v27(15) : 정예 보너스 별 — 정해진 주기마다 정예 몸에서 튀어나오고, 시간이 지나면 사라진다 */
+    try { this.bonusTick(now); } catch (e) {}
     const all = this.yokai.concat(this.elites || []);
     /* 투명 상태인 사람은 몬스터가 보지 못한다 */
     const visible = humans.filter((h) => !(this.invis && this.invis[h.nick] > now));
@@ -3099,14 +3157,25 @@ export class AgitRoom {
       if (role === "haku") return;   /* 하쿠는 별에 닿아도 줍지 않는다 */
       /* v17 : 투명(5초) 중에는 별을 줍지 않는다 */
       if (this.invis && this.invis[nick] > Date.now()) return;
-      const id = Number(m.id) || 0;
-      const st = sql.exec("SELECT id, src FROM stars WHERE id = ? AND taken = 0 AND taken_ts = 0 AND COALESCE(src,'') IN ('out','gold')", id).toArray()[0];
-      if (!st) return;
+      /* v27(15) : 정예 보너스 별은 메모리("b" + 번호)에서, 보통 별은 DB 에서 찾는다 */
+      const raw = String(m.id === undefined || m.id === null ? "" : m.id);
+      const bonusSeq = raw.charAt(0) === "b" ? (Number(raw.slice(1)) || 0) : 0;
+      let want = 0;
+      let st = null;
+      if (bonusSeq) {
+        const b = (this.bonusList() || []).find((x) => x.seq === bonusSeq);
+        if (!b) return;
+        want = Math.max(1, Math.min(10, Number(b.val) || 3));
+      } else {
+        const id = Number(raw) || 0;
+        st = sql.exec("SELECT id, src FROM stars WHERE id = ? AND taken = 0 AND taken_ts = 0 AND COALESCE(src,'') IN ('out','gold')", id).toArray()[0];
+        if (!st) return;
+        want = st.src === "gold" ? 3 : 1;
+      }
       const cur = sql.exec("SELECT COALESCE(stars,0) AS stars, COALESCE(zone,'') AS zone, COALESCE(out_gain,0) AS gain, COALESCE(out_day,'') AS day FROM players WHERE nick = ?", nick).toArray()[0];
       if (!cur || cur.zone !== "out") return;
       const today = this.kstDay(Date.now());
       let gain = cur.day === today ? cur.gain : 0;
-      const want = st.src === "gold" ? 3 : 1;
       let got = want;
       if (role !== "haku") {
         const cap = this.fieldRules().starCap;
@@ -3125,8 +3194,12 @@ export class AgitRoom {
       }
       const stars = (cur.stars || 0) + got;
       gain += got;
-      sql.exec("UPDATE stars SET taken = 1, by = ?, taken_ts = ? WHERE id = ?", nick, Date.now(), id);
-      this.starTaken(st.src);
+      if (bonusSeq) {
+        this.bonusStars = (this.bonusStars || []).filter((b) => b.seq !== bonusSeq);
+      } else {
+        sql.exec("UPDATE stars SET taken = 1, by = ?, taken_ts = ? WHERE id = ?", nick, Date.now(), st.id);
+        this.starTaken(st.src);
+      }
       sql.exec("UPDATE players SET stars = ?, out_gain = ?, out_day = ? WHERE nick = ?", stars, gain, today, nick);
       this.outBroadcast({ t: "out_stars", list: this.outList() });
       this.send(ws, { t: "star_gain", n: got, total: stars, why: "out" });

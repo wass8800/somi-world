@@ -507,6 +507,24 @@ function onMsg(m) {
         : m.code === 'gift_offline' ? '지금 그 친구는 접속도 자지도 않아서 선물할 수 없어요.'
         : m.code === 'protect' ? '그건 바꿀 수 없어요.'
         : '닉네임과 4자리 비밀번호를 다시 확인해 주세요.';
+      /* v27(16) : 달구 바로 옆 바닥을 누른 경우 — '그 자리에는 옮길 수 없어요' 대신 달구 메뉴를 연다 */
+      if (m.code === 'no_floor' && S.scene === 'in' && S.me) {
+        const dg = dogAtTap(86);
+        if (dg) {
+          if (S.pickSleep) {
+            S.pickSleep = 0;
+            S.sleepSel = null;
+            const wh = $('#walkHint');
+            if (wh) wh.classList.add('hidden');
+          }
+          const dacts = botActions(dg);
+          if (dacts.length) {
+            const tp = S.lastTap || { cx: VW / 2, cy: VH / 2 };
+            openBotMenu(dg, dacts, tp.cx, tp.cy);
+            break;
+          }
+        }
+      }
       if (!$('#create').classList.contains('hidden')) createErr(msg);
       else if (!$('#login').classList.contains('hidden')) loginErr(msg);
       else toast(msg);
@@ -912,6 +930,13 @@ function onMsg(m) {
       S.outStars = m.list || [];
       paintOutHud();
       break;
+    /* v27(15) : 정예 ⚡ 벼락 도깨비가 몸에서 튀어내는 보너스 별 */
+    case 'elite_bonus': {
+      const st = { id: m.id, x: m.x, y: m.y, gold: true, bonus: true, val: m.val, until: Date.now() + (Number(m.life) || 15000) };
+      S.outStars = (S.outStars || []).filter((o) => o.id !== st.id).concat([st]);
+      bonusBurst(m.ex, m.ey, m.x, m.y, m.val, m.id);
+      break;
+    }
     case 'out_hit_ok':
       if (typeof m.total === 'number') setStars(m.total, true);
       paintOutHud();
@@ -1038,7 +1063,7 @@ function onMsg(m) {
       if (m.list) S.fieldSkills = m.list;
       paintFieldSkills();
       if (m.reason === 'seen') toast('몬스터가 나를 보고 있어요 — 탐지를 피한 뒤에 쓸 수 있어요');
-      else toast('그 스킬의 남은 횟수가 없어요 — 상점에서 사 주세요');
+      else toast('그 스킬부적이 없어요 — 스킬부적 상점에서 사 주세요');
       break;
     case 'yokai':
       applyYokai(m);
@@ -1301,6 +1326,8 @@ function inRect(p, r) { return r && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y
 canvas.addEventListener('pointerdown', (e) => {
   BGM.unlock();
   const p = screenToWorld(e.clientX, e.clientY);
+  /* v27(16) : 마지막으로 누른 자리 — 바닥 이동이 거절되면 이 자리 둘레의 달구를 다시 찾는다 */
+  S.lastTap = { x: p.x, y: p.y, cx: e.clientX, cy: e.clientY, t: Date.now() };
   /* v6 : 바깥으로 나가는 발문 · 하쿠에게 말 걸기 */
   if (S.scene === 'in' && MAP.door && inRect(p, MAP.door)) { openOutGate(); return; }
   if (S.scene === 'out' && OMAP.door && inRect(p, OMAP.door)) { openInGate(); return; }
@@ -1310,7 +1337,9 @@ canvas.addEventListener('pointerdown', (e) => {
     /* v16 : 소환 캐릭터 가까이서 터치 → 원형 버튼 메뉴 */
     const bt = botAt(p.x, p.y);
     if (bt) {
-      const near = dist(S.me.x, S.me.y, bt.rx, bt.ry) < 104;
+      /* v27(16) : 달구는 더 멀리서 눌러도 잡히게 — 터치가 자꾸 바닥으로 새던 문제 */
+      const dogTap = (bt.char || bt.art) === 'dalgu';
+      const near = dist(S.me.x, S.me.y, bt.rx, bt.ry) < (dogTap ? 150 : 104);
       const acts = botActions(bt);
       if (acts.length) {
         if (!near) { toast('조금 더 가까이 붙어서 터치해 주세요'); return; }
@@ -1626,6 +1655,8 @@ function update(dt, now) {
     /* 바깥 별 : 하쿠는 받지 않는다(닿아도 그냥 지나간다) · 투명(5초) 중에도 줍지 않는다 */
     const invisibleNow = !!(S.invisUntil && performance.now() < S.invisUntil);
     if (S.role !== 'haku' && !invisibleNow) for (const st of S.outStars) {
+      /* v27(15) : 시간이 다 된 보너스 별은 줍지 않는다 */
+      if (st.bonus && st.until && Number(st.until) <= Date.now()) continue;
       if (S.pickSent.has('o' + st.id) && now - (S.pickAt.get('o' + st.id) || 0) < 3000) continue;
       const d1 = dist(me.x, me.y, st.x, st.y);
       const d2 = dist(me.x, me.y - 46, st.x, st.y);
@@ -3108,10 +3139,24 @@ $('#meDelete').addEventListener('click', () => {
 
 /* ═══════════ 확인창 (실수 방지 1회) ═══════════ */
 let cfFn = null;
-function askConfirm(title, body, fn) {
+/* v27(17) : 확인창의 오른쪽 버튼 이름·색을 부를 때마다 정할 수 있다.
+   기본(아무것도 안 주면)은 지금까지처럼 빨간 [삭제] — 계정·초대장·채팅 비우기 같은 삭제 확인은 그대로 둔다.
+   달구 레벨업처럼 삭제가 아닌 확인은 { yes:'레벨업', warm:true } 로 따뜻한 강조색을 쓴다. */
+const CF_STYLE_DELETE = 'background:#a8321f;color:#fff6e4;box-shadow:inset 0 -3px 0 #7a2014';
+const CF_STYLE_WARM = 'background:linear-gradient(#f2c072,#d98c35);color:#3a1c06;box-shadow:inset 0 -3px 0 #a8641e';
+function askConfirm(title, body, fn, opts) {
+  const o = opts || {};
   $('#cfTitle').textContent = title;
-  $('#cfBody').textContent = body;
+  const bodyEl = $('#cfBody');
+  if (o.bodyHtml) bodyEl.innerHTML = o.bodyHtml;
+  else bodyEl.textContent = body || '';
   cfFn = fn;
+  const yes = $('#cfYes'), no = $('#cfNo');
+  if (yes) {
+    yes.textContent = o.yes || '삭제';
+    yes.setAttribute('style', o.warm ? CF_STYLE_WARM : CF_STYLE_DELETE);
+  }
+  if (no) no.textContent = o.no || '취소';
   $('#confirm').classList.remove('hidden');
 }
 $('#cfYes').addEventListener('click', () => {
@@ -6229,26 +6274,89 @@ function drawOutFx(now) {
       g2.restore();
     }
   }
+  /* v27(15) : 정예가 보너스 별을 튀어내면 그 자리에 '+N ⭐' 가 살짝 떠오른다 */
+  if (S.bonusPop) {
+    const t = (now - S.bonusPop.t0) / 1100;
+    if (t >= 1) S.bonusPop = null;
+    else {
+      const px = sx(S.bonusPop.x), py = sy(S.bonusPop.y) - 34 * t;
+      g2.save();
+      g2.globalAlpha = t < 0.12 ? t / 0.12 : (1 - Math.pow(t, 1.8));
+      g2.textAlign = 'center';
+      g2.textBaseline = 'middle';
+      g2.font = '900 ' + Math.round(17 * Math.max(1, ZOOM)) + 'px "Apple SD Gothic Neo",sans-serif';
+      g2.lineWidth = 5;
+      g2.lineJoin = 'round';
+      g2.strokeStyle = 'rgba(122,60,6,.9)';
+      g2.strokeText('+' + S.bonusPop.val + ' ⭐', px, py);
+      g2.fillStyle = '#fff3c8';
+      g2.fillText('+' + S.bonusPop.val + ' ⭐', px, py);
+      g2.restore();
+    }
+  }
 }
 
+/* v27(15) : 보너스 별이 정예 몸에서 튀어나오는 효과 — 몬스터 자리에서 별 자리로 금빛 파편이 날아간다 */
+function bonusBurst(ex, ey, x, y, val, id) {
+  const now = performance.now();
+  S.outFx = S.outFx || [];
+  const ax = typeof ex === 'number' ? ex : x, ay = typeof ey === 'number' ? ey : y;
+  for (let i = 0; i < 22; i++) {
+    S.outFx.push({
+      x: ax + (Math.random() * 26 - 13), y: ay - 30 + (Math.random() * 26 - 13),
+      vx: (x - ax) * 2.4 + (Math.random() * 90 - 45), vy: (y - ay) * 2.4 - 60 - Math.random() * 80,
+      t0: now + i * 14, life: 480 + Math.random() * 260,
+      c: i % 3 === 0 ? '255,246,200' : i % 3 === 1 ? '255,214,110' : '255,168,60'
+    });
+  }
+  S.bonusPop = { id, x, y: y - 24, val: Math.max(1, Number(val) || 3), t0: now };
+}
 /* ── 바깥 별 ── */
 function drawOutStar(st, now) {
   const k = Math.max(0.9, ZOOM) * 1.5;
-  const px = sx(st.x), py = sy(st.y) + Math.sin(now / 620 + st.id * 1.7) * 3 * k;
+  /* 보너스 별은 id 가 'b12' 같은 문자열 — 사인파에 쓰려면 숫자 씨앗으로 바꾼다 */
+  const seed = typeof st.id === 'number' ? st.id : (parseInt(String(st.id).replace(/\D/g, ''), 10) || 1);
+  const bonus = !!st.bonus;
+  const bob = bonus ? 4 : 3;
+  const px = sx(st.x), py = sy(st.y) + Math.sin(now / (bonus ? 480 : 620) + seed * 1.7) * bob * k;
   if (px < -40 || px > VW + 40 || py < -40 || py > VH + 40) return;
-  const gold = !!st.gold;
-  const tw = 0.55 + 0.45 * Math.sin(now / 240 + st.id);
-  const halo = g2.createRadialGradient(px, py, 1, px, py, (gold ? 26 : 20) * k);
+  /* 보너스 별은 사라지기 직전 3초 동안 깜박인다 */
+  if (bonus && st.until) {
+    const left = Number(st.until) - Date.now();
+    if (left <= 0) return;
+    if (left < 3000 && Math.floor(left / 180) % 2 === 0) return;
+  }
+  const gold = !!st.gold || bonus;
+  if (bonus) {
+    /* 보통 별보다 더 크고 더 반짝인다 — 회전하는 십자 광선 */
+    const tw2 = 0.6 + 0.4 * Math.sin(now / 170 + seed);
+    g2.save();
+    g2.translate(px, py);
+    g2.rotate(now / 900 + seed);
+    g2.strokeStyle = 'rgba(255,226,140,' + (0.55 * tw2).toFixed(3) + ')';
+    g2.lineWidth = 1.6;
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2;
+      g2.beginPath();
+      g2.moveTo(Math.cos(a) * 13 * k, Math.sin(a) * 13 * k);
+      g2.lineTo(Math.cos(a) * 31 * k, Math.sin(a) * 31 * k);
+      g2.stroke();
+    }
+    g2.restore();
+  }
+  const tw = 0.55 + 0.45 * Math.sin(now / 240 + seed);
+  const glow = bonus ? 34 : (gold ? 26 : 20);
+  const halo = g2.createRadialGradient(px, py, 1, px, py, glow * k);
   halo.addColorStop(0, gold ? 'rgba(255,214,110,' + (0.42 * tw).toFixed(3) + ')' : 'rgba(220,240,255,' + (0.34 * tw).toFixed(3) + ')');
   halo.addColorStop(0.5, gold ? 'rgba(255,190,70,.12)' : 'rgba(190,220,255,.10)');
   halo.addColorStop(1, 'rgba(255,200,90,0)');
   g2.fillStyle = halo;
-  g2.beginPath(); g2.arc(px, py, (gold ? 26 : 20) * k, 0, 7); g2.fill();
+  g2.beginPath(); g2.arc(px, py, glow * k, 0, 7); g2.fill();
   g2.save();
   g2.translate(px, py);
   g2.fillStyle = 'rgba(10,12,20,.24)';
   g2.beginPath(); g2.ellipse(0, 6 * k, 6.5 * k, 2.2 * k, 0, 0, 7); g2.fill();
-  const R = (gold ? 8.6 : 7) * k;
+  const R = (bonus ? 13 : (gold ? 8.6 : 7)) * k;
   g2.beginPath();
   for (let i = 0; i < 16; i++) {
     const a = -Math.PI / 2 + i * Math.PI / 8;
@@ -6269,10 +6377,11 @@ function drawOutStar(st, now) {
   g2.beginPath(); g2.arc(-2 * k, -2.4 * k, 1.5 * k, 0, 7); g2.fill();
   g2.restore();
   if (gold) {
-    g2.fillStyle = 'rgba(255,236,170,.9)';
-    g2.font = '800 ' + (9 * k).toFixed(1) + 'px "Apple SD Gothic Neo",sans-serif';
+    const num = Math.max(1, Number(st.val) || 3);
+    g2.fillStyle = bonus ? 'rgba(255,248,214,.98)' : 'rgba(255,236,170,.9)';
+    g2.font = '900 ' + ((bonus ? 11 : 9) * k).toFixed(1) + 'px "Apple SD Gothic Neo",sans-serif';
     g2.textAlign = 'center';
-    g2.fillText('+3', px, py - 12 * k);
+    g2.fillText('+' + num, px, py - (bonus ? 20 : 12) * k);
   }
 }
 
@@ -7638,11 +7747,29 @@ function botAt(x, y) {
   for (const b of S.bots.values()) {
     if (!b || b.sleeping) continue;
     if (b.controlled) continue;
-    const h = 150;
-    if (x > b.rx - 46 && x < b.rx + 46 && y > b.ry - h && y < b.ry + 22) {
-      const d = dist(x, y, b.rx, b.ry - 40);
+    /* v27(16) : 달구는 몸집이 작아 정확히 눌리기 어렵다 — 손가락이 조금 빗나가도 달구로 잡히게 넓게 본다.
+       (바로 옆 바닥을 눌렀을 때 '그 자리에는 옮길 수 없어요' 토스트가 먼저 뜨던 문제) */
+    const dog = (b.char || b.art) === 'dalgu';
+    const hw = dog ? 64 : 46, top = dog ? 158 : 150, bottom = dog ? 44 : 22;
+    if (x > b.rx - hw && x < b.rx + hw && y > b.ry - top && y < b.ry + bottom) {
+      const d = dist(x, y, b.rx, b.ry - (dog ? 24 : 40));
       if (d < bestD) { bestD = d; best = b; }
     }
+  }
+  return best;
+}
+/* v27(16) : 마지막으로 누른 자리 둘레의 달구 — 바닥 이동 실패(no_floor)를 달구 터치로 되돌린다 */
+function dogAtTap(r) {
+  const t = S.lastTap;
+  if (!t || Date.now() - t.t > 5000) return null;
+  let best = null, bd = Math.max(24, r || 84);
+  bd = bd * bd;
+  for (const b of S.bots.values()) {
+    if (!b || b.sleeping || b.controlled) continue;
+    if ((b.char || b.art) !== 'dalgu') continue;
+    const dx = b.rx - t.x, dy = (b.ry - 20) - t.y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < bd) { bd = d2; best = b; }
   }
   return best;
 }
@@ -7668,12 +7795,24 @@ function showDogLevel(b) {
   const cost = Math.max(1, Math.min(99, Number(cfg.cost[lv - 1]) || 3));
   const curSp = Number(cfg.speed[lv - 1]) || 175, nextSp = Number(cfg.speed[lv]) || curSp;
   const curRg = Number(cfg.range[lv - 1]) || 140, nextRg = Number(cfg.range[lv]) || curRg;
+  const have = Number(S.myStars || 0);
+  const lack = Math.max(0, cost - have);
+  const row = (ic, name, a, b2, unit) =>
+    '<div class="cfLvRow"><span>' + ic + ' ' + name + '</span><b>' + a + '</b><u>→</u><b class="nx">' + b2 + '</b>' +
+    '<em>' + unit + ' <i>+' + (b2 - a) + '</i></em></div>';
+  const html =
+    '<div class="cfLv">' +
+      row('🏃', '이동 속도', curSp, nextSp, 'px/s') +
+      row('🦮', '목줄·탐지', curRg, nextRg, 'px') +
+      '<div class="cfLvCost">필요한 별 <b>⭐' + cost + '개</b><span>지금 <b>' + have + '개</b></span></div>' +
+      (lack > 0 ? '<div class="cfLvLack">별이 ' + lack + '개 부족해요</div>' : '') +
+      '<div class="cfLvTip">레벨이 오르면 달구가 더 빨리 따라오고, 요괴를 더 멀리서 찾아요.</div>' +
+    '</div>';
   askConfirm(
     '🐕 달구 레벨업  lv.' + lv + ' → lv.' + (lv + 1),
-    '이동 속도  ' + curSp + ' >> ' + nextSp + ' px/s\n' +
-    '탐지·목줄  ' + curRg + ' >> ' + nextRg + ' px\n' +
-    '필요한 별  ' + cost + '개 (지금 ' + (S.myStars || 0) + '개)',
-    () => send({ t: 'dog_levelup' })
+    '',
+    () => send({ t: 'dog_levelup' }),
+    { yes: '레벨업', no: '취소', warm: true, bodyHtml: html }
   );
 }
 function closeBotMenu() {
@@ -8038,7 +8177,7 @@ function seatMe(furn) {
 function useFieldSkill(id) {
   if (S.scene !== 'out' || !S.me) return;
   const have = (S.fieldSkills || {})[id] || 0;
-  if (have <= 0) { openFieldShop(); toast('먼저 상점에서 이 스킬을 사 주세요'); return; }
+  if (have <= 0) { openFieldShop(); toast('먼저 스킬부적 상점에서 이 스킬부적을 사 주세요'); return; }
   if (id === 'teleport') {
     /* v17 : 조이스틱에서 손을 뗀 직후 0.45초까지는 마지막 이동 방향으로 발동한다 */
     const buf = S.moveBuf || { dir: 'down', t: 0 };
@@ -8089,10 +8228,18 @@ function fieldSkillDefs() {
   const gsec = Number(S.field && S.field.galeSec) || 5;
   const gspd = Number(S.field && S.field.galeSpeed) || 1.8;
   return [
-    { id: 'teleport', icon: '⚡', name: '질풍', desc: '조이스틱으로 움직이는 동안에만 쓸 수 있어요. 바라보는 방향으로 최대 220px를 순식간에 지나가고, 장애물 앞에서는 안전하게 멈춰요. 지나온 길에는 잠상이 남아요.' },
-    { id: 'return', icon: '🏮', name: '귀환', desc: '하쿠가 나타나 다실까지 안전하게 데려다 줍니다.' },
-    { id: 'invis', icon: '👻', name: '투명', desc: '5초 동안 몸이 투명해져 몬스터가 나를 탐지하지 못해요.' },
-    { id: 'gale', icon: '💨', name: '축지법', desc: gsec + '초 동안 바람을 타고 이동 속도가 ' + gspd + '배가 돼요. 별을 모을 때, 요괴에게서 달아날 때 좋아요.' }
+    { id: 'teleport', icon: '⚡', name: '질풍',
+      short: '움직이는 중에 바라보는 쪽으로 순식간에',
+      desc: '조이스틱으로 움직이는 동안에만 쓸 수 있어요. 바라보는 방향으로 최대 220px를 순식간에 지나가고, 장애물 앞에서는 안전하게 멈춰요. 지나온 길에는 잠상이 남아요.' },
+    { id: 'return', icon: '🏮', name: '귀환',
+      short: '하쿠가 다실까지 데려다줘요',
+      desc: '하쿠가 나타나 다실까지 안전하게 데려다 줍니다.' },
+    { id: 'invis', icon: '👻', name: '투명',
+      short: '5초 동안 요괴가 나를 못 봐요',
+      desc: '5초 동안 몸이 투명해져 몬스터가 나를 탐지하지 못해요.' },
+    { id: 'gale', icon: '💨', name: '축지법',
+      short: gsec + '초 동안 이동 속도 ' + gspd + '배',
+      desc: gsec + '초 동안 바람을 타고 이동 속도가 ' + gspd + '배가 돼요. 별을 모을 때, 요괴에게서 달아날 때 좋아요.' }
   ];
 }
 /* v18 : 하쿠가 꺼 둔(OFF) 스킬은 상점·필드 버튼에서 숨긴다 */
@@ -8107,37 +8254,40 @@ function renderFieldShop() {
   box.innerHTML = '';
   const R = (S.field && S.field.skills) || { teleport: { price: 1 }, return: { price: 1 }, invis: { price: 2 }, gale: { price: 2 } };
   const have = S.fieldSkills || {};
+  /* v27(14) : [스킬부적] — 스킬마다 배지 + 이름 + 한 줄 설명 + `보유 N장`/`1장 구매`.
+     · '1회 사용'·'남은 횟수' 같은 말은 쓰지 않는다 (부적은 장으로 센다)
+     · 버튼 글자가 두 줄로 깨지거나 [닫기]가 잘리지 않게 한 줄 고정 폭으로 둔다 */
   fieldSkillDefs().filter((d) => fieldSkillShown(d.id)).forEach((d) => {
-    /* v24(10) : 필드스킬은 무조건 1회 사용으로 고정 — 판매 표기는 단순하게 */
     const r = R[d.id] || { price: 0 };
+    const own = Number(have[d.id]) || 0;
     const card = document.createElement('div');
-    card.className = 'shopCard';
-    const h = document.createElement('h3');
-    h.textContent = d.icon + ' ' + d.name + ' · 1회 사용';
-    card.appendChild(h);
-    const p = document.createElement('p');
-    p.textContent = d.desc;
-    card.appendChild(p);
-    const row = document.createElement('div');
-    row.className = 'buyRow';
-    const price = document.createElement('span');
-    price.className = 'price';
-    price.textContent = r.price > 0 ? ('⭐ ' + r.price + '개 · 1회 사용') : '무료 · 1회 사용';
-    const mine = document.createElement('span');
-    mine.className = 'price';
-    mine.style.flex = '0 0 auto';
-    mine.style.color = '#7a2418';
-    mine.textContent = '남은 횟수 ' + (have[d.id] || 0) + '회';
+    card.className = 'bSkill';
+    const ic = document.createElement('i');
+    ic.className = 'bIc';
+    ic.textContent = d.icon;
+    const tx = document.createElement('div');
+    tx.className = 'bTxt';
+    const nm = document.createElement('b');
+    nm.textContent = d.name;
+    const ds = document.createElement('small');
+    ds.textContent = d.short || d.desc;
+    tx.appendChild(nm); tx.appendChild(ds);
+    const side = document.createElement('div');
+    side.className = 'bSide';
+    const ownEl = document.createElement('u');
+    ownEl.className = own > 0 ? '' : 'zero';
+    ownEl.textContent = '보유 ' + own + '장';
     const btn = document.createElement('button');
-    btn.textContent = r.price > 0 ? ('⭐ ' + r.price + '개로 사기') : '무료로 받기';
+    btn.className = 'bBuy';
+    btn.textContent = r.price > 0 ? ('⭐' + r.price + ' · 1장 구매') : '무료 · 1장';
     if (S.role !== 'haku' && r.price > (S.myStars || 0)) btn.disabled = true;
     btn.addEventListener('click', () => send({ t: 'field_buy', id: d.id }));
-    row.appendChild(price); row.appendChild(mine); row.appendChild(btn);
-    card.appendChild(row);
+    side.appendChild(ownEl); side.appendChild(btn);
+    card.appendChild(ic); card.appendChild(tx); card.appendChild(side);
     box.appendChild(card);
   });
   const msg = $('#fieldShopMsg');
-  if (msg) msg.textContent = S.role === 'haku' ? '하쿠는 별 없이 살 수 있어요 · 한 번 사면 1회 사용' : ('내 별 ' + (S.myStars || 0) + '개 · 한 번 사면 1회 사용할 수 있어요');
+  if (msg) msg.textContent = S.role === 'haku' ? '하쿠는 별 없이 스킬부적을 살 수 있어요' : ('내 별 ⭐' + (S.myStars || 0) + '개 · 스킬부적 1장으로 한 번 써요');
   paintOutGuideShop();
 }
 /* v25(4) : 필드 입장 팝업 안의 필드스킬 구매 카드 — 지금 팔고 있는 스킬·가격·보유 횟수를 한눈에 */
@@ -8157,7 +8307,7 @@ function paintOutGuideShop() {
   }
   const owned = defs.reduce((n, d) => n + (Number(have[d.id]) || 0), 0);
   const oh = $('#outGuideShopHave');
-  if (oh) oh.textContent = '보유 ' + owned + '회';
+  if (oh) oh.textContent = '보유 ' + owned + '장';
   const ms = $('#outGuideShopMy');
   if (ms) ms.textContent = '내 별 ⭐ ' + (S.myStars || 0) + '개';
 }
@@ -8167,7 +8317,9 @@ const FIELD_INPUTS = ['roomView', 'outView', 'safeRx', 'safeR', 'safeYokaiBuffer
   'monDetectRx', 'monDetectOffX', 'monDetectOffY',
   'bossDetectRx', 'bossDetectOffX', 'bossDetectOffY', 'bossChargeSec', 'monCount', 'monStar', 'monShow', 'monScale', 'bossSpeed', 'bossDetect', 'bossCount', 'bossStar', 'bossShow', 'bossScale', 'trainMin', 'trainStar', 'charSpeed', 'starMax', 'starCap', 'starRespawn', 'fieldBgmVol', 'dogRange', 'dogWalkSec', 'dogCoolSec',
   /* v24 : 축지법 속도·시간 · 필드 입장 규칙 */
-  'galeSpeed', 'galeSec', 'entryMinStars', 'entryDailyMax'];
+  'galeSpeed', 'galeSec', 'entryMinStars', 'entryDailyMax',
+  /* v27 : 정예 보너스 별 — 주기·개수·사라지기까지 */
+  'eliteStarSec', 'eliteStarN', 'eliteStarLife'];
 const FIELD_COLOR_INPUTS = ['monEdge', 'monFill', 'bossEdge', 'bossFill'];
 /* v22 : 몬스터 종류 레지스트리 — 서버 MONSTER_KINDS 와 같은 목록. 여기 한 줄을 더하면
    [🐾 소환] 의 '짖을 몬스터' 체크박스가 자동으로 생기고 저장·판정도 그대로 따라온다. */
@@ -8188,12 +8340,14 @@ const FIELD_MAP = {
   trainMin: 'frTrainMin', trainStar: 'frTrainStar', charSpeed: 'frCharSpeed', starMax: 'frStarMax', starCap: 'frStarCap', starRespawn: 'frStarRespawn',
   monEdge: 'frMonEdge', monFill: 'frMonFill', bossEdge: 'frBossEdge', bossFill: 'frBossFill', fieldBgmVol: 'frBgmVol',
   dogRange: 'frDogRange', dogWalkSec: 'frDogWalkSec', dogCoolSec: 'frDogCoolSec',
-  galeSpeed: 'frGaleSpeed', galeSec: 'frGaleSec', entryMinStars: 'frEntryMinStars', entryDailyMax: 'frEntryDailyMax'
+  galeSpeed: 'frGaleSpeed', galeSec: 'frGaleSec', entryMinStars: 'frEntryMinStars', entryDailyMax: 'frEntryDailyMax',
+  eliteStarSec: 'frEliteStarSec', eliteStarN: 'frEliteStarN', eliteStarLife: 'frEliteStarLife'
 };
 const FSKILL_ROWS = [['teleport', 'Teleport'], ['return', 'Return'], ['invis', 'Invis'], ['gale', 'Gale']];
 const FIELD_DEF18 = { roomView: 860, outView: 1160, safeRx: 410, safeR: 410, safeYokaiBuffer: 60, starGap: 120, monScale: 100, bossScale: 100,
   monDetectRx: 520, monDetectOffX: 0, monDetectOffY: 0, bossDetectRx: 560, bossDetectOffX: 0, bossDetectOffY: 0, bossChargeSec: 2, fieldBgmVol: 35, dogRange: 140, dogWalkSec: 120, dogCoolSec: 60,
-  galeSpeed: 1.8, galeSec: 5, entryMinStars: 5, entryDailyMax: 5 };
+  galeSpeed: 1.8, galeSec: 5, entryMinStars: 5, entryDailyMax: 5,
+  eliteStarSec: 20, eliteStarN: 3, eliteStarLife: 15 };
 /* v22 : 세로 자동 안내 (가로 × 0.6) */
 function autoRyHints() {
   AUTO_RY.forEach(([inId, outId]) => {
@@ -8375,6 +8529,10 @@ function collectFieldRules() {
       return o;
     })(),
     entryMinStars: Math.max(0, Math.min(99, num('frEntryMinStars', 5))),
+    /* v27 : 정예 보너스 별 — 주기(초) · 한 알에 든 개수 · 사라지기까지(초) */
+    eliteStarSec: Math.max(3, Math.min(120, num('frEliteStarSec', 20))),
+    eliteStarN: Math.max(1, Math.min(10, num('frEliteStarN', 3))),
+    eliteStarLife: Math.max(3, Math.min(60, num('frEliteStarLife', 15))),
     entryUnlimited: sw('frEntryUnlimited', 1),
     entryDailyMax: Math.max(1, Math.min(50, num('frEntryDailyMax', 5))),
     zeroRescue: sw('frZeroRescue', 1),

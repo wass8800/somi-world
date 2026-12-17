@@ -360,6 +360,23 @@
   .modal .paper{max-width:360px;max-height:calc(var(--vvh,100%) - 24px);overflow-y:auto}
   .modalTitle{margin:0 0 4px;font-size:15px;font-weight:900;color:#7a2418;text-align:center;letter-spacing:-.4px}
   .modalSub{margin:0 0 10px;font-size:10.5px;color:#8a6a4a;text-align:center;line-height:1.4}
+  /* v27(17) : 확인창 내용 — 달구 레벨업처럼 수치를 한눈에 보여 줄 때 */
+  #confirm .paper{max-width:334px}
+  .cfLv{background:#fffaf0;border:1.6px solid #d8c4a2;border-radius:9px;padding:7px 9px;margin:2px 0 2px;text-align:left}
+  .cfLvRow{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:800;color:#5b3a24;padding:3px 0;border-bottom:1px dashed #e3d3b2}
+  .cfLvRow:last-of-type{border-bottom:0}
+  .cfLvRow span{flex:0 0 auto;color:#6b4a30}
+  .cfLvRow b{font-size:13px;font-weight:900;color:#8a6a4a;font-variant-numeric:tabular-nums;min-width:26px;text-align:right}
+  .cfLvRow b.nx{color:#7a2418}
+  .cfLvRow u{text-decoration:none;color:#b89468;font-weight:900}
+  .cfLvRow em{flex:1 1 auto;font-style:normal;text-align:right;font-size:9px;font-weight:800;color:#9a7a5a;white-space:nowrap}
+  .cfLvRow em i{font-style:normal;color:#2f7a44;font-weight:900}
+  .cfLvCost{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:6px;font-size:10.5px;font-weight:900;color:#5b3a24}
+  .cfLvCost b{font-size:13px;color:#a2542c}
+  .cfLvCost span{font-size:10px;color:#6b4a30;font-weight:800}
+  .cfLvCost span b{font-size:12px;color:#7a2418}
+  .cfLvLack{margin-top:3px;font-size:10px;font-weight:900;color:#a8321f;text-align:center}
+  .cfLvTip{margin-top:5px;font-size:9.5px;line-height:1.4;font-weight:700;color:#6b4a30}
   .crown{font-size:38px;text-align:center;line-height:1;margin:4px 0 8px}
   .dojoGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px}
   .dojoCard{background:#fdf4e2;border:2px solid #c8a877;border-radius:3px;padding:4px 2px;text-align:center}
@@ -598,7 +615,29 @@
   @keyframes bmIn{from{opacity:0;transform:scale(.5)}to{opacity:1;transform:scale(1)}}
   #botMenu .bm:disabled{opacity:.45}
   #botMenu .bmWrap{position:absolute;pointer-events:auto}
-  /* 필드스킬 상점 */
+  /* v27 : 스킬부적 상점 — 스킬마다 배지 + 보유/구매 한 줄 (넘침·줄바꿈 없이) */
+  #fieldShop .paper{display:flex;flex-direction:column}
+  #fieldShop #fieldShopList{flex:0 0 auto}
+  #fieldShop .row2{flex:0 0 auto;margin-top:8px}
+  #fieldShop #fieldShopClose{min-height:40px;line-height:1.1}
+  .bSkill{display:flex;align-items:center;gap:7px;background:#fdf4e2;border:2px solid #d8bd93;border-radius:10px;padding:6px 8px;margin-bottom:6px}
+  .bSkill .bIc{flex:0 0 auto;width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+      font-size:17px;font-style:normal;line-height:1;
+      background:radial-gradient(circle at 38% 30%,#fff6dc,#f0cf95 58%,#d9b271);border:1.6px solid #a8763a;
+      box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 2px 4px rgba(90,50,20,.28)}
+  .bSkill .bTxt{flex:1 1 auto;min-width:0}
+  .bSkill .bTxt b{display:block;font-size:12px;font-weight:900;color:#7a2418;letter-spacing:-.3px;line-height:1.25}
+  .bSkill .bTxt small{display:block;font-size:9.5px;font-weight:700;color:#7a5a3c;line-height:1.3;margin-top:1px;
+      white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bSkill .bSide{flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-end;gap:3px}
+  .bSkill .bSide u{font-style:normal;text-decoration:none;font-size:9.5px;font-weight:900;color:#a2542c;white-space:nowrap}
+  .bSkill .bSide u.zero{color:#9a7a5a}
+  .bSkill .bBuy{flex:0 0 auto;white-space:nowrap;background:linear-gradient(#e7ad5d,#c8813c);border:1.5px solid #8a4f1e;border-radius:8px;
+      color:#2a1408;font-family:inherit;font-size:10.5px;font-weight:900;padding:6px 9px;line-height:1.15;
+      box-shadow:inset 0 -2px 0 rgba(120,70,20,.35)}
+  .bSkill .bBuy:active{transform:scale(.96)}
+  .bSkill .bBuy:disabled{opacity:.45}
+  /* (예전 카드 스타일 — 다른 화면이 쓰지 않으면 그대로 둔다) */
   .shopCard{background:#fdf4e2;border:2px solid #d8bd93;border-radius:8px;padding:9px 10px;margin-bottom:7px}
   .shopCard h3{margin:0 0 3px;font-size:13px;color:#7a2418;display:flex;align-items:center;gap:6px}
   .shopCard p{margin:0 0 7px;font-size:10.5px;color:#5b3a24;line-height:1.45}
@@ -1035,11 +1074,11 @@
     <div id="outGuideShop">
       <div class="ogsHead">
         <span class="ogsIc">🛒</span>
-        <div class="ogsTxt"><b>필드스킬 구매</b><small>질풍·귀환·투명·축지법을 별로 미리 준비해요</small></div>
-        <span class="ogsHave" id="outGuideShopHave">보유 0회</span>
+        <div class="ogsTxt"><b>스킬부적 구매</b><small>질풍·귀환·투명·축지법 부적을 별로 미리 준비해요</small></div>
+        <span class="ogsHave" id="outGuideShopHave">보유 0장</span>
       </div>
       <div id="outGuideShopSkills"></div>
-      <button class="btn ogsBtn" id="outShopBtn">🛒 필드스킬 구매하러 가기</button>
+      <button class="btn ogsBtn" id="outShopBtn">🎴 스킬부적 사러 가기</button>
       <div id="outGuideShopMy">내 별 ⭐ 0개</div>
     </div>
     <div class="row2">
@@ -1050,11 +1089,11 @@
   </div>
 </div>
 
-<!-- 필드스킬 상점 -->
+<!-- 스킬부적 상점 -->
 <div id="fieldShop" class="modal hidden">
   <div class="paper">
-    <p class="modalTitle">🛒 필드스킬 상점</p>
-    <p class="modalSub">별로 필드스킬을 한 번씩 사서 1회 사용해요.<br>산 횟수는 다실에 돌아갔다 다시 나와도 그대로 남아 있어요.</p>
+    <p class="modalTitle">🎴 스킬부적</p>
+    <p class="modalSub">스킬부적 1장으로 필드스킬을 한 번 써요.<br>산 부적은 다실에 돌아갔다 다시 나와도 그대로 남아 있어요.</p>
     <div id="fieldShopList"></div>
     <div class="tiny" id="fieldShopMsg"></div>
     <div class="row2"><button class="btn ghost" id="fieldShopClose">닫기</button></div>
@@ -1471,11 +1510,15 @@
         <div class="adminRow"><label>낙뢰 시간 (초)</label><input id="frBossChargeSec" type="number" min="0.5" max="10" step="0.1" value="2"></div>
         <div class="adminRow"><label>마릿수 (필드 전역에 고르게)</label><input id="frBossCount" type="number" min="0" max="6" value="2"></div>
         <div class="adminRow"><label>공격력 (번개에 맞으면 깎이는 별)</label><input id="frBossStar" type="number" min="1" max="10" value="2"></div>
+        <div class="adminRow"><label>보너스 별 주기 (초)</label><input id="frEliteStarSec" type="number" min="3" max="120" value="20"></div>
+        <div class="adminRow"><label>보너스 별 개수 (한 알에)</label><input id="frEliteStarN" type="number" min="1" max="10" value="3"></div>
+        <div class="adminRow"><label>보너스 별이 사라지기까지 (초)</label><input id="frEliteStarLife" type="number" min="3" max="60" value="15"></div>
         <div class="adminRow"><label>탐지 범위 표시 (원)</label><input id="frBossShow" type="number" min="0" max="1" value="1" style="width:40px"></div>
         <div class="adminRow"><label>크기 배율 (%)</label><input id="frBossScale" type="number" min="50" max="200" step="5" value="100"></div>
         <div class="adminRow"><label>탐지 테두리 색</label><input id="frBossEdge" type="color" value="#60a0ff" class="clrIn"></div>
         <div class="adminRow"><label>탐지 내부 색</label><input id="frBossFill" type="color" value="#6a7cff" class="clrIn"></div>
         <p class="tiny" style="text-align:left;line-height:1.5">정예는 필드 전역(서·동·북·남 구역)에 흩어져 배치되고, 사거리(110~130px)를 지키며 멈춰 서서 번개를 모아요. 너무 가까이 가면 살짝 뒤로 물러나요.</p>
+        <p class="tiny" style="text-align:left;line-height:1.5">⚡ <b>보너스 별</b> — 정예가 주기(초)마다 몸에서 별을 튀어내요. 그 별은 한 알에 정한 개수만큼 들어 있고, 정한 시간(초)이 지나면 사라져요. 보통 별보다 크고 더 반짝여요(예: 20초마다 · 3개짜리 · 15초 뒤 사라짐).</p>
         </div>
       </div>
 
@@ -1530,11 +1573,11 @@
       <div class="adminBox">
         <h4 class="acc">🛒 필드스킬 상품 <span class="accArrow">▼</span></h4>
         <div class="accBody">
-        <div class="adminRow"><label>⚡ 질풍 (순간이동)</label><input id="fsPriceTeleport" type="number" min="0" max="99" value="1"><span class="tiny" style="flex:0 0 auto">1회 사용</span><span class="swWrap"><input id="fsShowTeleport" type="checkbox" checked></span></div>
-        <div class="adminRow"><label>🏮 귀환</label><input id="fsPriceReturn" type="number" min="0" max="99" value="1"><span class="tiny" style="flex:0 0 auto">1회 사용</span><span class="swWrap"><input id="fsShowReturn" type="checkbox" checked></span></div>
-        <div class="adminRow"><label>👻 투명 (5초)</label><input id="fsPriceInvis" type="number" min="0" max="99" value="2"><span class="tiny" style="flex:0 0 auto">1회 사용</span><span class="swWrap"><input id="fsShowInvis" type="checkbox" checked></span></div>
-        <div class="adminRow"><label>💨 축지법</label><input id="fsPriceGale" type="number" min="0" max="99" value="2"><span class="tiny" style="flex:0 0 auto">1회 사용</span><span class="swWrap"><input id="fsShowGale" type="checkbox" checked></span></div>
-        <p class="tiny" style="text-align:left;line-height:1.5">왼쪽 칸 = 가격(별), 오른쪽 체크 = 상점·스킬 버튼 노출 · 모든 필드스킬은 1회 사용으로 고정이에요.</p>
+        <div class="adminRow"><label>⚡ 질풍 (순간이동)</label><input id="fsPriceTeleport" type="number" min="0" max="99" value="1"><span class="tiny" style="flex:0 0 auto">부적 1장</span><span class="swWrap"><input id="fsShowTeleport" type="checkbox" checked></span></div>
+        <div class="adminRow"><label>🏮 귀환</label><input id="fsPriceReturn" type="number" min="0" max="99" value="1"><span class="tiny" style="flex:0 0 auto">부적 1장</span><span class="swWrap"><input id="fsShowReturn" type="checkbox" checked></span></div>
+        <div class="adminRow"><label>👻 투명 (5초)</label><input id="fsPriceInvis" type="number" min="0" max="99" value="2"><span class="tiny" style="flex:0 0 auto">부적 1장</span><span class="swWrap"><input id="fsShowInvis" type="checkbox" checked></span></div>
+        <div class="adminRow"><label>💨 축지법</label><input id="fsPriceGale" type="number" min="0" max="99" value="2"><span class="tiny" style="flex:0 0 auto">부적 1장</span><span class="swWrap"><input id="fsShowGale" type="checkbox" checked></span></div>
+        <p class="tiny" style="text-align:left;line-height:1.5">왼쪽 칸 = 스킬부적 1장 가격(별), 오른쪽 체크 = 상점·스킬 버튼 노출 · 스킬부적은 1장에 한 번 쓰는 것으로 고정이에요.</p>
         </div>
       </div>
 
