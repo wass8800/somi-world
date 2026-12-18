@@ -796,7 +796,7 @@ export class AgitRoom {
         this.broadcast({ t: "furn", list: this.furnList() });
       }
       this.sql().exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('leaf_park_seed', ?)", String(Date.now()));
-    } catch (e) { console.error("ensureGarden 실패: " + ((e && (e.stack || e.message)) || e)); }
+    } catch (e) { this._gardenErr = String((e && (e.stack || e.message)) || e); console.error("ensureGarden 실패: " + this._gardenErr); }
   }
 
   async fetch(request) {
@@ -1438,7 +1438,7 @@ export class AgitRoom {
   worldStatus() {
     const somi = this.sql().exec("SELECT nick FROM players WHERE COALESCE(role,'') = 'somi'").toArray()[0];
     const furn = this.furnList();
-    return { ok: true, somi: !!somi, players: this.sql().exec("SELECT COUNT(*) AS c FROM players WHERE COALESCE(away,0) = 0").toArray()[0].c, ai: this.counts().ai, inviteCost: this.starRules().inviteCost, furn: furn.length, xmas: furn.some((f) => f.type === "xmas_tree") };
+    return { ok: true, somi: !!somi, players: this.sql().exec("SELECT COUNT(*) AS c FROM players WHERE COALESCE(away,0) = 0").toArray()[0].c, ai: this.counts().ai, inviteCost: this.starRules().inviteCost, furn: furn.length, xmas: furn.some((f) => f.type === "xmas_tree"), leaf: furn.some((f) => f.type === "leaf_park") };
   }
 
   inviteCheck(code) {
