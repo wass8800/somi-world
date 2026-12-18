@@ -98,13 +98,19 @@ const SOLIDS = [
   { x: 1132, y: 380, w: 28, h: 880 },
   { x: 0, y: 1224, w: 1160, h: 36 }
 ];
-const FURN_SOLID = { cushion: [70, 30], table: [150, 40], plant: [44, 26], shelf: [108, 32], lamp: [26, 22], bear: [34, 20], drawers: [96, 30], snack: [98, 34], dragon: [52, 26], footbath: [98, 30], doghouse: [116, 30], bowl: [56, 14], xmas_tree: [56, 26],
+const FURN_SOLID = { cushion: [70, 30], table: [150, 40], plant: [44, 26], shelf: [108, 32], lamp: [26, 22], bear: [34, 20], drawers: [96, 30], snack: [98, 34], dragon: [52, 26], footbath: [98, 30], doghouse: [116, 30], bowl: [56, 14], xmas_tree: [56, 26], leaf_park: [78, 26],
   /* v26(11) : 아이들 놀이 가구 — 탈 수 있는 것(ride)은 별을 주고 사서 다실에 놓는다 */
   viking: [150, 40], carousel: [128, 40], slide: [70, 30], swing: [110, 26], ballpool: [96, 30], sandbox: [110, 34], trampoline: [90, 30] };
 /* v26 : 타고 놀 수 있는 가구 — 터치하면 올라타고 움직이면 내린다 */
 const RIDE_FURN = ['cushion', 'viking', 'carousel', 'slide', 'swing', 'trampoline'];
 /* v26 : 탈 수 있는 놀이 가구 가격(별) — 하쿠는 무료 */
 const FURN_PRICE = { viking: 20, carousel: 25, slide: 12, swing: 10, trampoline: 15 };
+/* v36 : 달구·코코 친밀도 — 밥·먹이를 줄 때마다 쌓이는 경험치 (다실 하나에 함께 쌓인다)
+   한 번 먹이면 +10, 30마다 한 단계(최대 10단계). 같은 아이에게 연달아 주면 25초 쉰다. */
+const PET_LOVE_STEP = 10;
+const PET_LOVE_UNIT = 30;
+const PET_LOVE_MAX_LV = 10;
+const PET_FEED_COOL = 25000;
 /* 바깥 맵(밤의 온천 거리) 경계 — v16 : 필드를 2배로 넓혔다 (4640×2520, 다실의 4배 넓이) */
 const OUT = { minX: 70, maxX: 4570, minY: 924, maxY: 2436, W: 4640, H: 2520 };
 const OUT_RIVER = { y0: 900, y1: 1520 };
@@ -406,6 +412,8 @@ export class AgitRoom {
     sql.exec("CREATE TABLE IF NOT EXISTS world_meta (k TEXT PRIMARY KEY, v TEXT)");
     /* v26 : 달구 레벨(주인별 1~10) — 레벨이 오르면 이동 속도·목줄(탐지) 반지름이 함께 자란다 */
     sql.exec("CREATE TABLE IF NOT EXISTS dog_levels (owner TEXT PRIMARY KEY, lv INTEGER DEFAULT 1, ts INTEGER DEFAULT 0)");
+    /* v36 : 반려 친구 친밀도 — 달구·코코에게 밥·먹이를 줄 때마다 쌓이는 경험치 (아이별 한 칸) */
+    try { sql.exec("CREATE TABLE IF NOT EXISTS pet_love (art TEXT PRIMARY KEY, love INTEGER DEFAULT 0, ts INTEGER DEFAULT 0)"); } catch (e) {}
     /* 기존 DB 에 v3 열을 더한다 */
     const add = [
       ["players", "stars", "INTEGER DEFAULT 0"],
@@ -503,10 +511,40 @@ export class AgitRoom {
     } catch (e) { console.error("ensureSeason 실패: " + ((e && (e.stack || e.message)) || e)); }
   }
 
+  /* ── v36 : 코코 풀잎 놀이터 씨앗 ──
+     다실에 🍀 풀잎 화분 한 자리를 처음 한 번만 놓는다 (코코가 올라타 놀 자리).
+     · world_meta('leaf_park_seed') 로 한 번만 — 재배포·콜드스타트에도 한 자리 그대로
+     · 이미 풀잎이 있으면(하쿠가 옮기거나 지운 뒤 다시 놓지 않도록) 아무것도 하지 않는다
+     · 문·기존 가구와 겹치지 않는 빈 바닥을 골라 놓는다 */
+  ensureGarden() {
+    if (this._gardenDone) return;
+    this._gardenDone = true;
+    try {
+      const done = this.sql().exec("SELECT v FROM world_meta WHERE k = 'leaf_park_seed'").toArray()[0];
+      if (done) return;
+      const has = this.sql().exec("SELECT id FROM furniture WHERE type = 'leaf_park'").toArray()[0];
+      if (!has) {
+        const furn = this.furnList();
+        const cands = [[212, 700], [936, 700], [300, 1152], [840, 1152], [560, 620], [620, 1148], [420, 1040], [700, 980]];
+        let spot = null;
+        for (const [x, y] of cands) {
+          if (this.freeSpot(x, y, furn)) { spot = { x, y }; break; }
+        }
+        if (!spot) spot = this.randomSpot(furn, 0, 0, 0, 0);
+        this.sql().exec("INSERT INTO furniture (type, x, y, rot) VALUES ('leaf_park', ?, ?, 0)", spot.x, spot.y);
+        this.furnChanged();
+        console.log("leaf_park 씨앗 심기 " + Math.round(spot.x) + "," + Math.round(spot.y));
+        this.broadcast({ t: "furn", list: this.furnList() });
+      }
+      this.sql().exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('leaf_park_seed', ?)", String(Date.now()));
+    } catch (e) { console.error("ensureGarden 실패: " + ((e && (e.stack || e.message)) || e)); }
+  }
+
   async fetch(request) {
     this.retryInit();
     this.ensureSchema();
     this.ensureSeason();
+    this.ensureGarden();
     const url = new URL(request.url);
     if (url.pathname === "/bgm-field.mp3") return fieldBgmResponse(request);
     if (url.pathname === "/api/bgm" || url.pathname === "/bgm.mp3") {
@@ -1557,6 +1595,8 @@ export class AgitRoom {
       field: this.fieldRules(),
       fieldSkills: this.fieldSkillsOf(nick),
       seated: row ? (row.seated || "") : "",
+      /* v36 : 달구·코코 친밀도 (아이별 경험치) */
+      petLove: this.petLoveAll(),
       meta: { somi: isSomi, bgm: this.bgmVer(), fieldBgm: this.fieldBgmVer(), starRules: { ...this.starRules(), out: OUT_RULES, outGate: OUT_RULES.gate }, field: this.fieldRules(), aiChars: AI_CHARS, out: { W: OUT.W, H: OUT.H, safe: OUT_SAFE, entry: OUT_ENTRY, boss: OUT_BOSS } }
     };
   }
@@ -1577,6 +1617,25 @@ export class AgitRoom {
     return true;
   }
 
+  /* v36 : 특수 이동(밥·먹이·풀잎)으로 자리를 옮겼을 때 일반 걷기 상태(tx·ty)도 같은 자리로 맞춘다.
+     (예전에는 달구가 밥그릇으로 걸어간 뒤 일반 걷기가 옛 tx·ty 로 순간이동시키는 일이 있었다) */
+  botPlace(st, x, y) {
+    st.x = x; st.y = y; st.tx = x; st.ty = y;
+  }
+  /* v36 : (x,y) 가 막혔으면 그 둘레의 걸을 수 있는 빈 자리를 찾는다 (밥·먹이 자리 잡기용) */
+  freeNear(x, y, furn, maxR) {
+    const inRoom = (px, py) => px >= WORLD.minX + 16 && px <= WORLD.maxX - 16 && py >= WORLD.minY + 14 && py <= WORLD.maxY - 10;
+    if (inRoom(x, y) && this.freeSpot(x, y, furn)) return { x, y };
+    for (let r = 18; r <= (maxR || 90); r += 16) {
+      for (let k = 0; k < 10; k++) {
+        const a = (k / 10) * Math.PI * 2 + r * 0.1;
+        const nx = x + Math.cos(a) * r, ny = y + Math.sin(a) * r * 0.8;
+        if (!inRoom(nx, ny)) continue;
+        if (this.freeSpot(nx, ny, furn)) return { x: nx, y: ny };
+      }
+    }
+    return null;
+  }
   randomSpot(furn, nearX, nearY, minD, maxD) {
     for (let i = 0; i < 16; i++) {
       let x, y;
@@ -1746,6 +1805,9 @@ export class AgitRoom {
     /* 지난 틱과의 시간 차 — 서버도 클라이언트와 같은 속도로 걸어가기 위해 */
     const botDt = Math.min(4, Math.max(0.4, (now - (this._botTick || now - 3000)) / 1000));
     this._botTick = now;
+    /* v36 : 달구·코코 걷기 계산이 이 값을 먼저 쓴다 — 반복문 앞에서 한 번만 정한다
+       (예전에는 아래에서 const 로 선언해, 달구가 밥그릇·집으로 걸을 때 TDZ 오류가 났다) */
+    const dt = botDt;
     for (const b of list) {
       if (b.controlled) continue;
       if (b.sleeping) continue; /* 잠든 캐릭터는 움직이지 않는다 */
@@ -1785,28 +1847,48 @@ export class AgitRoom {
           this.broadcastZone("", { t: "bot_rest", id: b.id, on: 0 });
         }
         if (st.eatingUntil && nowT < st.eatingUntil) { st.walking = false; continue; }
+        if (st.eatingUntil && nowT >= st.eatingUntil) {
+          /* v36 : 다 먹으면 밥그릇 앞에서 일어난다 (먹는 자세 해제) */
+          st.eatingUntil = 0;
+          this.outBroadcastDog(id, { t: "dog_state", id, walk: 0, feed: 0 });
+        }
         if (st.go) {
           const dx = st.go.x - st.x, dy = st.go.y - st.y, d = Math.hypot(dx, dy);
-          if (d < 20) {
+          if (d < 24) {
             if (st.go.feed) {
               st.eatingUntil = nowT + 9000;
-              this.sendBot(b.id, { t: "bot_say", id: b.id, txt: "냠냠냠! (밥 맛있다!)" });
+              /* v36 : 밥을 다 먹은 순간 — 하트·기분 좋은 한마디·친밀도 + */
+              st.feedCoolUntil = nowT + PET_FEED_COOL;
+              this.outBroadcastDog(b.id, { t: "dog_state", id: b.id, walk: 0, feed: 1, nick: st.feedBy || "" });
+              this.petHappy(b.id, "dalgu", st.feedFood || "밥", st.feedBy || "");
+              st.feedFood = "";
             } else if (st.go.house) {
               st.restUntil = nowT + 20000;
               this.broadcastZone("", { t: "bot_rest", id: b.id, on: 1, x: st.go.x, y: st.go.y });
               this.sendBot(b.id, { t: "bot_say", id: b.id, txt: "쿠울… (집에 들어가 한 바퀴 돌고 머리를 내밀어 쉰다)" });
             }
             st.go = null; st.walking = false;
+            this.botPlace(st, st.x, st.y);
             this.sendBot(b.id, { t: "bot_move", id: b.id, x: st.x, y: st.y, d: st.dir, w: 0 });
             continue;
           }
           const step = Math.min(d, 62 * dt);
-          let nx = st.x + dx / d * step, ny = st.y + dy / d * step;
-          if (this.freeSpot(nx, ny, furn)) {
+          const ux = dx / d, uy = dy / d;
+          /* 가구 모서리에 걸리면 멈추지 말고 축 단위로 비켜 가며 간다 */
+          let nx = st.x, ny = st.y, moved = false;
+          for (const [tx2, ty2] of [[st.x + ux * step, st.y + uy * step], [st.x + ux * step, st.y], [st.x, st.y + uy * step]]) {
+            if (this.freeSpot(tx2, ty2, furn)) { nx = tx2; ny = ty2; moved = true; break; }
+          }
+          if (moved) {
             st.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? "left" : "right") : (dy < 0 ? "up" : "down");
-            st.x = nx; st.y = ny; st.walking = true;
+            this.botPlace(st, nx, ny);
+            st.walking = true;
             this.sendBot(b.id, { t: "bot_move", id: b.id, x: nx, y: ny, d: st.dir, w: 1 });
-          } else st.go = null;
+          } else {
+            st.go = null; st.walking = false;
+            this.botPlace(st, st.x, st.y);
+            this.sendBot(b.id, { t: "bot_move", id: b.id, x: st.x, y: st.y, d: st.dir, w: 0 });
+          }
           continue;
         }
         if (st.follow) {
@@ -1854,13 +1936,96 @@ export class AgitRoom {
           }
           continue;
         }
-        /* 달구집이 있으면 가끔 들어가 한 바퀴 돌고 머리를 내밀어 쉰다 */
+        /* 달구집이 있으면 가끔 들어가 한 바퀴 돌고 머리를 내밀어 쉰다 (집 앞 빈 자리까지 걷는다) */
         const house = furn.filter((f) => f.type === 'doghouse')[0];
-        if (house && Math.random() < 0.03) { st.go = { x: house.x, y: house.y - 6, house: 1 }; continue; }
+        if (house && Math.random() < 0.03) {
+          const hSpot = this.freeNear(house.x, house.y - 34, furn, 60);
+          if (hSpot) { st.go = { x: hSpot.x, y: hSpot.y, house: 1 }; continue; }
+        }
+      }
+      /* v36 : 코코 — 다실 풀잎(🍀) 놀이터에서 놀고, 먹이를 주면 그 잎 위로 올라가 먹는다 */
+      if (art === "koko") {
+        const nowK = Date.now();
+        const leaf = furn.filter((f) => f.type === "leaf_park")[0];
+        /* 먹는 중 : 제자리 */
+        if (st.eatUntil && nowK < st.eatUntil) { st.walking = false; continue; }
+        if (st.eatUntil && nowK >= st.eatUntil) {
+          st.eatUntil = 0;
+          st.perchUntil = Math.max(Number(st.perchUntil) || 0, nowK + 2500);
+          this.sendBot(b.id, { t: "pet_state", id: b.id, eat: 0, perch: st.perchUntil > nowK ? 1 : 0 });
+        }
+        /* 풀잎 위에서 쉬는 중 : 제자리 */
+        if (st.perchUntil && nowK < st.perchUntil) { st.walking = false; continue; }
+        if (st.perchUntil && nowK >= st.perchUntil) {
+          st.perchUntil = 0;
+          if (st.leaf) {
+            /* 풀잎에서 사뿐 내려온다 */
+            this.botPlace(st, st.leaf.x, st.leaf.y + 34);
+            st.walking = false;
+            this.sendBot(b.id, { t: "bot_move", id: b.id, x: st.x, y: st.y, d: st.dir, w: 0 });
+            st.leaf = null;
+          }
+          this.sendBot(b.id, { t: "pet_state", id: b.id, perch: 0, eat: 0 });
+          st.nextAt = nowK + 400 + Math.random() * 900;
+        }
+        if (st.go) {
+          const dxk = st.go.x - st.x, dyk = st.go.y - st.y,
+            dk = Math.hypot(dxk, dyk);
+          if (dk < 20) {
+            const goal = st.go;
+            st.go = null; st.walking = false;
+            if (goal.leaf && leaf) {
+              /* 풀잎 위로 올라간다 — 화분 위에 앉은 모습으로 그린다 */
+              st.leaf = { x: leaf.x, y: leaf.y };
+              this.botPlace(st, leaf.x, leaf.y + 2);
+              this.sendBot(b.id, { t: "bot_move", id: b.id, x: st.x, y: st.y, d: st.dir, w: 0 });
+              this.sendBot(b.id, { t: "pet_state", id: b.id, perch: 1 });
+            }
+            if (goal.feed) {
+              st.eatUntil = nowK + 9000;
+              st.feedCoolUntil = nowK + 9000 + PET_FEED_COOL;
+              this.sendBot(b.id, { t: "pet_state", id: b.id, eat: 1, perch: goal.leaf ? 1 : 0 });
+              this.petHappy(b.id, "koko", st.feedFood || "먹이", st.feedBy || "");
+              st.feedFood = "";
+            } else if (goal.leaf) {
+              st.perchUntil = nowK + 11000 + Math.random() * 5000;
+              this.sendBot(b.id, { t: "bot_say", id: b.id, txt: "낫 낫! (풀잎 위는 폭신폭신해~)" });
+            } else {
+              st.nextAt = nowK + 1000 + Math.random() * 1600;
+            }
+            continue;
+          }
+          const step = Math.min(dk, 52 * dt);
+          const uxk = dxk / dk, uyk = dyk / dk;
+          let nx = st.x, ny = st.y, moved = false;
+          for (const [tx3, ty3] of [[st.x + uxk * step, st.y + uyk * step], [st.x + uxk * step, st.y], [st.x, st.y + uyk * step]]) {
+            if (this.freeSpot(tx3, ty3, furn)) { nx = tx3; ny = ty3; moved = true; break; }
+          }
+          if (moved) {
+            st.dir = Math.abs(dxk) > Math.abs(dyk) ? (dxk < 0 ? "left" : "right") : (dyk < 0 ? "up" : "down");
+            this.botPlace(st, nx, ny);
+            st.walking = true;
+            this.sendBot(b.id, { t: "bot_move", id: b.id, x: nx, y: ny, d: st.dir, w: 1 });
+          } else {
+            st.go = null; st.walking = false;
+            this.botPlace(st, st.x, st.y);
+            this.sendBot(b.id, { t: "bot_move", id: b.id, x: st.x, y: st.y, d: st.dir, w: 0 });
+          }
+          continue;
+        }
+        /* 풀잎이 있으면 그 둘레에서 놀거나, 가끔 잎 위로 올라간다 */
+        if (leaf && now >= (Number(st.nextAt) || 0) && !st.nextTarget) {
+          const r = Math.random();
+          if (r < 0.20) { st.go = { x: leaf.x, y: leaf.y + 34, leaf: 1 }; continue; }
+          if (r < 0.72) {
+            const ax = leaf.x + (Math.random() * 130 - 65), ay = leaf.y + 16 + Math.random() * 54;
+            const freespot = this.freeSpot(ax, ay, furn) && this.pathFree(st.x, st.y, ax, ay, furn);
+            if (freespot) { st.go = { x: ax, y: ay }; continue; }
+          }
+        }
       }
       const host = humans.length ? humans[Math.floor(Math.random() * humans.length)] : null;
       const speed = art === "soot" ? 54 : art === "noface" ? 26 : 44;
-      const dt = botDt;
       /* 걷는 중 : 서버도 같은 속도로 전진 (클라이언트는 목적지까지 이어서 걷는다) */
       if (st.walking) {
         const dx = st.tx - st.x, dy = st.ty - st.y, d = Math.hypot(dx, dy);
@@ -2490,6 +2655,52 @@ export class AgitRoom {
     if (!this._dogLv) return out;
     for (const [k, v] of this._dogLv) out[k] = v;
     return out;
+  }
+  /* ── v36 : 달구·코코 친밀도 ──
+     밥·먹이를 줄 때마다 오르는 경험치. 무료 Durable Objects 한도를 지키려고
+     메모리 사본을 먼저 읽고, 먹일 때만 한 줄을 쓴다 (틱마다 DB 읽기 없음). */
+  petLoveAll() {
+    if (!this._petLove) {
+      this._petLove = new Map();
+      try {
+        this.sql().exec("CREATE TABLE IF NOT EXISTS pet_love (art TEXT PRIMARY KEY, love INTEGER DEFAULT 0, ts INTEGER DEFAULT 0)");
+        for (const r of this.sql().exec("SELECT art, love FROM pet_love").toArray()) this._petLove.set(String(r.art || ''), Math.max(0, Math.floor(Number(r.love) || 0)));
+      } catch (e) {}
+    }
+    const out = {};
+    for (const [k, v] of this._petLove) out[k] = v;
+    return out;
+  }
+  petLoveOf(art) {
+    this.petLoveAll();
+    return Math.max(0, Math.floor(Number((this._petLove && this._petLove.get(art)) || 0)));
+  }
+  petLoveLv(love) {
+    return Math.max(1, Math.min(PET_LOVE_MAX_LV, 1 + Math.floor(Math.max(0, Number(love) || 0) / PET_LOVE_UNIT)));
+  }
+  petLoveAdd(art, add) {
+    if (!art) return 0;
+    const cur = this.petLoveOf(art);
+    const next = Math.min(PET_LOVE_UNIT * PET_LOVE_MAX_LV, cur + Math.max(0, Math.floor(Number(add) || 0)));
+    if (!this._petLove) this._petLove = new Map();
+    this._petLove.set(art, next);
+    try { this.sql().exec("INSERT INTO pet_love (art, love, ts) VALUES (?,?,?) ON CONFLICT(art) DO UPDATE SET love = excluded.love, ts = excluded.ts", art, next, Date.now()); } catch (e) {}
+    return next;
+  }
+  /* 밥·먹이를 다 먹은 순간 — 하트 · 기분 좋은 한마디 · 친밀도 증가를 모두에게 알린다 */
+  petHappy(id, art, food, who) {
+    const kb = food || "";
+    const lines = art === "koko"
+      ? ["냠냠! (" + (kb || "벌레") + " 아주 맛있어!)", "낫 낫! (고마워!)", "사뿐사뿐… (배부르다!)"]
+      : ["냠냠냠! (" + (kb || "밥") + " 맛있다!)", "멍멍! (또 줘!)", "꼬리 흔들흔들~ (최고야!)"];
+    this.sendBot(id, { t: "bot_say", id, txt: lines[Math.floor(Math.random() * lines.length)] });
+    this.sendBot(id, { t: "pet_heart", id, art, n: 3 + Math.floor(Math.random() * 2) });
+    const before = this.petLoveOf(art);
+    const after = this.petLoveAdd(art, PET_LOVE_STEP);
+    const lv = this.petLoveLv(after);
+    const up = this.petLoveLv(after) > this.petLoveLv(before);
+    this.broadcast({ t: "pet_love", art, love: after, lv, up: up ? 1 : 0, by: who || "", food: kb });
+    return { love: after, lv, up };
   }
   /* 주인의 달구 최대 레벨 수치 — 목줄/탐지 가로(px) · 이동 속도(px/s) */
   dogLvRangeOf(nick) {
@@ -3515,12 +3726,81 @@ export class AgitRoom {
           return;
         }
         if (act === "feed") {
-          const bowl = this.furnList().filter((f) => f.type === "bowl")[0];
-          if (!bowl) return this.send(ws, { t: "err", code: "no_floor" });
-          st.go = { x: bowl.x, y: bowl.y - 2, feed: 1 };
+          /* v36 : 달구 밥·간식 주기 — 밥그릇이 있으면 그리로, 없으면 사람 곁 빈 바닥에서 먹는다 */
+          const nowF = Date.now();
+          const coolLeft = Math.max(0, (Number(st.feedCoolUntil) || 0) - nowF);
+          if (coolLeft > 0) {
+            this.sendBot(id, { t: "bot_say", id, txt: "멍… (아직 배불러! " + Math.ceil(coolLeft / 1000) + "초 뒤에 또 줘)" });
+            return;
+          }
+          if ((Number(st.eatingUntil) || 0) > nowF) return;   /* 이미 먹는 중 */
+          const furns = this.furnList();
+          const bowl = furns.filter((f) => f.type === "bowl")[0];
+          const my = this.posLive.get(nick) || null;
+          let target = null;
+          if (bowl) target = this.freeNear(bowl.x, bowl.y - 30, furns, 70) || this.freeNear(bowl.x, bowl.y + 24, furns, 70);
+          else {
+            const px = my ? my.x : st.x, py = my ? my.y : st.y;
+            target = this.freeNear(px, py + 30, furns, 110) || this.freeNear(st.x, st.y, furns, 70);
+          }
+          if (!target) return this.send(ws, { t: "err", code: "no_floor" });
+          st.go = { x: target.x, y: target.y, feed: 1 };
+          st.feedBy = nick;
+          st.feedFood = String(m.food || "");
           st.follow = null;
+          st.walking = false;
           this.botLive.set(id, st);
-          this.outBroadcastDog(id, { t: "dog_state", id, walk: 0, feed: 1 });
+          this.outBroadcastDog(id, { t: "dog_state", id, walk: 0, nick });
+          this.sendBot(id, { t: "bot_say", id, txt: st.feedFood === "간식" ? "멍멍! (간식이다!)" : "멍! (밥이다!)" });
+          return;
+        }
+        return;
+      }
+      if (art === "koko") {
+        /* v36 : 코코 먹이 주기 — 풀잎 놀이터가 있으면 그 잎 위로 올라가 먹는다 */
+        if (act === "feed") {
+          const nowK = Date.now();
+          const st = this.botLive.get(id) || {};
+          const coolLeft = Math.max(0, (Number(st.feedCoolUntil) || 0) - nowK);
+          if (coolLeft > 0) {
+            this.sendBot(id, { t: "bot_say", id, txt: "낫… (아직 배불러! " + Math.ceil(coolLeft / 1000) + "초 뒤에 또 줘)" });
+            return;
+          }
+          if ((Number(st.eatUntil) || 0) > nowK) return;   /* 이미 먹는 중 */
+          const furns = this.furnList();
+          const leaf = furns.filter((f) => f.type === "leaf_park")[0];
+          const my = this.posLive.get(nick) || null;
+          let target = null, onLeaf = false;
+          if (leaf) {
+            target = this.freeNear(leaf.x, leaf.y + 34, furns, 90);
+            onLeaf = !!target;
+          } else {
+            const px = my ? my.x : st.x, py = my ? my.y : st.y;
+            target = this.freeNear(px, py + 26, furns, 100) || this.freeNear(st.x, st.y, furns, 70);
+          }
+          if (!target) return this.send(ws, { t: "err", code: "no_floor" });
+          st.go = { x: target.x, y: target.y, feed: 1, leaf: onLeaf ? 1 : 0 };
+          st.feedBy = nick;
+          st.feedFood = String(m.food || "");
+          st.walking = false;
+          this.botLive.set(id, st);
+          this.sendBot(id, { t: "bot_say", id, txt: (st.feedFood || "먹이") + " 냄새가 나! (사뿐사뿐…)" });
+          return;
+        }
+        /* 풀잎 놀이터로 놀러 가기 */
+        if (act === "play") {
+          const st = this.botLive.get(id) || {};
+          const leaf = this.furnList().filter((f) => f.type === "leaf_park")[0];
+          if (!leaf) {
+            this.sendBot(id, { t: "bot_say", id, txt: "낫… (풀잎이 아직 없어)" });
+            return;
+          }
+          const spot = this.freeNear(leaf.x, leaf.y + 34, this.furnList(), 90);
+          if (!spot) return;
+          st.go = { x: spot.x, y: spot.y, leaf: 1 };
+          st.walking = false;
+          this.botLive.set(id, st);
+          this.sendBot(id, { t: "bot_say", id, txt: "낫 낫! (풀잎으로 간다!)" });
           return;
         }
         return;

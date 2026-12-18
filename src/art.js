@@ -1814,6 +1814,80 @@ const FURN = {
       g.fillStyle = 'rgba(255,255,255,.6)'; g.fillRect(W - 20, 17, 2, 5);
     } },
 
+  /* ── v36 : 🍀 코코 풀잎 놀이터 ──
+     코코(사마귀)가 사뿐 올라타 노는 넓은 풀잎 화분.
+     가운데 큰 잎은 그네처럼 살랑이고, 작은 클로버 잎과 새순이 함께 자란다. */
+  leaf_park: { w: 116, h: 120, solid: [78, 26], label: '🍀 코코 풀잎 놀이터',
+    draw(g, dir) {
+      const W = 116, H = 120, cx = W / 2;
+      const T = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
+      const lean = dir === 1 ? 3 : dir === 3 ? -3 : 0;
+      fShadow(g, cx + 4, H - 6, 40, 8, 0.26);
+      /* 화분 : 흙이 보이는 도자기 화분 */
+      const b = fBody(g, W, H, dir, { dep: 9, x0: 18, x1: W - 18, y0: H - 30, y1: H - 5, front: '#8a5a3a', top: '#a9744c', side: '#5f3a22' });
+      g.fillStyle = '#3a2314';
+      g.fillRect(b.x + 3, b.y + 1, b.w - 6, 4);
+      g.fillStyle = 'rgba(255,232,190,.22)';
+      g.fillRect(b.x, b.y, b.w, 1);
+      g.fillStyle = 'rgba(70,40,20,.30)';
+      for (let x = b.x + 7; x < b.x + b.w - 4; x += 13) g.fillRect(x, b.y + 8, 1, b.h - 12);
+      /* 화분 앞 무늬 : 작은 네잎 클로버 */
+      g.fillStyle = '#e8d7ae';
+      for (let i = 0; i < 4; i++) {
+        const a = i / 4 * Math.PI * 2;
+        g.beginPath(); g.arc(cx + Math.cos(a) * 3.4, b.y + b.h - 9 + Math.sin(a) * 2.4, 2.2, 0, 7); g.fill();
+      }
+      /* 줄기 : 화분 흙에서 뻗어 나온다 */
+      g.strokeStyle = '#3f7a42'; g.lineWidth = 3; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(cx - 8, H - 31); g.quadraticCurveTo(cx - 20 + lean, 84, cx - 34 + lean, 60); g.stroke();
+      g.beginPath(); g.moveTo(cx + 4, H - 31); g.quadraticCurveTo(cx + 10 + lean, 78, cx + 28 + lean, 52); g.stroke();
+      g.beginPath(); g.moveTo(cx, H - 31); g.quadraticCurveTo(cx + lean, 84, cx + lean, 74); g.stroke();
+      /* 작은 클로버 잎 두 다발 (좌 · 우) */
+      const clover = (lx, ly, s) => {
+        g.fillStyle = '#4f9c46';
+        for (let i = 0; i < 3; i++) {
+          const a = -Math.PI / 2 + (i - 1) * 1.0;
+          g.beginPath(); g.ellipse(lx + Math.cos(a) * 5 * s, ly + Math.sin(a) * 4 * s, 5.4 * s, 4.2 * s, a * 0.3, 0, 7); g.fill();
+        }
+        g.fillStyle = 'rgba(210,255,186,.38)';
+        g.beginPath(); g.ellipse(lx - 2 * s, ly - 3 * s, 2.6 * s, 1.6 * s, -0.5, 0, 7); g.fill();
+      };
+      clover(cx - 34 + lean, 57, 0.9);
+      clover(cx + 28 + lean, 49, 0.8);
+      /* 큰 잎 : 코코가 올라타는 자리 — 살랑살랑 흔들린다 */
+      const sw = Math.sin(T * 1.5) * 2.4 + lean;
+      g.save();
+      g.translate(cx + sw, 74);
+      g.rotate(Math.sin(T * 1.5) * 0.035);
+      const lg = g.createLinearGradient(0, -22, 0, 14);
+      lg.addColorStop(0, '#74c95c'); lg.addColorStop(1, '#3d8b39');
+      g.fillStyle = lg;
+      g.beginPath();
+      g.moveTo(-36, 2);
+      g.quadraticCurveTo(-27, -21, 0, -23);
+      g.quadraticCurveTo(27, -21, 36, 2);
+      g.quadraticCurveTo(18, 15, 0, 15);
+      g.quadraticCurveTo(-18, 15, -36, 2);
+      g.closePath(); g.fill();
+      /* 잎맥 */
+      g.strokeStyle = 'rgba(26,80,32,.45)'; g.lineWidth = 1.2;
+      g.beginPath(); g.moveTo(0, 13); g.lineTo(0, -19); g.stroke();
+      for (let i = 1; i <= 3; i++) {
+        const y = -18 + i * 8;
+        g.beginPath(); g.moveTo(0, y); g.lineTo(-14 + i * 2.5, y + 6); g.stroke();
+        g.beginPath(); g.moveTo(0, y); g.lineTo(14 - i * 2.5, y + 6); g.stroke();
+      }
+      g.fillStyle = 'rgba(216,255,192,.42)';
+      g.beginPath(); g.ellipse(-9, -8, 11, 4, -0.38, 0, 7); g.fill();
+      g.restore();
+      /* 잎 끝에 맺힌 이슬 한 방울 */
+      const dw = Math.sin(T * 2.1) * 0.6;
+      g.fillStyle = 'rgba(206,244,255,.85)';
+      g.beginPath(); g.arc(cx + sw + 30, 66 + dw, 2.4, 0, 7); g.fill();
+      g.fillStyle = 'rgba(255,255,255,.9)';
+      g.beginPath(); g.arc(cx + sw + 29.2, 65.2 + dw, 0.9, 0, 7); g.fill();
+    } },
+
   /* ── v23 : 🎄 크리스마스 트리 ──
      꼭대기 금빛 별이 은은하게 빛나고, 빨강·노랑·초록·파랑 오너먼트 전구가
      저마다 다른 박자로 반짝인다. 다실의 따뜻한 조명과 어울리는 색감. */

@@ -53,8 +53,8 @@ const curMap = () => (S.scene === 'out' ? OMAP : MAP);
 
 const BOTDESC = { chihiro: '포니테일 소녀', lin: '탕집 언니',
   noface: '가까이서 터치 → 5분마다 별 1개를 뿌려요', soot: '작고 부지런한 친구',
-  dalgu: '가까이서 터치 → 산책 · 밥먹이기 / "달구야 이리와" 하면 따라와요',
-  koko: '초록빛 사마귀', fubao: '동글동글 아기 판다',
+  dalgu: '가까이 다가가면 밥·간식 버튼 / 가까이서 터치 → 산책 · 밥먹이기',
+  koko: '가까이 다가가면 먹이 버튼 → 풀잎(🍀) 위로 올라가 먹어요', fubao: '동글동글 아기 판다',
   chiikawa: '눈망울 촉촉한 작은 친구', hachiware: '씩씩하고 다정한 파란 가르마', usagi: '자유로운 영혼 노란 토끼' };
 /* 그림이 원래 바라보는 방향 (하쿠 그림은 왼쪽을 보고 그려져 있어 좌·우가 뒤집히지 않게 한다) */
 const SPR_FACING = { haku: 'left' };
@@ -87,7 +87,8 @@ const S = {
   /* v17 */ elite: [], yokaiSeen: false, strikeFx: [], moveBuf: { dir: 'down', t: 0 }, retRise: null, landedAt: 0,
   /* v18 */ fieldBgmVer: 0, galeUntil: 0, comboPop: null,
   /* v21 */ fieldVolPct: null, tpGhosts: [], tpNote: null,
-  /* v26 */ dogLv: {}, dogCfg: null, lossFx: []
+  /* v26 */ dogLv: {}, dogCfg: null, lossFx: [],
+  /* v36 */ petLove: {}, petFx: [], petChipId: ''
 };
 window.__somi = S;
 window.__spriteFor = (e, isBot) => spriteFor(e, !!isBot);
@@ -407,6 +408,8 @@ function onMsg(m) {
       if (m.seated) S.seat[m.you.nick] = m.seated;
       /* v26 : 달구 레벨 목록을 받아 둔다 */
       send({ t: 'dog_level_get' });
+      /* v36 : 달구·코코 친밀도 */
+      S.petLove = m.petLove || {};
       S.players.clear();
       (m.players || []).forEach((p) => { if (p.nick !== m.you.nick) addPlayer(p); });
       S.chat = m.chat || [];
@@ -1145,6 +1148,42 @@ function onMsg(m) {
         S.dog[m.id].house = m.on ? { x: m.x, y: m.y } : null;
       }
       break;
+    /* v36 : 달구·코코 — 먹는 중·풀잎 위 자세 */
+    case 'pet_state': {
+      const b = S.bots.get(m.id);
+      if (!b) break;
+      if (m.eat !== undefined) b.eat = !!m.eat;
+      if (m.perch !== undefined) b.perch = !!m.perch;
+      break;
+    }
+    /* v36 : 밥·먹이를 받은 순간 — 머리 위로 하트가 올라간다 */
+    case 'pet_heart': {
+      const b = S.bots.get(m.id);
+      if (!b) break;
+      const n = Math.max(1, Math.min(6, Number(m.n) || 3));
+      for (let i = 0; i < n; i++) {
+        S.petFx.push({
+          x: b.rx + (Math.random() * 30 - 15), y: b.ry - 26 - Math.random() * 16,
+          t0: performance.now() + i * 150, art: m.art || '', ph: Math.random() * 6.283
+        });
+      }
+      while (S.petFx.length > 40) S.petFx.shift();
+      break;
+    }
+    /* v36 : 친밀도 — 먹이를 준 사람에게만 토스트로 알려 준다 */
+    case 'pet_love': {
+      if (!m.art) break;
+      const prev = Math.max(0, Number(S.petLove[m.art] || 0));
+      S.petLove[m.art] = Math.max(0, Number(m.love) || 0);
+      if (S.me && m.by && m.by === S.me.nick) {
+        const nm = m.art === 'koko' ? '코코' : '달구';
+        const lv = petLoveLv(S.petLove[m.art]);
+        const add = S.petLove[m.art] - prev;
+        if (add > 0) toast('❤️ ' + nm + ' 친밀도 +' + add + ' → ' + lv + '단계');
+        if (add > 0 && m.up) { toast('❤️❤️ ' + nm + '와 더 친해졌어요! (' + lv + '단계)'); if (SFX && SFX.chime) SFX.chime(); }
+      }
+      break;
+    }
     case 'ai_star_gift':
       toast('🤖 ' + (m.name || 'AI') + '가 별 ' + m.n + '개를 바닥에 뿌렸어요!');
       SFX.chime();
@@ -1540,6 +1579,7 @@ function loop(t) {
   draw(t);
   paintBuffHud();
   paintFieldSkillTimers(t);
+  paintPetChip();
   requestAnimationFrame(loop);
 }
 
@@ -1993,6 +2033,8 @@ function draw(now) {
   drawFalling(now);
   /* 가구·잠자는 친구를 놓았을 때의 스파클 */
   drawDropFx(now);
+  /* v36 : 밥·먹이를 받은 달구·코코의 하트 */
+  if (S.scene === 'in') drawPetFx(now);
 
   positionBubbles(now);
   if (S.scene === 'in') positionBoardTag();
@@ -2515,6 +2557,11 @@ function drawChar(e, isBot, now) {
     let float = 0;
     if (isBot && e.char === 'noface') float = Math.sin(now / 700) * 3 * ZOOM;
     if (isBot && e.char === 'soot') float = -Math.abs(Math.sin(now / 230)) * 7 * ZOOM;
+    /* v36 : 코코가 풀잎 위에 올라앉으면 잎 높이만큼 떠 보인다 (살짝 흔들림 포함) */
+    if (isBot && e.perch) float += -34 * ZOOM + Math.sin(now / 420) * 1.6 * ZOOM;
+    /* v36 : 먹는 동안 고개를 까딱까딱 (달구·코코) */
+    const eating = isBot && (e.eat || (e.char === 'dalgu' && S.dog[e.id] && S.dog[e.id].feed));
+    const eatNod = eating ? Math.abs(Math.sin(now / 105)) * 2.4 * ZOOM : 0;
     const w = spr.w * ZOOM;
     /* 캐릭터이미지가 바라보는 방향과 이동 방향을 맞춘다 */
     let base = 'right';
@@ -2533,7 +2580,7 @@ function drawChar(e, isBot, now) {
       g2.globalAlpha = Math.min(g2.globalAlpha, 0.28 + 0.16 * Math.abs(Math.sin(now / 220)));
       if (left < 0.25) g2.globalAlpha = Math.min(0.8, g2.globalAlpha + (0.25 - left) * 2);
     }
-    g2.translate(px, py + bob + float + jump + (seated ? 8 * ZOOM : 0));
+    g2.translate(px, py + bob + float + eatNod + jump + (seated ? 8 * ZOOM : 0));
     if (flip) g2.scale(-1, 1);
     /* 앉으면 살짝 낮아지고 조금 눌린 모습 */
     if (seated) g2.scale(1, 0.9);
@@ -2567,6 +2614,30 @@ function drawChar(e, isBot, now) {
     roundRect(px - bw / 2, by - bh / 2, bw, bh, 4 * K);
     g2.stroke();
     g2.fillStyle = '#ffe3a3';
+    g2.fillText(txt, px, by + 0.4 * K);
+    g2.restore();
+  }
+  /* v36 : 달구·코코 친밀도 ❤ 배지 — 이름표 위 (달구는 lv 배지 위에 한 줄 더) */
+  if (isBot && (e.char === 'dalgu' || e.char === 'koko') && !S.photoMode && e._tagY) {
+    const lv = petLoveLv(S.petLove[e.char] || 0);
+    const txt = '❤' + lv;
+    const K = Math.max(0.9, ZOOM);
+    g2.save();
+    g2.font = '900 ' + (7.4 * K).toFixed(1) + 'px "Apple SD Gothic Neo","Noto Sans KR",sans-serif';
+    g2.textAlign = 'center';
+    g2.textBaseline = 'middle';
+    const bw = g2.measureText(txt).width + 8 * K;
+    const bh = 10.5 * K;
+    const bump = e.char === 'dalgu' ? bh + 1.5 : 0;
+    const by = e._tagY - (6.5 + 2 + bh / 2) - bump;
+    g2.fillStyle = 'rgba(86,22,34,.86)';
+    roundRect(px - bw / 2, by - bh / 2, bw, bh, 4 * K);
+    g2.fill();
+    g2.strokeStyle = 'rgba(255,150,170,.75)';
+    g2.lineWidth = 1;
+    roundRect(px - bw / 2, by - bh / 2, bw, bh, 4 * K);
+    g2.stroke();
+    g2.fillStyle = '#ffc7d6';
     g2.fillText(txt, px, by + 0.4 * K);
     g2.restore();
   }
@@ -2668,6 +2739,32 @@ function drawDropFx(now) {
       const s = (1.6 + (1 - p) * 1.6) * ZOOM;
       g2.fillRect(bx - s / 2, by - s / 2, s, s);
     }
+  }
+}
+
+/* v36 : 밥·먹이를 받은 반려 친구(달구·코코) 머리 위로 두둥실 올라가는 하트 */
+function drawPetFx(now) {
+  if (!S.petFx.length) return;
+  for (let i = S.petFx.length - 1; i >= 0; i--) {
+    const f = S.petFx[i];
+    const p = (now - f.t0) / 1500;
+    if (p < 0) continue;
+    if (p >= 1) { S.petFx.splice(i, 1); continue; }
+    const px = sx(f.x) + Math.sin(p * 6.2 + f.ph) * 8 * ZOOM;
+    const py = sy(f.y) - p * 46 * ZOOM;
+    const a = Math.max(0, 1 - p * p);
+    const s = (4 + Math.sin(p * Math.PI) * 2.4) * ZOOM;
+    g2.save();
+    g2.globalAlpha = a;
+    g2.fillStyle = i % 3 === 0 ? 'rgba(255,150,178,.98)' : 'rgba(255,96,140,.96)';
+    g2.beginPath();
+    g2.moveTo(px, py + s * 0.72);
+    g2.bezierCurveTo(px - s * 1.25, py - s * 0.15, px - s * 0.55, py - s * 1.1, px, py - s * 0.36);
+    g2.bezierCurveTo(px + s * 0.55, py - s * 1.1, px + s * 1.25, py - s * 0.15, px, py + s * 0.72);
+    g2.fill();
+    g2.fillStyle = 'rgba(255,255,255,.72)';
+    g2.beginPath(); g2.arc(px - s * 0.34, py - s * 0.4, s * 0.16, 0, 7); g2.fill();
+    g2.restore();
   }
 }
 
@@ -4148,7 +4245,9 @@ $('#ticketNew').addEventListener('click', () => send({ t: 'invite_new' }));
 /* ═══════════ 방 꾸미기 ═══════════ */
 const DECO_ORDER = ['xmas_tree', 'cushion', 'table', 'lamp', 'plant', 'shelf', 'bear', 'drawers',
   /* v26(11) : 아이들 놀이 가구 */
-  'viking', 'carousel', 'slide', 'swing', 'trampoline', 'ballpool', 'sandbox'];
+  'viking', 'carousel', 'slide', 'swing', 'trampoline', 'ballpool', 'sandbox',
+  /* v36 : 코코 풀잎 놀이터 · 달구 밥그릇 */
+  'leaf_park', 'bowl'];
 /* v26 : 탈 수 있는 놀이 가구 가격(별) — 서버 FURN_PRICE 와 같은 값 */
 const FURN_PRICE = { viking: 20, carousel: 25, slide: 12, swing: 10, trampoline: 15 };
 function buildDecoBar() {
@@ -7831,8 +7930,15 @@ function botActions(b) {
     /* v26(9) : 달구 레벨업 — 최대 lv.10 */
     const up = { icon: '⬆️', label: '레벨업', act: 'levelup' };
     return walking
-      ? [{ icon: '🔓', label: '목줄 해제', act: 'off' }, { icon: '🍚', label: '밥', act: 'feed' }, up]
-      : [{ icon: '🐕', label: '산책', act: 'walk' }, { icon: '🍚', label: '밥', act: 'feed' }, up];
+      ? [{ icon: '🔓', label: '목줄 해제', act: 'off' }, { icon: '🍚', label: '밥', act: 'feed', food: '밥' }, up]
+      : [{ icon: '🐕', label: '산책', act: 'walk' }, { icon: '🍚', label: '밥', act: 'feed', food: '밥' }, up];
+  }
+  /* v36 : 코코 — 작은 벌레·꿀물을 준다 (주면 풀잎 위로 올라가 먹는다) */
+  if (art === 'koko') {
+    return [
+      { icon: '🦗', label: '벌레', act: 'feed', food: '벌레' },
+      { icon: '🍯', label: '꿀물', act: 'feed', food: '꿀물' }
+    ];
   }
   if (art === 'noface') return [{ icon: '⭐', label: '별 뿌리기', act: 'star' }];
   return [];
@@ -7870,6 +7976,62 @@ function closeBotMenu() {
   if (el) { el.innerHTML = ''; el.style.pointerEvents = 'none'; }
   S.botMenu = null;
 }
+/* ═══════════ v36 : 가까이 다가가면 머리 위에 뜨는 밥·먹이 버튼 ═══════════
+   달구는 [밥][간식], 코코는 [먹이][꿀물]. 집어 누르면 서버로 먹이를 보낸다. */
+const PET_LOVE_UNIT = 30;      /* 서버 PET_LOVE_UNIT 과 같은 값 — 30 경험치마다 한 단계 */
+function petLoveLv(love) {
+  return Math.max(1, Math.min(10, 1 + Math.floor(Math.max(0, Number(love) || 0) / PET_LOVE_UNIT)));
+}
+function petNear() {
+  if (!S.me || S.scene !== 'in' || S.edit || S.photoMode || S.botMenu || S.sleepSel) return null;
+  const tEl = $('#tut');
+  if (tEl && !tEl.classList.contains('hidden')) return null;
+  let best = null, bd = 1e9;
+  for (const b of S.bots.values()) {
+    if (!b || b.sleeping || b.controlled) continue;
+    const art = b.char || b.art;
+    if (art !== 'dalgu' && art !== 'koko') continue;
+    const d = dist(S.me.rx, S.me.ry, b.rx, b.ry);
+    if (d > (art === 'dalgu' ? 130 : 100)) continue;
+    if (d < bd) { bd = d; best = b; }
+  }
+  return best;
+}
+function paintPetChip() {
+  const el = $('#petChip');
+  if (!el) return;
+  if (performance.now() < (S.petChipHold || 0)) { el.classList.add('hidden'); return; }
+  const b = petNear();
+  if (!b) { el.classList.add('hidden'); el.innerHTML = ''; S.petChipId = ''; return; }
+  const art = b.char || b.art;
+  const sig = art + ':' + b.id;
+  if (sig !== S.petChipId) {
+    S.petChipId = sig;
+    const acts = art === 'koko'
+      ? [{ icon: '🦗', label: '먹이', act: 'feed', food: '벌레' }, { icon: '🍯', label: '꿀물', act: 'feed', food: '꿀물' }]
+      : [{ icon: '🍚', label: '밥', act: 'feed', food: '밥' }, { icon: '🦴', label: '간식', act: 'feed', food: '간식' }];
+    el.innerHTML = '';
+    acts.forEach((a) => {
+      const btn = document.createElement('button');
+      btn.innerHTML = '<i>' + a.icon + '</i>' + a.label;
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        send({ t: 'bot_act', id: b.id, act: a.act, food: a.food || '' });
+        /* 누른 뒤 2.5초는 다시 띄우지 않는다 (연타로 여러 번 보내지 않게) */
+        S.petChipHold = performance.now() + 2500;
+        el.classList.add('hidden');
+      });
+      el.appendChild(btn);
+    });
+  }
+  el.classList.remove('hidden');
+  const x = sx(b.rx);
+  const y = (b._tagY == null ? sy(b.ry) - 44 : b._tagY - 18);
+  /* 화면 밖으로 나간 아이의 버튼이 가장자리에 붙어 떠 있지 않게 */
+  if (x < -30 || x > VW + 30 || y < -10 || y > VH + 40) { el.classList.add('hidden'); return; }
+  el.style.left = Math.round(x) + 'px';
+  el.style.top = Math.round(y) + 'px';
+}
 function openBotMenu(b, acts, cx, cy) {
   const el = $('#botMenu');
   if (!el) return;
@@ -7898,7 +8060,7 @@ function openBotMenu(b, acts, cx, cy) {
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       if (a.act === 'levelup') { closeBotMenu(); showDogLevel(b); return; }
-      send({ t: 'bot_act', id: b.id, act: a.act });
+      send({ t: 'bot_act', id: b.id, act: a.act, food: a.food || '' });
       closeBotMenu();
     });
     wrap.appendChild(btn);
