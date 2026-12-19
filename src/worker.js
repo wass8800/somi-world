@@ -993,6 +993,16 @@ export class AgitRoom {
       }
       return okAt(x, y) ? { x: Math.round(x), y: Math.round(y) } : null;
     };
+    if (!gold) {
+      /* v40 : 별도 격자 셀에 하나씩 — 이미 별이 있는 셀은 빼고 빈 셀에 깐다 */
+      const cells = this.spreadCells(Math.max(R.starMax || 1, taken.length + 1));
+      const occ = new Set(taken.map((t) => this.cellIndexOf(t, cells)));
+      const free = this.shuffleArr(cells.map((c, i) => i).filter((i) => !occ.has(i)));
+      for (const ci of free) {
+        const p = this.cellPick(cells[ci], gap, 14, taken, okAt);
+        if (p) return p;
+      }
+    }
     const spread = this.spreadPick(pickStar, taken, [gapS, gapS * 0.7], 96);
     if (spread) return spread;
     /* 안전 폴백 1 : 격자 탐색 (안전지대 밖 · 걸을 수 있는 땅) */
@@ -1177,7 +1187,7 @@ export class AgitRoom {
   worldStatus() {
     const somi = this.sql().exec("SELECT nick FROM players WHERE COALESCE(role,'') = 'somi'").toArray()[0];
     const furn = this.furnList();
-    return { ok: true, somi: !!somi, players: this.sql().exec("SELECT COUNT(*) AS c FROM players WHERE COALESCE(away,0) = 0").toArray()[0].c, ai: this.counts().ai, inviteCost: this.starRules().inviteCost, furn: furn.length, xmas: furn.some((f) => f.type === "xmas_tree"), leaf: furn.some((f) => f.type === "leaf_park"), spread: 39 };
+    return { ok: true, somi: !!somi, players: this.sql().exec("SELECT COUNT(*) AS c FROM players WHERE COALESCE(away,0) = 0").toArray()[0].c, ai: this.counts().ai, inviteCost: this.starRules().inviteCost, furn: furn.length, xmas: furn.some((f) => f.type === "xmas_tree"), leaf: furn.some((f) => f.type === "leaf_park"), spread: 40, fieldSpread: this.fieldSpreadStats() };
   }
 
   inviteCheck(code) {
@@ -2360,6 +2370,93 @@ export class AgitRoom {
     const pool = cands.filter((o) => o.score >= floor);
     return pool[Math.floor(Math.random() * pool.length)].c;
   }
+  /* v40 : 필드 전역을 격자 셀로 나눠 한 셀에 하나씩 배치한다.
+     v39의 '가장 먼 자리 + 가장자리 우대' 채점은 가장자리 점수가 중앙 띠로
+     몰아넣고, 순찰 랜덤워크·추격 수렴까지 겹쳐 들어갈 때 뭉쳐 보였다.
+     셀 배치는 맵 크기에 비례해 전역 커버리지를 보장한다. */
+  spreadCells(count) {
+    const w = OUT.maxX - OUT.minX, h = OUT.maxY - OUT.minY;
+    const ix = Math.round(w * 0.06), iy = Math.round(h * 0.10);
+    const x0 = OUT.minX + ix, x1 = OUT.maxX - ix, y0 = OUT.minY + iy, y1 = OUT.maxY - iy;
+    const n = Math.max(1, count || 1);
+    const cols = Math.max(1, Math.round(Math.sqrt(n * (x1 - x0) / Math.max(1, y1 - y0))));
+    const rows = Math.max(1, Math.ceil(n / cols));
+    const cw = (x1 - x0) / cols, ch = (y1 - y0) / rows;
+    const cells = [];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      cells.push({ x0: x0 + c * cw, x1: x0 + (c + 1) * cw, y0: y0 + r * ch, y1: y0 + (r + 1) * ch, col: c, row: r, cols, rows, cw, ch });
+    }
+    return cells;
+  }
+  cellIndexOf(pt, cells) {
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i];
+      if (pt.x >= c.x0 && pt.x < c.x1 && pt.y >= c.y0 && pt.y < c.y1) return i;
+    }
+    /* 셀 밖(가장자리) 점은 가장 가까운 셀 */
+    let bi = 0, bd = 1e18;
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i], d = Math.hypot((c.x0 + c.x1) / 2 - pt.x, (c.y0 + c.y1) / 2 - pt.y);
+      if (d < bd) { bd = d; bi = i; }
+    }
+    return bi;
+  }
+  shuffleArr(a) {
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+  /* 셀 안에서 걸을 수 있고 안전지대 밖인 자리 — 이미 놓인 것들과의 간격이
+     큰 후보를 우대하되 최고점 85% 이상에서는 랜덤이라 매번 달라진다. */
+  cellPick(cell, pad, rad, taken, okFn) {
+    const ok = okFn || ((x, y) => this.fieldFree(x, y, rad || 15) && !this.inFieldSafe(x, y, this.yokaiPad(pad)));
+    const cands = [];
+    const mx = cell.cw * 0.14, my = cell.ch * 0.14;
+    for (let k = 0; k < 96; k++) {
+      const x = Math.round(cell.x0 + mx + Math.random() * Math.max(1, cell.cw - mx * 2));
+      const y = Math.round(cell.y0 + my + Math.random() * Math.max(1, cell.ch - my * 2));
+      if (!ok(x, y)) continue;
+      cands.push({ c: { x, y }, md: this.spotGap({ x, y }, taken) });
+    }
+    if (!cands.length) {
+      for (let k = 0; k < 96; k++) {
+        const x = Math.round(cell.x0 + Math.random() * cell.cw);
+        const y = Math.round(cell.y0 + Math.random() * cell.ch);
+        if (!ok(x, y)) continue;
+        cands.push({ c: { x, y }, md: this.spotGap({ x, y }, taken) });
+      }
+    }
+    if (!cands.length) return null;
+    cands.sort((a, b) => b.md - a.md);
+    const pool = cands.filter((o) => o.md >= cands[0].md * 0.85);
+    return pool[Math.floor(Math.random() * pool.length)].c;
+  }
+  /* 운영 확인용 집계 — 개인정보 없이 마릿수·최소 쌍 거리·사분면 분포만 */
+  fieldSpreadStats() {
+    try {
+      const mons = (this.yokai || []).concat(this.elites || []);
+      let stars = [];
+      try { stars = this.sql().exec("SELECT x, y FROM stars WHERE taken = 0 AND taken_ts = 0 AND COALESCE(src,'') IN ('out','gold')").toArray(); } catch (e) {}
+      const minPair = (pts) => {
+        let m = null;
+        for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+          const d = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y);
+          if (m === null || d < m) m = d;
+        }
+        return m === null ? null : Math.round(m);
+      };
+      const quad = (pts) => {
+        const q = [0, 0, 0, 0], mx = (OUT.minX + OUT.maxX) / 2, my = (OUT.minY + OUT.maxY) / 2;
+        for (const pt of pts) q[(pt.x >= mx ? 1 : 0) + (pt.y >= my ? 2 : 0)]++;
+        return q;
+      };
+      return { mon: (this.yokai || []).length, elite: (this.elites || []).length, stars: stars.length,
+        monMinPair: minPair(mons), starMinPair: minPair(stars), monQuad: quad(mons), starQuad: quad(stars) };
+    } catch (e) { return null; }
+  }
+
   ensureYokai() {
     const R = this.fieldRules();
     if (!Array.isArray(this.yokai)) this.yokai = [];
@@ -2376,27 +2473,47 @@ export class AgitRoom {
     let eid = 0;
     for (const e of this.elites) e.id = 'e' + (eid++);
     if (this.elites.length === 0) this._eliteZoneOrder = null;
-    /* v39 : 정예와 일반 요괴를 한 판으로 함께 배치한다. 정예를 먼저 안쪽 여백 안에서
-       서로·기존 요괴와 떨어지게 놓고, 일반 요괴가 그 자리를 피해 채운다.
-       예전처럼 요괴를 먼저 깔고 정예가 남은 가장 먼 자리를 고르면 구석으로 몰렸다. */
-    const takenE = this.elites.map((e) => e.home || { x: e.x, y: e.y }).concat(this.yokai);
-    for (let i = this.elites.length; i < wantE; i++) {
-      const home = this.eliteHomePick(i, takenE, total) || this.eliteAnyHome(takenE, total) || { x: OUT_BOSS.x, y: OUT_BOSS.y };
-      takenE.push(home);
+    /* v40 : 정예·일반 요괴를 필드 전역 격자 셀에 하나씩 배치한다.
+       이미 있는 몬스터가 차지한 셀은 빼고 빈 셀을 섞어 나눠 주므로,
+       전원 재배치든 부족분 채우기든 전역에 골고루 퍼진다.
+       정예는 모서리 셀을 피하고, 일반 요괴도 집(home)을 받아 순찰이
+       집 주변으로 묶여 시간이 지나도 뭉치지 않는다. */
+    const cells = this.spreadCells(total);
+    const occupied = new Set();
+    for (const e of this.elites) occupied.add(this.cellIndexOf(e.home || e, cells));
+    for (const y of this.yokai) occupied.add(this.cellIndexOf(y.home || y, cells));
+    let freeCells = cells.map((c, i) => i).filter((i) => !occupied.has(i));
+    const isCorner = (i) => {
+      const c = cells[i];
+      return (c.col === 0 || c.col === c.cols - 1) && (c.row === 0 || c.row === c.rows - 1);
+    };
+    /* 정예 몫은 모서리가 아닌 셀부터 */
+    const eliteCells = this.shuffleArr(freeCells.filter((i) => !isCorner(i)))
+      .concat(this.shuffleArr(freeCells.filter((i) => isCorner(i))));
+    const takenAll = this.elites.map((e) => e.home || { x: e.x, y: e.y })
+      .concat(this.yokai.map((y) => y.home || { x: y.x, y: y.y }));
+    const needE = wantE - this.elites.length;
+    for (let k = 0; k < needE; k++) {
+      const ci = eliteCells.length ? eliteCells.shift() : null;
+      freeCells = freeCells.filter((i) => i !== ci);
+      const home = (ci !== null && this.cellPick(cells[ci], 80, 26, takenAll))
+        || this.eliteAnyHome(takenAll, total) || { x: OUT_BOSS.x, y: OUT_BOSS.y };
+      takenAll.push(home);
       this.elites.push({
-        id: 'e' + i, kind: 'elite', x: home.x, y: home.y, tx: home.x, ty: home.y, dir: 'down', walking: false,
+        id: 'e' + (wantE - needE + k), kind: 'elite', x: home.x, y: home.y, tx: home.x, ty: home.y, dir: 'down', walking: false,
         chase: false, alert: 0, next: 0, home: { x: home.x, y: home.y }, step: Math.random() * 6,
         charge: 0, target: '', strikeAt: 0
       });
     }
-    const takenY = this.yokai.concat(this.elites.map((e) => e.home || e));
-    for (let i = this.yokai.length; i < want; i++) {
-      const gapY = this.spreadGap(total, 0.55);
-      let p = this.spreadPick(() => this.fieldRandSpot(30, 15, 0.65), takenY, [gapY, gapY * 0.7, 90], 96, gapY * 0.8);
-      if (!p) p = this.spreadPick(() => this.fieldRandSpot(30, 15, 0.3), takenY, [90], 96, gapY * 0.5);
-      if (!p) p = { x: OUT_ENTRY.x, y: OUT_ENTRY.y - 200 };
-      takenY.push(p);
-      this.yokai.push({ id: 'y' + i, kind: 'mon', zone: -1, x: p.x, y: p.y, tx: p.x, ty: p.y, dir: 'down', walking: false, chase: false, alert: 0, next: 0, stuck: 0, side: i % 2 ? 1 : -1, step: Math.random() * 6 });
+    const yokaiCells = this.shuffleArr(freeCells.slice());
+    const needY = want - this.yokai.length;
+    for (let k = 0; k < needY; k++) {
+      const ci = yokaiCells.length ? yokaiCells.shift() : null;
+      const p = (ci !== null && this.cellPick(cells[ci], 30, 15, takenAll))
+        || this.spreadPick(() => this.fieldRandSpot(30, 15, 0.3), takenAll, [90], 96, 200)
+        || { x: OUT_ENTRY.x, y: OUT_ENTRY.y - 200 };
+      takenAll.push(p);
+      this.yokai.push({ id: 'y' + (want - needY + k), kind: 'mon', zone: -1, x: p.x, y: p.y, tx: p.x, ty: p.y, dir: 'down', walking: false, chase: false, alert: 0, next: 0, stuck: 0, side: k % 2 ? 1 : -1, step: Math.random() * 6, home: { x: p.x, y: p.y } });
     }
     return this.yokai;
   }
@@ -2446,13 +2563,15 @@ export class AgitRoom {
       y.next = Date.now() + 3200 + Math.random() * 4200;
       return;
     }
-    /* v39 : 일반 요괴 순찰 거리도 맵·마릿수 간격에 비례시키고, 후보 여러 개 중
-       다른 요괴·정예(현재 자리+순찰 목표)와 가장자리에서 떨어진 곳을 고른다. */
+    /* v40 : 일반 요괴 순찰은 자기 집(home) 주변으로 묶는다.
+       예전처럼 현재 자리 기준 랜덤워크면 시간이 지나며 한쪽으로 흘러 뭉쳤다. */
     const gapY = this.spreadGap(total, 0.55);
+    const homeY = y.home || { x: y.x, y: y.y };
+    if (!y.home) y.home = { x: y.x, y: y.y };
     const cands = [];
     for (let i = 0; i < 72; i++) {
-      const a = Math.random() * Math.PI * 2, d = gapY * (0.32 + Math.random() * 0.85);
-      const c = { x: Math.round(y.x + Math.cos(a) * d), y: Math.round(y.y + Math.sin(a) * d * 0.75) };
+      const a = Math.random() * Math.PI * 2, d = gapY * (0.15 + Math.random() * 0.55);
+      const c = { x: Math.round(homeY.x + Math.cos(a) * d), y: Math.round(homeY.y + Math.sin(a) * d * 0.75) };
       if (!this.fieldFree(c.x, c.y, 15)) continue;
       if (this.inFieldSafe(c.x, c.y, this.yokaiPad(30))) continue;
       cands.push(c);
@@ -2514,6 +2633,12 @@ export class AgitRoom {
         const d = Math.hypot(hx, hy);
         if (d < td) { td = d; target = h; }
       }
+      /* v40 : 집에서 너무 멀리 끌려갔으면 추격을 끊고 집 쪽으로 돌아간다.
+         안전지대 경계에 전원이 캠핑하며 뭉치는 것을 막는다. */
+      if (target && y.home) {
+        const leash = elite ? 700 : 900;
+        if (Math.hypot(y.x - y.home.x, y.y - y.home.y) > leash) target = null;
+      }
       if (target) spotted.add(target.nick);
       if (target && !y.chase) { y.chase = true; y.alert = now + 1600; }
       else if (!target && y.chase) { y.chase = false; this.yokaiPickTarget(y); }
@@ -2532,7 +2657,13 @@ export class AgitRoom {
           /* 사거리 안 — 멈춰 서서 차징 */
           y.tx = y.x; y.ty = y.y; y.kite = 0;
         }
-      } else if (y.chase && target) { y.tx = target.x; y.ty = target.y; }
+      } else if (y.chase && target) {
+        /* v40 : 추격 목표를 사람 몸 한 점이 아니라 개체마다 다른 각도로 벌린다 */
+        const idx = parseInt(String(y.id).replace(/\D/g, ''), 10) || 0;
+        const ang = idx * 2.39996 + (elite ? 0.7 : 0);
+        y.tx = target.x + Math.cos(ang) * 105;
+        y.ty = target.y + Math.sin(ang) * 78;
+      }
       else if (elite) {
         if (now > y.next || Math.hypot(y.tx - y.x, y.ty - y.y) < 10) this.yokaiPickTarget(y);
       } else if (now > y.next || Math.hypot(y.tx - y.x, y.ty - y.y) < 10) {
@@ -2610,15 +2741,16 @@ export class AgitRoom {
     this.tickFieldDog(dt, now, humans);
     /* v20 : 안전지대 + 여백 안으로는 어떤 요괴도 들어오지 못한다 (들어왔으면 밀어낸다) */
     for (const y of all) this.yokaiPushOut(y);
-    /* v22 : 요괴끼리(일반·정예 모두) 몸이 겹쳐 통과하지 않게 최소 MON_GAP(48px) 유지 */
+    /* v40 : 요괴끼리 최소 간격을 170px로 넓혀 추격·순찰 중에도 뭉치지 않게 한다 */
     const list = all;
     for (let i = 0; i < list.length; i++) {
       for (let j = i + 1; j < list.length; j++) {
         const a = list[i], b = list[j];
         const ox = b.x - a.x, oy = b.y - a.y;
         const od = Math.hypot(ox, oy) || 0.01;
-        if (od >= MON_GAP) continue;
-        const push = Math.min((MON_GAP - od) * 0.5, 120 * dt);
+        const SEP = 170;
+        if (od >= SEP) continue;
+        const push = Math.min((SEP - od) * 0.5, 90 * dt);
         const ux = ox / od, uy = oy / od;
         const ax = a.x - ux * push, ay = a.y - uy * push;
         const bx = b.x + ux * push, by = b.y + uy * push;
@@ -3449,7 +3581,16 @@ export class AgitRoom {
       const outOthersBefore = this.outOnlineOthers(nick);
       /* v38 : 필드에 아무도 없다가 첫 입장하면 요괴·정예뿐 아니라 일반 별도 비우고
          골고루 다시 깐다. 판정은 필드 기준이라 다실 인원은 무관하다. */
-      if (outOthersBefore === 0) { this.fieldResetMonsters(); this.fieldResetStars(); }
+      /* v40 : 배치 방식이 바뀐 첫 입장에서는 다른 사람이 있어도 한 번 재배치한다 */
+      let spreadMig = false;
+      try {
+        const mv = sql.exec("SELECT v FROM world_meta WHERE k = 'spread_ver'").toArray()[0];
+        if (!mv || Number(mv.v) < 40) {
+          spreadMig = true;
+          sql.exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('spread_ver', '40')");
+        }
+      } catch (e) {}
+      if (outOthersBefore === 0 || spreadMig) { this.fieldResetMonsters(); this.fieldResetStars(); }
       sql.exec("UPDATE players SET zone = 'out', out_gain = ?, out_day = ?, out_trips = ?, out_trip_day = ?, out_ban = 0, seated = '' WHERE nick = ?", gain, today, trips, today, nick);
       this.posLive.set(nick, { x: OUT_ENTRY.x, y: OUT_ENTRY.y, dir: "down", walking: 0, ts: Date.now() });
       this.outAdd(nick);
