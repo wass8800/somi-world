@@ -1213,6 +1213,16 @@ export class AgitRoom {
     this.bonusStars = [];
     this._eliteZoneOrder = null;   /* 정예 구역 순서도 다시 섞는다 */
   }
+  /* v38 : 필드 첫 입장 때 일반 별도 모두 비운다.
+     예전에는 기존 별이 DB에 그대로 남아 있어 간격 로직이 적용될 기회가 없었고,
+     뭉쳐 있던 별이 재입장해도 똑같이 보였다. 비운 뒤 ensureOutStars() 가
+     맵 크기에 비례한 간격 기준으로 처음부터 골고루 다시 깐다. */
+  fieldResetStars() {
+    try {
+      this.sql().exec("DELETE FROM stars WHERE taken = 0 AND taken_ts = 0 AND COALESCE(src,'') IN ('out','gold')");
+    } catch (e) {}
+    this.bonusStars = [];
+  }
   /* v25(3) : 필드 별 생성 좌표 — 이용자가 실제로 걸어갈 수 있는 곳(fieldFree)만 고른다.
      · 랜덤 재추첨(최대 200번)으로 벽·바위·장식물·경계·안전지대 밖 빈 땅을 찾고
      · 그래도 없으면 격자 전수 탐색으로 반드시 걸을 수 있는 좌표를 고른다(안전 폴백).
@@ -1307,33 +1317,8 @@ export class AgitRoom {
     /* v27(15) : 자동으로 깔리는 필드 별은 모두 1개짜리 — 여러 개짜리 별은 정예가 뿌린다 */
     const list = this.outList().filter((s) => !s.bonus);
     for (let i = list.length; i < R.starMax; i++) this.outSpawn(false);
-    this.ensureBossStars();
+    /* v38 : 옛 보스 자리 별 뭉침(ensureBossStars) 제거 — 별은 필드 전역에 골고루만 깔린다 */
     return this.outList();
-  }
-  /* 중간 보스 주변에는 별이 넉넉히 깔린다 (보스를 피해 모으는 맛) */
-  ensureBossStars() {
-    const R = this.fieldRules();
-    const gap = Math.max(20, R.starGap || 0);
-    const near = this.sql().exec("SELECT x, y FROM stars WHERE taken = 0 AND taken_ts = 0 AND COALESCE(src,'') IN ('out','gold')").toArray()
-      .filter((s) => Math.hypot(s.x - OUT_BOSS.x, s.y - OUT_BOSS.y) < 300).length;
-    const want = 7;
-    for (let i = near; i < want; i++) {
-      let x = 0, y = 0, ok = false;
-      for (let k = 0; k < 120 && !ok; k++) {
-        const a = Math.random() * Math.PI * 2, d = 90 + Math.random() * 210;
-        x = OUT_BOSS.x + Math.cos(a) * d;
-        y = OUT_BOSS.y + Math.sin(a) * d * 0.7;
-        ok = this.fieldFree(x, y, 14) && !this.inFieldSafe(x, y, gap);
-      }
-      if (!ok) {
-        /* v25(3) : 주변에 빈 땅이 없으면 필드의 걸을 수 있는 안전한 자리로 폴백 */
-        const fb = this.fieldStarSpot(false);
-        if (!fb) continue;
-        x = fb.x; y = fb.y;
-      }
-      this.sql().exec("INSERT INTO stars (x, y, born, taken, by, taken_ts, src) VALUES (?,?,?,0,'',0,'out')", Math.round(x), Math.round(y), Date.now());
-      this.starBorn(Date.now(), "out");
-    }
   }
   /* 한 사람의 장면 이동(다실 ↔ 바깥)을 다른 화면들에 알린다 (하쿠는 조용히 · 채팅 알림 없이) */
   zoneAnnounce(nick, zone, pos, except) {
@@ -1451,7 +1436,7 @@ export class AgitRoom {
   worldStatus() {
     const somi = this.sql().exec("SELECT nick FROM players WHERE COALESCE(role,'') = 'somi'").toArray()[0];
     const furn = this.furnList();
-    return { ok: true, somi: !!somi, players: this.sql().exec("SELECT COUNT(*) AS c FROM players WHERE COALESCE(away,0) = 0").toArray()[0].c, ai: this.counts().ai, inviteCost: this.starRules().inviteCost, furn: furn.length, xmas: furn.some((f) => f.type === "xmas_tree"), leaf: furn.some((f) => f.type === "leaf_park") };
+    return { ok: true, somi: !!somi, players: this.sql().exec("SELECT COUNT(*) AS c FROM players WHERE COALESCE(away,0) = 0").toArray()[0].c, ai: this.counts().ai, inviteCost: this.starRules().inviteCost, furn: furn.length, xmas: furn.some((f) => f.type === "xmas_tree"), leaf: furn.some((f) => f.type === "leaf_park"), spread: 38 };
   }
 
   inviteCheck(code) {
@@ -2621,28 +2606,17 @@ export class AgitRoom {
     let id = 0;
     for (const y of this.yokai) y.id = 'y' + (id++);
     while (this.yokai.length > want) this.yokai.pop();
-    /* v35 : 새 배치 판이면 구역 순서를 다시 섞는다 */
-    if (this.yokai.length === 0) this._zoneOrder = null;
-    const zord = this.fieldZoneOrder();
+    /* v38 : 구역 고정 해제 — 필드 전역에서 후보를 뽑아 이미 놓인 요괴·정예와
+       가장 멀리 떨어진 자리를 고른다. 고정 구역에 한 마리씩 들어가던 패턴이 사라져
+       들어갈 때마다 배치가 달라진다. 간격은 맵 크기·마릿수에 비례한다. */
+    const takenY = this.yokai.concat((this.elites || []).map((e) => e.home || e));
     for (let i = this.yokai.length; i < want; i++) {
-      const zi = zord[i % FIELD_ZONES.length];
-      /* v37 : 맵 크기와 마릿수에 비례한 목표 간격으로, 후보 중 가장 멀리 떨어진 자리를 고른다. */
       const gapY = this.spreadGap(want + Math.max(0, R.bossCount), 0.55);
-      let p = this.spreadPick(() => this.zoneRandSpot(zi, 30, 15), this.yokai, [gapY, gapY * 0.7, 90], 64);
-      if (!p) {
-        /* 한 구역이 꽉 찼으면 다른 구역 자리로 넘어간다 */
-        for (let t = 0; t < FIELD_ZONES.length && !p; t++) {
-          p = this.spreadPick(() => this.zoneRandSpot(zord[(i + t + 1) % FIELD_ZONES.length], 30, 15), this.yokai, [gapY * 0.7, 90], 48);
-        }
-      }
-      if (!p) {
-        const spots = this.fieldZoneSpots(zi);
-        if (spots.length) { const c = spots[Math.floor(Math.random() * spots.length)]; p = { x: c[0], y: c[1] }; }
-      }
-      /* v35 : 그래도 자리가 없으면 필드 전체에서 안전지대 밖 랜덤 자리로 */
-      if (!p) p = this.spreadPick(() => this.fieldRandSpot(30, 15), this.yokai, [gapY * 0.7, 90], 64);
+      let p = this.spreadPick(() => this.fieldRandSpot(30, 15), takenY, [gapY, gapY * 0.7, 90], 96);
+      if (!p) p = this.spreadPick(() => this.fieldRandSpot(30, 15), takenY, [90], 96);
       if (!p) p = { x: OUT_ENTRY.x, y: OUT_ENTRY.y - 200 };
-      this.yokai.push({ id: 'y' + i, kind: 'mon', zone: zi, x: p.x, y: p.y, tx: p.x, ty: p.y, dir: 'down', walking: false, chase: false, alert: 0, next: 0, stuck: 0, side: i % 2 ? 1 : -1, step: Math.random() * 6 });
+      takenY.push(p);
+      this.yokai.push({ id: 'y' + i, kind: 'mon', zone: -1, x: p.x, y: p.y, tx: p.x, ty: p.y, dir: 'down', walking: false, chase: false, alert: 0, next: 0, stuck: 0, side: i % 2 ? 1 : -1, step: Math.random() * 6 });
     }
     /* v22 : 정예 ⚡ 벼락 도깨비 — 마릿수 설정만큼 '필드 전역(테마 구역별)'에 고르게 퍼뜨린다 */
     if (!Array.isArray(this.elites)) this.elites = [];
@@ -2665,55 +2639,18 @@ export class AgitRoom {
     }
     return this.yokai;
   }
-  /* v22 : 정예 자리 — 테마 구역(서·동·북·남…)을 돌면서 그 안에서 자리를 고른다.
-     bossCount 가 늘어도 같은 구역 안에서 서로 떨어져 서고, 한 지점에 몰리지 않는다.
-     v35 : '가장 먼 자리'가 아니라 '최소 거리만 지킨 첫 랜덤 자리'를 채택해 구역 안 어디든 자유롭게 선다. */
+  /* v38 : 정예 자리 — 필드 전역에서 간격 기준으로 고른다 (구역 고정 없음) */
   eliteHomePick(idx, taken) {
-    const Z = [
-      { x0: 260, x1: 1400, y0: 1580, y1: 2180 },    /* 서쪽 대나무 숲 */
-      { x0: 3000, x1: 4380, y0: 1600, y1: 2180 },   /* 동쪽 광장 (옛 연못 자리 포함) */
-      { x0: 2000, x1: 2880, y0: 1556, y1: 1690 },   /* 북쪽 붉은 신사 */
-      { x0: 620, x1: 1900, y0: 2262, y1: 2352 },    /* 남쪽 기찻길 전망 */
-      { x0: 300, x1: 2100, y0: 1000, y1: 1460 },    /* 북서 몬스터 구역 (옛 강) */
-      { x0: 2200, x1: 4380, y0: 1000, y1: 1460 },   /* 북동 몬스터 구역 (옛 강) */
-      { x0: 3000, x1: 4300, y0: 2100, y1: 2360 }    /* 동남 마당 */
-    ];
-    /* v32 : 정예는 idx 순서대로 늘 같은 구역(서쪽→동쪽→북쪽…)에만 나왔다.
-       배치 한 판마다 구역 순서를 한 번 섞어, 재입장할 때마다 다른 쪽에서 마주치게 한다. */
-    if (!Array.isArray(this._eliteZoneOrder) || this._eliteZoneOrder.length !== Z.length) {
-      const ord = Z.map((_, i) => i);
-      for (let i = ord.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        const swap = ord[i]; ord[i] = ord[j]; ord[j] = swap;
-      }
-      this._eliteZoneOrder = ord;
-    }
-    const z = Z[this._eliteZoneOrder[((idx % Z.length) + Z.length) % Z.length]];
-    const pad = this.yokaiPad(80);
-    /* v37 : 후보를 여러 개 뽑아 이미 놓인 요괴들과 가장 멀리 떨어진 자리를 고른다. */
-    const pick = () => {
-      const x = Math.round(z.x0 + Math.random() * (z.x1 - z.x0));
-      const y = Math.round(z.y0 + Math.random() * (z.y1 - z.y0));
-      if (!this.fieldFree(x, y, 26) || this.inFieldSafe(x, y, pad)) return null;
-      return { x, y };
-    };
-    const gapE = this.spreadGap(Math.max(1, taken.length + 1), 0.7); return this.spreadPick(pick, taken, [gapE, gapE * 0.6], 64);
+    /* v38 : 정예도 테마 구역 고정 해제 — 필드 전역 후보 중 이미 놓인 요괴들과
+       가장 멀리 떨어진 자리를 고른다. 간격은 맵 크기·마릿수에 비례한다. */
+    const gapE = this.spreadGap(Math.max(1, taken.length + 1), 0.7);
+    return this.spreadPick(() => this.fieldRandSpot(80, 26), taken, [gapE, gapE * 0.6], 96);
   }
-  /* 테마 구역 안에서 못 찾았을 때 — 구역을 섞어 돌며 '최소 거리만 지킨 첫 랜덤 자리'
-     v35 : 예전에는 권역마다 40번 뽑아 가장 먼 자리를 골라, 정예가 필드 맨 끝으로만 몰렸다. */
+  /* 전역 후보에서 못 찾았을 때의 폴백 */
   eliteAnyHome(taken) {
-    const n = FIELD_ZONES.length;
-    const ord = this.fieldZoneOrder();
-    let best = null, bestD = -1;
-    for (let k = 0; k < n; k++) {
-      const zi = ord[k % n];
-      const gapE = this.spreadGap(Math.max(1, taken.length + 1), 0.7); const p = this.spreadPick(() => this.zoneRandSpot(zi, 80, 26), taken, [gapE, gapE * 0.6], 48);
-      if (!p) continue;
-      const md = this.spotGap(p, taken);
-      if (md >= gapE * 0.6) return p;
-      if (md > bestD) { bestD = md; best = p; }
-    }
-    return best;
+    /* v38 : 전역 후보를 더 뽑아 보는 폴백 (구역 순회 제거) */
+    const gapE = this.spreadGap(Math.max(1, taken.length + 1), 0.7);
+    return this.spreadPick(() => this.fieldRandSpot(80, 26), taken, [gapE * 0.6, 90], 128);
   }
   yokaiPickTarget(y) {
     if (y.kind === 'boss' || y.kind === 'elite') {
@@ -2725,17 +2662,16 @@ export class AgitRoom {
       y.next = Date.now() + 3200 + Math.random() * 4200;
       return;
     }
-    const spots = this.fieldZoneSpots(y.zone);
-    for (let i = 0; i < 60 && spots.length; i++) {
-      const c = spots[Math.floor(Math.random() * spots.length)];
-      if (Math.hypot(c[0] - y.x, c[1] - y.y) < 110) continue;
-      y.tx = c[0]; y.ty = c[1];
+    /* v38 : 순찰도 고정 구역이 아니라 지금 자리 주변(반경 160~720px) 랜덤 지점으로.
+       구역 자리로 되돌아가면 전역 배치가 시간이 지나며 다시 구역 패턴으로 뭉친다. */
+    for (let i = 0; i < 60; i++) {
+      const a = Math.random() * Math.PI * 2, d = 160 + Math.random() * 560;
+      const cx = Math.round(y.x + Math.cos(a) * d), cy = Math.round(y.y + Math.sin(a) * d * 0.75);
+      if (!this.fieldFree(cx, cy, 15)) continue;
+      if (this.inFieldSafe(cx, cy, this.yokaiPad(30))) continue;
+      y.tx = cx; y.ty = cy;
       y.next = Date.now() + 2600 + Math.random() * 3200;
       return;
-    }
-    if (spots.length) {
-      const c = spots[Math.floor(Math.random() * spots.length)];
-      y.tx = c[0]; y.ty = c[1];
     }
     y.next = Date.now() + 2200;
   }
@@ -3721,7 +3657,9 @@ export class AgitRoom {
       /* v32 : 나 말고 필드에 접속 중인 사람이 0명이면 요괴·정예 자리를 비우고 들어간다.
          (혼자 나갔다 들어올 때마다 새 랜덤 자리 · 여럿이 있으면 기존 자리 그대로) */
       const outOthersBefore = this.outOnlineOthers(nick);
-      if (outOthersBefore === 0) this.fieldResetMonsters();
+      /* v38 : 필드에 아무도 없다가 첫 입장하면 요괴·정예뿐 아니라 일반 별도 비우고
+         골고루 다시 깐다. 판정은 필드 기준이라 다실 인원은 무관하다. */
+      if (outOthersBefore === 0) { this.fieldResetMonsters(); this.fieldResetStars(); }
       sql.exec("UPDATE players SET zone = 'out', out_gain = ?, out_day = ?, out_trips = ?, out_trip_day = ?, out_ban = 0, seated = '' WHERE nick = ?", gain, today, trips, today, nick);
       this.posLive.set(nick, { x: OUT_ENTRY.x, y: OUT_ENTRY.y, dir: "down", walking: 0, ts: Date.now() });
       this.outAdd(nick);
