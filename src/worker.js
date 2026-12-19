@@ -1177,7 +1177,7 @@ export class AgitRoom {
   worldStatus() {
     const somi = this.sql().exec("SELECT nick FROM players WHERE COALESCE(role,'') = 'somi'").toArray()[0];
     const furn = this.furnList();
-    return { ok: true, somi: !!somi, players: this.sql().exec("SELECT COUNT(*) AS c FROM players WHERE COALESCE(away,0) = 0").toArray()[0].c, ai: this.counts().ai, inviteCost: this.starRules().inviteCost, furn: furn.length, xmas: furn.some((f) => f.type === "xmas_tree"), leaf: furn.some((f) => f.type === "leaf_park"), spread: 38 };
+    return { ok: true, somi: !!somi, players: this.sql().exec("SELECT COUNT(*) AS c FROM players WHERE COALESCE(away,0) = 0").toArray()[0].c, ai: this.counts().ai, inviteCost: this.starRules().inviteCost, furn: furn.length, xmas: furn.some((f) => f.type === "xmas_tree"), leaf: furn.some((f) => f.type === "leaf_park"), spread: 39 };
   }
 
   inviteCheck(code) {
@@ -2296,9 +2296,23 @@ export class AgitRoom {
   }
   /* v35 : 구역 자리가 다 찼을 때 쓰는 마지막 폴백 — 필드 전체에서 '걸을 수 있고 안전지대 밖' 랜덤 좌표.
      (예전에는 안전지대 안인 OUT_ENTRY 앞자리로 떨어뜨려 결계 안에 요괴가 서기도 했다.) */
-  fieldRandSpot(pad, rad) {
-    const x = Math.round(OUT.minX + 40 + Math.random() * (OUT.maxX - OUT.minX - 80));
-    const y = Math.round(OUT.minY + 40 + Math.random() * (OUT.maxY - OUT.minY - 80));
+  /* v39 : 맵 크기에 비례한 가장자리 여백 — '가장 먼 자리'만 고르면 모서리·구석으로
+     몰리므로, 후보 자체를 안쪽에서 뽑는다. 맵이 커지면 여백도 함께 커진다. */
+  fieldInset(scale) {
+    const w = Math.max(1, OUT.maxX - OUT.minX), h = Math.max(1, OUT.maxY - OUT.minY);
+    const s = Math.max(0, Number(scale) || 0);
+    return {
+      x: Math.round(Math.max(120, Math.min(w * 0.24, w * 0.10 * s))),
+      y: Math.round(Math.max(90, Math.min(h * 0.30, h * 0.15 * s)))
+    };
+  }
+  fieldEdgeDist(p) {
+    return Math.min(p.x - OUT.minX, OUT.maxX - p.x, p.y - OUT.minY, OUT.maxY - p.y);
+  }
+  fieldRandSpot(pad, rad, insetScale) {
+    const ins = insetScale ? this.fieldInset(insetScale) : { x: 40, y: 40 };
+    const x = Math.round(OUT.minX + ins.x + Math.random() * Math.max(1, OUT.maxX - OUT.minX - ins.x * 2));
+    const y = Math.round(OUT.minY + ins.y + Math.random() * Math.max(1, OUT.maxY - OUT.minY - ins.y * 2));
     if (!this.fieldFree(x, y, rad || 15)) return null;
     if (this.inFieldSafe(x, y, this.yokaiPad(pad))) return null;
     return { x, y };
@@ -2324,93 +2338,128 @@ export class AgitRoom {
   /* v37 : 후보를 여러 개 뽑아 이미 놓인 것들과 가장 멀리 떨어진 자리를 고른다.
      매번 같은 모서리로만 몰리지 않게, 최고 간격의 85% 이상인 후보들 중에서는 랜덤으로 골라
      들어갈 때마다 위치가 달라진다. gaps 는 목표 간격부터 점점 완화되는 목록이다. */
-  spreadPick(pick, taken, gaps, tries) {
+  spreadPick(pick, taken, gaps, tries, edgeCap) {
     const cands = [];
     const total = Math.max(tries || 32, 48);
+    const gap0 = gaps && gaps.length ? gaps[0] : 0;
     for (let k = 0; k < total; k++) {
       const c = pick();
       if (!c) continue;
-      cands.push({ c, md: this.spotGap(c, taken) });
+      const md = this.spotGap(c, taken);
+      /* v39 : 목표 간격을 넘긴 뒤에는 더 멀리 가는 것보다 가장자리에서 떨어진 자리를
+         우대한다. 안 그러면 가장 먼 자리가 늘 구석이라 정예가 구석에 박힌다. */
+      const score = edgeCap
+        ? Math.min(md, gap0 * 1.15) + Math.min(this.fieldEdgeDist(c), edgeCap) * 0.45
+        : md;
+      cands.push({ c, md, score });
     }
     if (!cands.length) return null;
-    cands.sort((a, b) => b.md - a.md);
-    const bestD = cands[0].md;
-    const floor = Math.max(bestD * 0.85, Math.min(gaps && gaps.length ? gaps[0] : 0, bestD));
-    const pool = cands.filter((o) => o.md >= floor);
+    cands.sort((a, b) => b.score - a.score);
+    const bestD = cands[0].score;
+    const floor = edgeCap ? bestD * 0.85 : Math.max(bestD * 0.85, Math.min(gap0, bestD));
+    const pool = cands.filter((o) => o.score >= floor);
     return pool[Math.floor(Math.random() * pool.length)].c;
   }
   ensureYokai() {
     const R = this.fieldRules();
     if (!Array.isArray(this.yokai)) this.yokai = [];
-    const want = R.monCount;
+    if (!Array.isArray(this.elites)) this.elites = [];
+    const want = Math.max(0, R.monCount);
+    const wantE = Math.max(0, R.bossCount);
+    const total = Math.max(1, want + wantE);
     this.yokai = this.yokai.filter((y) => y.kind !== 'boss' && y.kind !== 'elite');
+    this.elites = this.elites.filter((e) => e.kind === 'elite');
+    while (this.yokai.length > want) this.yokai.pop();
+    while (this.elites.length > wantE) this.elites.pop();
     let id = 0;
     for (const y of this.yokai) y.id = 'y' + (id++);
-    while (this.yokai.length > want) this.yokai.pop();
-    /* v38 : 구역 고정 해제 — 필드 전역에서 후보를 뽑아 이미 놓인 요괴·정예와
-       가장 멀리 떨어진 자리를 고른다. 고정 구역에 한 마리씩 들어가던 패턴이 사라져
-       들어갈 때마다 배치가 달라진다. 간격은 맵 크기·마릿수에 비례한다. */
-    const takenY = this.yokai.concat((this.elites || []).map((e) => e.home || e));
-    for (let i = this.yokai.length; i < want; i++) {
-      const gapY = this.spreadGap(want + Math.max(0, R.bossCount), 0.55);
-      let p = this.spreadPick(() => this.fieldRandSpot(30, 15), takenY, [gapY, gapY * 0.7, 90], 96);
-      if (!p) p = this.spreadPick(() => this.fieldRandSpot(30, 15), takenY, [90], 96);
-      if (!p) p = { x: OUT_ENTRY.x, y: OUT_ENTRY.y - 200 };
-      takenY.push(p);
-      this.yokai.push({ id: 'y' + i, kind: 'mon', zone: -1, x: p.x, y: p.y, tx: p.x, ty: p.y, dir: 'down', walking: false, chase: false, alert: 0, next: 0, stuck: 0, side: i % 2 ? 1 : -1, step: Math.random() * 6 });
-    }
-    /* v22 : 정예 ⚡ 벼락 도깨비 — 마릿수 설정만큼 '필드 전역(테마 구역별)'에 고르게 퍼뜨린다 */
-    if (!Array.isArray(this.elites)) this.elites = [];
-    this.elites = this.elites.filter((e) => e.kind === 'elite');
-    const wantE = Math.max(0, R.bossCount);
-    while (this.elites.length > wantE) this.elites.pop();
-    /* v32 : 새로 배치하는 판이면 정예 구역 순서를 다시 섞는다 (매번 같은 구역 순서가 되지 않게) */
-    if (this.elites.length === 0) this._eliteZoneOrder = null;
     let eid = 0;
     for (const e of this.elites) e.id = 'e' + (eid++);
-    const taken = this.elites.map((e) => e.home || { x: e.x, y: e.y }).concat(this.yokai);
+    if (this.elites.length === 0) this._eliteZoneOrder = null;
+    /* v39 : 정예와 일반 요괴를 한 판으로 함께 배치한다. 정예를 먼저 안쪽 여백 안에서
+       서로·기존 요괴와 떨어지게 놓고, 일반 요괴가 그 자리를 피해 채운다.
+       예전처럼 요괴를 먼저 깔고 정예가 남은 가장 먼 자리를 고르면 구석으로 몰렸다. */
+    const takenE = this.elites.map((e) => e.home || { x: e.x, y: e.y }).concat(this.yokai);
     for (let i = this.elites.length; i < wantE; i++) {
-      const home = this.eliteHomePick(i, taken) || this.eliteAnyHome(taken) || { x: OUT_BOSS.x, y: OUT_BOSS.y };
-      taken.push(home);
+      const home = this.eliteHomePick(i, takenE, total) || this.eliteAnyHome(takenE, total) || { x: OUT_BOSS.x, y: OUT_BOSS.y };
+      takenE.push(home);
       this.elites.push({
         id: 'e' + i, kind: 'elite', x: home.x, y: home.y, tx: home.x, ty: home.y, dir: 'down', walking: false,
         chase: false, alert: 0, next: 0, home: { x: home.x, y: home.y }, step: Math.random() * 6,
         charge: 0, target: '', strikeAt: 0
       });
     }
+    const takenY = this.yokai.concat(this.elites.map((e) => e.home || e));
+    for (let i = this.yokai.length; i < want; i++) {
+      const gapY = this.spreadGap(total, 0.55);
+      let p = this.spreadPick(() => this.fieldRandSpot(30, 15, 0.65), takenY, [gapY, gapY * 0.7, 90], 96, gapY * 0.8);
+      if (!p) p = this.spreadPick(() => this.fieldRandSpot(30, 15, 0.3), takenY, [90], 96, gapY * 0.5);
+      if (!p) p = { x: OUT_ENTRY.x, y: OUT_ENTRY.y - 200 };
+      takenY.push(p);
+      this.yokai.push({ id: 'y' + i, kind: 'mon', zone: -1, x: p.x, y: p.y, tx: p.x, ty: p.y, dir: 'down', walking: false, chase: false, alert: 0, next: 0, stuck: 0, side: i % 2 ? 1 : -1, step: Math.random() * 6 });
+    }
     return this.yokai;
   }
-  /* v38 : 정예 자리 — 필드 전역에서 간격 기준으로 고른다 (구역 고정 없음) */
-  eliteHomePick(idx, taken) {
-    /* v38 : 정예도 테마 구역 고정 해제 — 필드 전역 후보 중 이미 놓인 요괴들과
-       가장 멀리 떨어진 자리를 고른다. 간격은 맵 크기·마릿수에 비례한다. */
-    const gapE = this.spreadGap(Math.max(1, taken.length + 1), 0.7);
-    return this.spreadPick(() => this.fieldRandSpot(80, 26), taken, [gapE, gapE * 0.6], 96);
+  /* v39 : 정예 자리 — 맵 크기에 비례한 안쪽 여백 안에서, 일반 요괴·다른 정예와
+     간격을 지키며 고른다 (구역 고정 없음, 구석 회피). */
+  eliteHomePick(idx, taken, total) {
+    const gapE = this.spreadGap(Math.max(1, total || taken.length + 1), 0.7);
+    return this.spreadPick(() => this.fieldRandSpot(80, 26, 1), taken, [gapE, gapE * 0.6], 128, gapE);
   }
-  /* 전역 후보에서 못 찾았을 때의 폴백 */
-  eliteAnyHome(taken) {
-    /* v38 : 전역 후보를 더 뽑아 보는 폴백 (구역 순회 제거) */
-    const gapE = this.spreadGap(Math.max(1, taken.length + 1), 0.7);
-    return this.spreadPick(() => this.fieldRandSpot(80, 26), taken, [gapE * 0.6, 90], 128);
+  /* 안쪽 후보에서 못 찾았을 때의 폴백 — 여백을 줄이되 가장자리 우대는 유지한다 */
+  eliteAnyHome(taken, total) {
+    const gapE = this.spreadGap(Math.max(1, total || taken.length + 1), 0.7);
+    return this.spreadPick(() => this.fieldRandSpot(80, 26, 0.45), taken, [gapE * 0.6, 90], 128, gapE * 0.7);
+  }
+  /* v39 : 순찰 목표 후보 채점 — 다른 요괴·정예의 현재 자리와 순찰 목표, 정예 홈을
+     모두 피하고, 가장자리에서도 떨어진 자리를 우대한다. */
+  patrolPick(y, cands, gap) {
+    const others = [];
+    for (const o of (this.yokai || []).concat(this.elites || [])) {
+      if (o === y) continue;
+      others.push({ x: o.x, y: o.y });
+      if (o.tx !== undefined && o.ty !== undefined) others.push({ x: o.tx, y: o.ty });
+      if (o.home) others.push(o.home);
+    }
+    const scored = cands.map((c) => ({
+      c,
+      score: Math.min(this.spotGap(c, others), gap) + Math.min(this.fieldEdgeDist(c), gap * 0.7) * 0.35
+    })).sort((a, b) => b.score - a.score);
+    if (!scored.length) return null;
+    const pool = scored.filter((o) => o.score >= scored[0].score * 0.85);
+    return pool[Math.floor(Math.random() * pool.length)].c;
   }
   yokaiPickTarget(y) {
+    const total = Math.max(1, (this.yokai || []).length + (this.elites || []).length);
     if (y.kind === 'boss' || y.kind === 'elite') {
-      /* 정예는 자기 자리 근처만 지킨다 */
+      /* 정예는 자기 자리 근처만 지키되, 다른 몬스터 쪽으로 순찰해 뭉치지 않는다 */
       const home = y.home || OUT_BOSS;
-      const a = Math.random() * Math.PI * 2, d = 30 + Math.random() * 90;
-      const c = { x: home.x + Math.cos(a) * d, y: home.y + Math.sin(a) * d * 0.7 };
-      if (this.fieldFree(c.x, c.y, 18) && !this.inFieldSafe(c.x, c.y, this.yokaiPad(40))) { y.tx = c.x; y.ty = c.y; }
+      const gapE = this.spreadGap(total, 0.7);
+      const cands = [];
+      for (let i = 0; i < 64; i++) {
+        const a = Math.random() * Math.PI * 2, d = 30 + Math.random() * 90;
+        const c = { x: Math.round(home.x + Math.cos(a) * d), y: Math.round(home.y + Math.sin(a) * d * 0.7) };
+        if (this.fieldFree(c.x, c.y, 18) && !this.inFieldSafe(c.x, c.y, this.yokaiPad(40))) cands.push(c);
+      }
+      const c = this.patrolPick(y, cands, gapE);
+      if (c) { y.tx = c.x; y.ty = c.y; }
       y.next = Date.now() + 3200 + Math.random() * 4200;
       return;
     }
-    /* v38 : 순찰도 고정 구역이 아니라 지금 자리 주변(반경 160~720px) 랜덤 지점으로.
-       구역 자리로 되돌아가면 전역 배치가 시간이 지나며 다시 구역 패턴으로 뭉친다. */
-    for (let i = 0; i < 60; i++) {
-      const a = Math.random() * Math.PI * 2, d = 160 + Math.random() * 560;
-      const cx = Math.round(y.x + Math.cos(a) * d), cy = Math.round(y.y + Math.sin(a) * d * 0.75);
-      if (!this.fieldFree(cx, cy, 15)) continue;
-      if (this.inFieldSafe(cx, cy, this.yokaiPad(30))) continue;
-      y.tx = cx; y.ty = cy;
+    /* v39 : 일반 요괴 순찰 거리도 맵·마릿수 간격에 비례시키고, 후보 여러 개 중
+       다른 요괴·정예(현재 자리+순찰 목표)와 가장자리에서 떨어진 곳을 고른다. */
+    const gapY = this.spreadGap(total, 0.55);
+    const cands = [];
+    for (let i = 0; i < 72; i++) {
+      const a = Math.random() * Math.PI * 2, d = gapY * (0.32 + Math.random() * 0.85);
+      const c = { x: Math.round(y.x + Math.cos(a) * d), y: Math.round(y.y + Math.sin(a) * d * 0.75) };
+      if (!this.fieldFree(c.x, c.y, 15)) continue;
+      if (this.inFieldSafe(c.x, c.y, this.yokaiPad(30))) continue;
+      cands.push(c);
+    }
+    const c = this.patrolPick(y, cands, gapY);
+    if (c) {
+      y.tx = c.x; y.ty = c.y;
       y.next = Date.now() + 2600 + Math.random() * 3200;
       return;
     }
