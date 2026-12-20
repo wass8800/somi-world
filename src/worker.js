@@ -192,7 +192,9 @@ const FIELD_DEFAULT = {
   charSpeed: 78,
   starMax: 20, starCap: 20, starRespawn: 15, starOn: 1,
   /* v27(15) : 정예 보너스 별 — 주기(초) · 한 알에 든 개수 · 사라지기까지(초) */
-  eliteStarSec: 20, eliteStarN: 3, eliteStarLife: 15,
+  /* v46 : 도깨비 보너스 별 뿌리기 ON/OFF · 초롱 귀신 보너스 별 뿌리기 ON/OFF 와 주기·개수·유지 시간 */
+  eliteStarOn: 1, eliteStarSec: 20, eliteStarN: 3, eliteStarLife: 15,
+  lanternStarOn: 1, lanternStarSec: 25, lanternStarN: 2, lanternStarLife: 15,
   /* v21 : 필드 배경음 기본 볼륨(%) — 은은하게 35% 에서 시작한다 */
   fieldBgmVol: 35,
   /* v24 : 축지법 — 이동 속도 배율(배) · 지속 시간(초) · 몬스터 탐지 테두리 표시 ON/OFF */
@@ -234,7 +236,9 @@ const FIELD_BOUNDS = {
   bossDetectRx: [80, 1600], bossDetectRy: [80, 1600], bossDetectOffX: [-600, 600], bossDetectOffY: [-600, 600],
   trainMin: [1, 60], trainStar: [1, 20], charSpeed: [40, 200],
   starMax: [1, 80], starCap: [1, 200], starRespawn: [3, 600], starOn: [0, 1],
-  eliteStarSec: [3, 120], eliteStarN: [1, 10], eliteStarLife: [3, 60],
+  /* v46 : 도깨비·초롱 귀신 보너스 별 뿌리기 ON/OFF · 초롱 주기·개수·유지 시간 */
+  eliteStarOn: [0, 1], eliteStarSec: [3, 120], eliteStarN: [1, 10], eliteStarLife: [3, 60],
+  lanternStarOn: [0, 1], lanternStarSec: [3, 120], lanternStarN: [1, 10], lanternStarLife: [3, 60],
   roomView: [480, 1600], outView: [600, 2200], safeR: [120, 900], starGap: [0, 800],
   safeRx: [40, 1200], safeRy: [40, 1200], safeYokaiBuffer: [0, 600],
   bossChargeSec: [0.5, 10],
@@ -879,10 +883,13 @@ export class AgitRoom {
     if (this.bonusStars.length) this.bonusStars = this.bonusStars.filter((b) => b.until > t);
     return this.bonusStars;
   }
-  spawnBonusStar(e, now) {
+  spawnBonusStar(e, now, valOpt, lifeSecOpt) {
     const R = this.fieldRules();
-    const life = Math.max(3, Math.min(60, R.eliteStarLife || 15)) * 1000;
-    const val = Math.max(1, Math.min(10, R.eliteStarN || 3));
+    /* v46 : 초롱 귀신 보너스 별은 lanternStarN·lanternStarLife 값을 인자로 넘겨 받는다 */
+    const lifeSec = lifeSecOpt === undefined ? R.eliteStarLife : lifeSecOpt;
+    const nOpt = valOpt === undefined ? R.eliteStarN : valOpt;
+    const life = Math.max(3, Math.min(60, lifeSec || 15)) * 1000;
+    const val = Math.max(1, Math.min(10, nOpt || 3));
     let x = 0, y = 0, ok = false;
     for (let k = 0; k < 40 && !ok; k++) {
       const a = Math.random() * Math.PI * 2, d = 46 + Math.random() * 84;
@@ -906,12 +913,29 @@ export class AgitRoom {
   bonusTick(now) {
     if (!Array.isArray(this.bonusStars)) this.bonusStars = [];
     const R = this.fieldRules();
-    const sec = Math.max(3, Math.min(120, R.eliteStarSec || 20)) * 1000;
-    for (const e of (this.elites || [])) {
-      if (!(e.bonusAt > 0)) e.bonusAt = now + 1500;
-      if (now < e.bonusAt) continue;
-      e.bonusAt = now + sec;
-      this.spawnBonusStar(e, now);
+    /* v46 : ⚡ 벼락 도깨비 보너스 별 뿌리기 ON/OFF — eliteStarOn 이 0이면 새 별을 만들지 않는다 */
+    if (Number(R.eliteStarOn) !== 0) {
+      const sec = Math.max(3, Math.min(120, R.eliteStarSec || 20)) * 1000;
+      for (const e of (this.elites || [])) {
+        if (!(e.bonusAt > 0)) e.bonusAt = now + 1500;
+        if (now < e.bonusAt) continue;
+        e.bonusAt = now + sec;
+        this.spawnBonusStar(e, now);
+      }
+    }
+    /* v46 : 🏮 붉은 초롱 귀신 보너스 별 — lanternStarOn 이 켜져 있으면 초롱마다
+       lanternStarSec 초마다 몸 주변 빈 바닥에 val=lanternStarN · life=lanternStarLife 초짜리 별을 튀어내고,
+       기존 bonusStars 배열·elite_bonus 브로드캐스트·줍기·소멸 게이지를 그대로 쓴다 */
+    if (Number(R.lanternStarOn) !== 0) {
+      const lsec = Math.max(3, Math.min(120, R.lanternStarSec || 25)) * 1000;
+      const lval = Math.max(1, Math.min(10, Number(R.lanternStarN) || 2));
+      const llife = Math.max(3, Math.min(60, Number(R.lanternStarLife) || 15));
+      for (const l of (this.lanterns || [])) {
+        if (!(l.bonusAt > 0)) l.bonusAt = now + 1500;
+        if (now < l.bonusAt) continue;
+        l.bonusAt = now + lsec;
+        this.spawnBonusStar(l, now, lval, llife);
+      }
     }
     const before = this.bonusStars.length;
     this.bonusStars = this.bonusStars.filter((b) => b.until > now);
@@ -2199,6 +2223,7 @@ export class AgitRoom {
       invis: one('invis', D.skills.invis),
       gale: one('gale', D.skills.gale)
     } };
+    /* v46 : eliteStarOn·lanternStarOn·lanternStarSec·lanternStarN·lanternStarLife 도 FIELD_BOUNDS 를 통해 자동 반영 */
     for (const k of Object.keys(FIELD_BOUNDS)) {
       const [lo, hi] = FIELD_BOUNDS[k];
       out[k] = num(base[k], D[k], lo, hi);
@@ -2252,6 +2277,7 @@ export class AgitRoom {
       return Math.max(lo, Math.min(hi, n));
     };
     const next = {};
+    /* v46 : eliteStarOn·lanternStarOn·lanternStarSec·lanternStarN·lanternStarLife 도 FIELD_BOUNDS 를 통해 자동 저장 */
     for (const k of Object.keys(FIELD_BOUNDS)) {
       const [lo, hi] = FIELD_BOUNDS[k];
       next[k] = num(src[k], R[k], lo, hi);

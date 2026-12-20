@@ -9444,8 +9444,9 @@ const FIELD_INPUTS = ['roomView', 'outView', 'safeRx', 'safeR', 'safeYokaiBuffer
   'galeSpeed', 'galeSec', 'entryMinStars', 'entryDailyMax',
   /* v27 : 정예 보너스 별 — 주기·개수·사라지기까지 */
   'eliteStarSec', 'eliteStarN', 'eliteStarLife',
-  /* v44 : 🏮 붉은 초롱 귀신 */
-  'lanternCount', 'lanternSpeed', 'lanternScale', 'lanternDetectRx', 'lanternRange', 'lanternShotSpeed', 'lanternStar', 'lanternCoolSec'];
+  /* v44 : 🏮 붉은 초롱 귀신 · v46 : 초롱 보너스 별 주기·개수·유지 시간 */
+  'lanternCount', 'lanternSpeed', 'lanternScale', 'lanternDetectRx', 'lanternRange', 'lanternShotSpeed', 'lanternStar', 'lanternCoolSec',
+  'lanternStarSec', 'lanternStarN', 'lanternStarLife'];
 const FIELD_COLOR_INPUTS = ['monEdge', 'monFill', 'bossEdge', 'bossFill'];
 /* v22 : 몬스터 종류 레지스트리 — 서버 MONSTER_KINDS 와 같은 목록. 여기 한 줄을 더하면
    [🐾 소환] 의 '짖을 몬스터' 체크박스가 자동으로 생기고 저장·판정도 그대로 따라온다. */
@@ -9469,17 +9470,19 @@ const FIELD_MAP = {
   dogRange: 'frDogRange', dogWalkSec: 'frDogWalkSec', dogCoolSec: 'frDogCoolSec',
   galeSpeed: 'frGaleSpeed', galeSec: 'frGaleSec', entryMinStars: 'frEntryMinStars', entryDailyMax: 'frEntryDailyMax',
   eliteStarSec: 'frEliteStarSec', eliteStarN: 'frEliteStarN', eliteStarLife: 'frEliteStarLife',
-  /* v44 : 🏮 붉은 초롱 귀신 */
+  /* v44 : 🏮 붉은 초롱 귀신 · v46 : 초롱 보너스 별 주기·개수·유지 시간 */
   lanternCount: 'frLanternCount', lanternSpeed: 'frLanternSpeed', lanternScale: 'frLanternScale', lanternDetectRx: 'frLanternDetectRx',
-  lanternRange: 'frLanternRange', lanternShotSpeed: 'frLanternShotSpeed', lanternStar: 'frLanternStar', lanternCoolSec: 'frLanternCoolSec'
+  lanternRange: 'frLanternRange', lanternShotSpeed: 'frLanternShotSpeed', lanternStar: 'frLanternStar', lanternCoolSec: 'frLanternCoolSec',
+  lanternStarSec: 'frLanternStarSec', lanternStarN: 'frLanternStarN', lanternStarLife: 'frLanternStarLife'
 };
 const FSKILL_ROWS = [['teleport', 'Teleport'], ['return', 'Return'], ['invis', 'Invis'], ['gale', 'Gale']];
 const FIELD_DEF18 = { roomView: 860, outView: 1160, safeRx: 410, safeR: 410, safeYokaiBuffer: 60, starGap: 120, monScale: 100, bossScale: 100,
   monDetectRx: 520, monDetectOffX: 0, monDetectOffY: 0, bossDetectRx: 560, bossDetectOffX: 0, bossDetectOffY: 0, bossChargeSec: 2, fieldBgmVol: 35, dogRange: 140, dogWalkSec: 120, dogCoolSec: 60,
   galeSpeed: 1.8, galeSec: 5, entryMinStars: 5, entryDailyMax: 5,
   eliteStarSec: 20, eliteStarN: 3, eliteStarLife: 15,
-  /* v44 : 🏮 붉은 초롱 귀신 */
-  lanternCount: 2, lanternSpeed: 26, lanternScale: 100, lanternDetectRx: 440, lanternRange: 260, lanternShotSpeed: 240, lanternStar: 1, lanternCoolSec: 2 };
+  /* v44 : 🏮 붉은 초롱 귀신 · v46 : 초롱 보너스 별 주기·개수·유지 시간 */
+  lanternCount: 2, lanternSpeed: 26, lanternScale: 100, lanternDetectRx: 440, lanternRange: 260, lanternShotSpeed: 240, lanternStar: 1, lanternCoolSec: 2,
+  lanternStarSec: 25, lanternStarN: 2, lanternStarLife: 15 };
 /* v22 : 세로 자동 안내 (가로 × 0.6) */
 function autoRyHints() {
   AUTO_RY.forEach(([inId, outId]) => {
@@ -9546,6 +9549,11 @@ function renderFieldAdmin() {
   });
   const so = $('#frStarOn');
   if (so) so.checked = !!R.starOn;
+  /* v46 : 도깨비·초롱 귀신 보너스 별 뿌리기 ON/OFF 스위치 */
+  const eso = $('#frEliteStarOn');
+  if (eso) eso.checked = R.eliteStarOn === undefined ? true : !!Number(R.eliteStarOn);
+  const lso = $('#frLanternStarOn');
+  if (lso) lso.checked = R.lanternStarOn === undefined ? true : !!Number(R.lanternStarOn);
   const dro = $('#frDogRingOn');
   if (dro) dro.checked = R.dogRingOn === undefined ? true : !!R.dogRingOn;
   /* v24 : 탐지 테두리 표시 · 필드 입장 규칙 체크박스 */
@@ -9651,6 +9659,8 @@ function collectFieldRules() {
     },
     entryMinStars: Math.max(0, Math.min(99, num('frEntryMinStars', 5))),
     /* v27 : 정예 보너스 별 — 주기(초) · 한 알에 든 개수 · 사라지기까지(초) */
+    /* v46 : eliteStarOn — 벼락 도깨비 보너스 별 뿌리기 ON/OFF */
+    eliteStarOn: sw('frEliteStarOn', 1),
     eliteStarSec: Math.max(3, Math.min(120, num('frEliteStarSec', 20))),
     eliteStarN: Math.max(1, Math.min(10, num('frEliteStarN', 3))),
     eliteStarLife: Math.max(3, Math.min(60, num('frEliteStarLife', 15))),
@@ -9667,6 +9677,11 @@ function collectFieldRules() {
       const n = Math.round(Number(el ? el.value : 2) * 10) / 10;
       return Number.isFinite(n) && n > 0 ? Math.max(0.3, Math.min(30, n)) : 2;
     })(),
+    /* v46 : 🏮 초롱 귀신 보너스 별 — 뿌리기 ON/OFF · 생성 주기(초) · 별 1알 개수 · 유지 시간(초) */
+    lanternStarOn: sw('frLanternStarOn', 1),
+    lanternStarSec: Math.max(3, Math.min(120, num('frLanternStarSec', 25))),
+    lanternStarN: Math.max(1, Math.min(10, num('frLanternStarN', 2))),
+    lanternStarLife: Math.max(3, Math.min(60, num('frLanternStarLife', 15))),
     entryUnlimited: sw('frEntryUnlimited', 1),
     entryDailyMax: Math.max(1, Math.min(50, num('frEntryDailyMax', 5))),
     zeroRescue: sw('frZeroRescue', 1),
