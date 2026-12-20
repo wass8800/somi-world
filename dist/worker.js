@@ -1577,7 +1577,7 @@ export class AgitRoom {
   worldStatus() {
     const somi = this.sql().exec("SELECT nick FROM players WHERE COALESCE(role,'') = 'somi'").toArray()[0];
     const furn = this.furnList();
-    return { ok: true, somi: !!somi, players: this.sql().exec("SELECT COUNT(*) AS c FROM players WHERE COALESCE(away,0) = 0").toArray()[0].c, ai: this.counts().ai, inviteCost: this.starRules().inviteCost, furn: furn.length, xmas: furn.some((f) => f.type === "xmas_tree"), leaf: furn.some((f) => f.type === "leaf_park"), spread: 41, fieldSpread: this.fieldSpreadStats() };
+    return { ok: true, somi: !!somi, players: this.sql().exec("SELECT COUNT(*) AS c FROM players WHERE COALESCE(away,0) = 0").toArray()[0].c, ai: this.counts().ai, inviteCost: this.starRules().inviteCost, furn: furn.length, xmas: furn.some((f) => f.type === "xmas_tree"), leaf: furn.some((f) => f.type === "leaf_park"), spread: 42, fieldSpread: this.fieldSpreadStats() };
   }
 
   inviteCheck(code) {
