@@ -262,6 +262,9 @@ const ELL = 0.6;
 const ellRy = (rx) => Math.max(24, Math.round((Number(rx) || 0) * ELL));
 /* v21 : 요괴와 캐릭터(하쿠·이용자) 중심 사이 최소 거리(px) — 몸이 겹치지 않게 */
 const YOKAI_BODY_GAP = 56;
+/* v45 : 종류를 합친 통합 추격 상한 — 어떤 종류든 합쳐 플레이어 1명당 동시 추격 최대 2마리.
+   tickYokai(정예·일반)와 tickLanterns(초롱 귀신)가 하나의 chaseCount 맵을 공유한다. */
+const CHASE_CAP = 2;
 /* v22 : 요괴끼리(일반·정예)도 몸이 겹쳐 통과하지 않게 유지하는 최소 거리 */
 const MON_GAP = 48;
 const FIELD_SKILL_IDS = ['teleport', 'return', 'invis', 'gale'];
@@ -1249,7 +1252,7 @@ export class AgitRoom {
   worldStatus() {
     const somi = this.sql().exec("SELECT nick FROM players WHERE COALESCE(role,'') = 'somi'").toArray()[0];
     const furn = this.furnList();
-    return { ok: true, somi: !!somi, players: this.sql().exec("SELECT COUNT(*) AS c FROM players WHERE COALESCE(away,0) = 0").toArray()[0].c, ai: this.counts().ai, inviteCost: this.starRules().inviteCost, furn: furn.length, xmas: furn.some((f) => f.type === "xmas_tree"), leaf: furn.some((f) => f.type === "leaf_park"), spread: 42, fieldSpread: this.fieldSpreadStats() };
+    return { ok: true, somi: !!somi, players: this.sql().exec("SELECT COUNT(*) AS c FROM players WHERE COALESCE(away,0) = 0").toArray()[0].c, ai: this.counts().ai, inviteCost: this.starRules().inviteCost, furn: furn.length, xmas: furn.some((f) => f.type === "xmas_tree"), leaf: furn.some((f) => f.type === "leaf_park"), spread: 45, fieldSpread: this.fieldSpreadStats() };
   }
 
   inviteCheck(code) {
@@ -2633,32 +2636,35 @@ export class AgitRoom {
        정예는 서로 반대쪽 절반 구역에 강제하며, 구역 안에서는 커버리지와
        최소 간격을 함께 보고 자리를 고른다. 각 몬스터는 자기 구역을 받아
        그 구역 전체를 순찰한다. v44 : 초롱 귀신도 같은 구역 배치를 공유한다. */
+    /* v45 : 종류별 전역 분산 — 빈 구역을 고를 때 자기 종류(sameKindHomes)와 가장 멀고
+       전체(takenAll)와도 먼 구역을 우선한다. 같은 종류끼리 사분면·전역으로 최대한
+       떨어지게 배치하고, 구역 안 자리도 minPair 를 0.68 로 높여 이웃 구역과 붙지 않게 한다. */
     const zones = this.layoutZones(total);
-    const minPair = this.spreadGap(total, 0.45);
+    const minPair = this.spreadGap(total, 0.68);
     const occupied = new Set();
     for (const e of this.elites) { e.zoneIdx = this.cellIndexOf(e.home || e, zones); e.zoneRect = zones[e.zoneIdx]; occupied.add(e.zoneIdx); }
     for (const y of this.yokai) { y.zoneIdx = this.cellIndexOf(y.home || y, zones); y.zoneRect = zones[y.zoneIdx]; occupied.add(y.zoneIdx); }
     for (const l of this.lanterns) { l.zoneIdx = this.cellIndexOf(l.home || l, zones); l.zoneRect = zones[l.zoneIdx]; occupied.add(l.zoneIdx); }
     let freeZones = zones.map((z, i) => i).filter((i) => !occupied.has(i));
-    const midX = (OUT.minX + OUT.maxX) / 2;
     const takenAll = this.elites.map((e) => e.home || { x: e.x, y: e.y })
       .concat(this.yokai.map((y) => y.home || { x: y.x, y: y.y }))
       .concat(this.lanterns.map((l) => l.home || { x: l.x, y: l.y }));
+    /* v45 : 후보 구역 중 자기 종류와 가장 멀고 + 전체와도 먼 구역을 고른다 */
+    const pickFarZone = (pool, sameKindHomes) => {
+      let best = null, bestScore = -1e18;
+      for (const i of pool) {
+        const c = { x: (zones[i].x0 + zones[i].x1) / 2, y: (zones[i].y0 + zones[i].y1) / 2 };
+        const dSame = sameKindHomes.length ? Math.min(4000, this.spotGap(c, sameKindHomes)) : 0;
+        const dAll = takenAll.length ? Math.min(4000, this.spotGap(c, takenAll)) : 0;
+        const score = dSame * 1.2 + dAll + Math.random() * 120;
+        if (score > bestScore) { bestScore = score; best = i; }
+      }
+      return best;
+    };
     const needE = wantE - this.elites.length;
     for (let k = 0; k < needE; k++) {
-      /* 정예는 반대쪽 절반부터 — 이미 있는 정예가 왼쪽이면 오른쪽 구역을 고른다 */
-      const eliteHomes = this.elites.map((e) => e.home || e);
-      const leftN = eliteHomes.filter((h) => h.x < midX).length;
-      const wantLeft = leftN <= eliteHomes.length - leftN;
-      let pool = freeZones.filter((i) => ((zones[i].x0 + zones[i].x1) / 2 < midX) === wantLeft);
-      if (!pool.length) pool = freeZones.slice();
-      /* 이미 놓인 것들과 가장 먼 구역 중심을 우대하되 랜덤 흔들림을 준다 */
-      pool.sort((ia, ib) => {
-        const ca = { x: (zones[ia].x0 + zones[ia].x1) / 2, y: (zones[ia].y0 + zones[ia].y1) / 2 };
-        const cb = { x: (zones[ib].x0 + zones[ib].x1) / 2, y: (zones[ib].y0 + zones[ib].y1) / 2 };
-        return (this.spotGap(cb, takenAll) + Math.random() * 160) - (this.spotGap(ca, takenAll) + Math.random() * 160);
-      });
-      const zi = pool.length ? pool[0] : null;
+      const sameE = this.elites.map((e) => e.home || e);
+      const zi = pickFarZone(freeZones, sameE);
       freeZones = freeZones.filter((i) => i !== zi);
       const home = (zi !== null && this.zonePick(zones[zi], 80, 26, takenAll, null, minPair))
         || this.eliteAnyHome(takenAll, total) || { x: OUT_BOSS.x, y: OUT_BOSS.y };
@@ -2669,23 +2675,13 @@ export class AgitRoom {
         charge: 0, target: '', strikeAt: 0, zoneIdx: zi, zoneRect: zi !== null ? zones[zi] : null
       });
     }
-    const yokaiZones = this.shuffleArr(freeZones.slice());
-    const yokaiPickedZi = [];
-    const needY = want - this.yokai.length;
-    for (let k = 0; k < needY; k++) {
-      const zi = yokaiZones.length ? yokaiZones.shift() : null;
-      if (zi !== null) yokaiPickedZi.push(zi);
-      const p = (zi !== null && this.zonePick(zones[zi], 30, 15, takenAll, null, minPair))
-        || this.spreadPick(() => this.fieldRandSpot(30, 15, 0.3), takenAll, [90], 96, 200)
-        || { x: OUT_ENTRY.x, y: OUT_ENTRY.y - 200 };
-      takenAll.push(p);
-      this.yokai.push({ id: 'y' + (want - needY + k), kind: 'mon', zone: -1, x: p.x, y: p.y, tx: p.x, ty: p.y, dir: 'down', walking: false, chase: false, alert: 0, next: 0, stuck: 0, side: k % 2 ? 1 : -1, step: Math.random() * 6, home: { x: p.x, y: p.y }, zoneIdx: zi, zoneRect: zi !== null ? zones[zi] : null });
-    }
-    /* v44 : 🏮 붉은 초롱 귀신 — 남은 빈 구역부터 골고루 배치, 부족하면 필드 전역 폴백 */
-    const lanternZones = this.shuffleArr(freeZones.filter((i) => yokaiPickedZi.indexOf(i) < 0));
+    /* v45 : 🏮 붉은 초롱 귀신 — 일반 요괴보다 먼저 빈 구역을 잡아 같은 종류끼리 최대한
+       떨어지게 배치한다(남은 구역 랜덤 배정으로 몰리던 문제 해결). 부족하면 필드 전역 폴백. */
     const needL = wantL - this.lanterns.length;
     for (let k = 0; k < needL; k++) {
-      const zi = lanternZones.length ? lanternZones.shift() : null;
+      const sameL = this.lanterns.map((l) => l.home || l);
+      const zi = pickFarZone(freeZones, sameL);
+      freeZones = freeZones.filter((i) => i !== zi);
       const p = (zi !== null && this.zonePick(zones[zi], 36, 16, takenAll, null, minPair))
         || this.spreadPick(() => this.fieldRandSpot(36, 16, 0.3), takenAll, [90], 96, 200)
         || { x: OUT_ENTRY.x + 260, y: OUT_ENTRY.y - 160 };
@@ -2695,6 +2691,17 @@ export class AgitRoom {
         chase: false, alert: 0, next: 0, stuck: 0, side: k % 2 ? 1 : -1, step: Math.random() * 6,
         home: { x: p.x, y: p.y }, zoneIdx: zi, zoneRect: zi !== null ? zones[zi] : null, target: '', coolAt: 0
       });
+    }
+    /* v45 : 일반 요괴는 남은 빈 구역에 배치 (minPair 0.68 로 구역 가장자리 붙음 방지) */
+    const yokaiZones = this.shuffleArr(freeZones.slice());
+    const needY = want - this.yokai.length;
+    for (let k = 0; k < needY; k++) {
+      const zi = yokaiZones.length ? yokaiZones.shift() : null;
+      const p = (zi !== null && this.zonePick(zones[zi], 30, 15, takenAll, null, minPair))
+        || this.spreadPick(() => this.fieldRandSpot(30, 15, 0.3), takenAll, [90], 96, 200)
+        || { x: OUT_ENTRY.x, y: OUT_ENTRY.y - 200 };
+      takenAll.push(p);
+      this.yokai.push({ id: 'y' + (want - needY + k), kind: 'mon', zone: -1, x: p.x, y: p.y, tx: p.x, ty: p.y, dir: 'down', walking: false, chase: false, alert: 0, next: 0, stuck: 0, side: k % 2 ? 1 : -1, step: Math.random() * 6, home: { x: p.x, y: p.y }, zoneIdx: zi, zoneRect: zi !== null ? zones[zi] : null });
     }
     return this.yokai;
   }
@@ -2778,10 +2785,12 @@ export class AgitRoom {
     const visible = humans.filter((h) => !(this.invis && this.invis[h.nick] > now));
     /* v17 : 지금 '나를 보고 있는' 사람 목록 (투명 버튼 활성 조건에 쓴다) */
     const spotted = new Set();
-    /* v41 : 1인 동시 추격 상한(정예 1 + 일반 1) — 탐지 범위 안이어도
-       가까운 정예 1·일반 1만 추격하고 나머지는 자기 구역 순찰로 돌아간다.
+    /* v41 : 1인 동시 추격 상한 — v45 : 종류를 합친 공통 chaseCount 로 '플레이어 1명당 최대
+       CHASE_CAP(2)마리'까지만 추격한다. 정예·일반·초롱 귀신이 같은 chaseCount 맵을 공유하므로
+       이미 2마리가 추격 중이면 나머지(초롱 포함)는 추격하지 않고 순찰을 유지한다.
        리시는 자기 구역 + 동적 여백으로 축소한다. */
     const chaseAssign = new Map();
+    const chaseCount = new Map();
     {
       const zonePad = (y) => y.zoneRect ? Math.max(50, Math.min(140, Math.min(y.zoneRect.cw, y.zoneRect.ch) * 0.16)) : this.spreadGap(Math.max(1, all.length), 0.5);
       const inLeash = (y, pt) => {
@@ -2792,9 +2801,9 @@ export class AgitRoom {
       };
       for (const h of visible) {
         if (this.inFieldSafe(h.x, h.y, 0)) continue;
-        const cand = { elite: [], mon: [] };
+        const cand = [];
         for (const y of all) {
-          if (y.kind === 'lantern') continue;   /* v44 : 초롱 귀신은 chaseAssign 과 별개로 직접 추적·발사한다 */
+          if (y.kind === 'lantern') continue;   /* v44 : 초롱 귀신은 tickLanterns 에서 같은 chaseCount 를 보고 추격한다 */
           if (y.fleeUntil && now < y.fleeUntil) continue;
           const elite = y.kind === 'boss' || y.kind === 'elite';
           const rx = Math.max(8, (elite ? R.bossDetectRx : R.monDetectRx) || (elite ? R.bossDetect : R.monDetect));
@@ -2805,11 +2814,15 @@ export class AgitRoom {
           const nd = (hx * hx) / (rx * rx) + (hy * hy) / (ry * ry);
           if (nd >= 1) continue;
           if (!inLeash(y, h)) continue;
-          cand[elite ? 'elite' : 'mon'].push({ y, nd });
+          cand.push({ y, nd });
         }
-        for (const kind of ['elite', 'mon']) {
-          cand[kind].sort((a2, b2) => a2.nd - b2.nd);
-          if (cand[kind].length && !chaseAssign.has(cand[kind][0].y)) chaseAssign.set(cand[kind][0].y, h);
+        /* v45 : 종류를 가리지 않고 가까운 순으로 채우되, 합쳐서 CHASE_CAP(2)마리까지만 추격 */
+        cand.sort((a2, b2) => a2.nd - b2.nd);
+        for (const c of cand) {
+          if ((chaseCount.get(h.nick) || 0) >= CHASE_CAP) break;
+          if (chaseAssign.has(c.y)) continue;
+          chaseAssign.set(c.y, h);
+          chaseCount.set(h.nick, (chaseCount.get(h.nick) || 0) + 1);
         }
       }
     }
@@ -2922,8 +2935,9 @@ export class AgitRoom {
         }
       }
     }
-    /* v44 : 🏮 붉은 초롱 귀신 — 탐지·추격·불씨 탄환 발사, 그리고 탄환 이동·피격 판정 */
-    this.tickLanterns(dt, now, humans, visible, spotted);
+    /* v44 : 🏮 붉은 초롱 귀신 — 탐지·추격·불씨 탄환 발사, 그리고 탄환 이동·피격 판정
+       v45 : chaseCount 를 넘겨 초롱 귀신도 통합 추격 상한(1명당 2마리)을 함께 지킨다 */
+    this.tickLanterns(dt, now, humans, visible, spotted, chaseCount);
     this.tickLanternShots(dt, now, humans);
     this._spotted = spotted;
     /* v21 : 요괴가 캐릭터(하쿠·이용자) 몸과 겹치지 않게 36px 를 유지한다.
@@ -2951,14 +2965,15 @@ export class AgitRoom {
     this.tickFieldDog(dt, now, humans);
     /* v20 : 안전지대 + 여백 안으로는 어떤 요괴도 들어오지 못한다 (들어왔으면 밀어낸다) */
     for (const y of all) this.yokaiPushOut(y);
-    /* v41 : 요괴끼리 최소 간격(맵·마릿수 비례, 최대 170px)을 유지해 추격·순찰 중에도 뭉치지 않게 한다 */
+    /* v41 : 요괴끼리 최소 간격 — v45 : 일반·정예·초롱 귀신 전체를 한 번에 묶어 이종 간에도
+       최소 간격(Math.min(260, spreadGap(total, 0.45))) 이상 떨어지도록 밀어낸다 */
     const list = all;
+    const SEP = Math.min(260, this.spreadGap(Math.max(1, list.length), 0.45));
     for (let i = 0; i < list.length; i++) {
       for (let j = i + 1; j < list.length; j++) {
         const a = list[i], b = list[j];
         const ox = b.x - a.x, oy = b.y - a.y;
         const od = Math.hypot(ox, oy) || 0.01;
-        const SEP = Math.min(170, this.spreadGap(Math.max(1, list.length), 0.35));
         if (od >= SEP) continue;
         const push = Math.min((SEP - od) * 0.5, 90 * dt);
         const ux = ox / od, uy = oy / od;
@@ -2972,7 +2987,7 @@ export class AgitRoom {
   /* ── v44 : 🏮 붉은 초롱 귀신 — 둥둥 떠다니며 탐지 범위 안의 플레이어에게 불씨 탄환을 쏜다 ──
      · 탐지 타원(가로 × 0.6 세로) 안 + 안전지대·투명·하쿠 무적·잠자는 사람 제외
      · 공격 사거리 안이면 공격 쿨타임마다 불씨 탄환 발사 */
-  tickLanterns(dt, now, humans, visible, spotted) {
+  tickLanterns(dt, now, humans, visible, spotted, chaseCount) {
     const L = this.lanterns || [];
     if (!L.length) return;
     const R = this.fieldRules();
@@ -2990,6 +3005,10 @@ export class AgitRoom {
     const cool = Math.max(300, (Number(R.lanternCoolSec) || 2) * 1000);
     const shotSpeed = Math.max(30, Number(R.lanternShotSpeed) || 240);
     const dmgN = Math.max(1, Math.floor(Number(R.lanternStar) || 1));
+    /* v45 : 통합 추격 상한 맵(인자 없이 부를 때는 이번 호출 안에서만 공유) · 구역 이탈 리시 거리 */
+    const countMap = (chaseCount instanceof Map) ? chaseCount : new Map();
+    const totalAll = Math.max(1, (this.yokai || []).length + (this.elites || []).length + L.length);
+    const leash = this.spreadGap(totalAll, 0.85);
     for (const y of L) {
       y.kind = 'lantern';
       /* 달구에게 짖혀 겁먹으면 다른 요괴처럼 도망간다 */
@@ -3013,16 +3032,31 @@ export class AgitRoom {
         y.chase = false; y.target = '';
         continue;
       }
-      /* 탐지 타원 안에서 가장 가까운 플레이어를 노린다 */
+      /* v45 : 구역 이탈 복귀(리시) — 자기 zoneRect·home 에서 leash(0.85) 이상 멀어지면
+         추격을 풀고 자기 구역(home)으로 복귀한다 */
+      if (!y.home) y.home = { x: y.x, y: y.y };
+      const zr = y.zoneRect;
+      const zOut = zr ? Math.max(0, zr.x0 - y.x, y.x - zr.x1, zr.y0 - y.y, y.y - zr.y1) : 0;
+      const homeD = Math.hypot(y.x - y.home.x, y.y - y.home.y);
+      if (zOut > leash || homeD > leash) {
+        y.chase = false; y.target = '';
+        y.tx = zr ? Math.max(zr.x0 + 16, Math.min(zr.x1 - 16, y.home.x)) : y.home.x;
+        y.ty = zr ? Math.max(zr.y0 + 16, Math.min(zr.y1 - 16, y.home.y)) : y.home.y;
+      } else {
+      /* 탐지 타원 안에서 가장 가까운 플레이어를 노린다 — v45 : 통합 상한에 걸린 사람은 제외 */
       let best = null, bd = 1e9;
       for (const h of prey) {
+        if ((countMap.get(h.nick) || 0) >= CHASE_CAP) continue;
         const nx = (h.x - y.x) / rx, ny = (h.y - y.y) / ry;
         if (nx * nx + ny * ny >= 1) continue;
         const d = Math.hypot(h.x - y.x, h.y - y.y);
         if (d < bd) { bd = d; best = h; }
       }
       const target = best;
-      if (target) spotted.add(target.nick);
+      if (target) {
+        countMap.set(target.nick, (countMap.get(target.nick) || 0) + 1);
+        spotted.add(target.nick);
+      }
       if (target && !y.chase) { y.chase = true; y.alert = now + 1600; }
       else if (!target && y.chase) { y.chase = false; this.yokaiPickTarget(y); }
       if (target) {
@@ -3048,6 +3082,7 @@ export class AgitRoom {
       } else {
         y.target = '';
         if (now > y.next || Math.hypot(y.tx - y.x, y.ty - y.y) < 10) this.yokaiPickTarget(y);
+      }
       }
       /* 둥실둥실 이동 — 벽·결계에 막히면 비켜 간다 */
       const dx = y.tx - y.x, dy = y.ty - y.y, dd = Math.hypot(dx, dy);
@@ -3990,9 +4025,9 @@ export class AgitRoom {
       let spreadMig = false;
       try {
         const mv = sql.exec("SELECT v FROM world_meta WHERE k = 'spread_ver'").toArray()[0];
-        if (!mv || Number(mv.v) < 42) {
+        if (!mv || Number(mv.v) < 45) {
           spreadMig = true;
-          sql.exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('spread_ver', '42')");
+          sql.exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('spread_ver', '45')");
         }
       } catch (e) {}
       if (outOthersBefore === 0 || spreadMig) { this.fieldResetMonsters(); this.fieldResetStars(); }

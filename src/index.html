@@ -1458,6 +1458,12 @@
     <div id="atab-field" class="hidden">
       <p class="modalSub" style="margin-bottom:6px">필드(바깥) 전용 설정 — 시야 · 안전지대 · 몬스터 · 별 · 이동 · 배경음악 · 필드스킬. 저장하면 접속 중인 모든 화면에 바로 적용돼요.</p>
 
+      <!-- v45 : 모든 몬스터 탐지범위 표시 (전체) ON/OFF — 필드 설정 맨 위 공통 스위치 -->
+      <div class="adminBox">
+        <div class="adminRow"><label>👁️ 모든 몬스터 탐지범위 표시 (전체)</label><label class="swWrap"><input id="frDetectRingOn" type="checkbox" checked><span>ON / OFF</span></label></div>
+        <p class="tiny" style="text-align:left;line-height:1.5">끄면 그림자 요괴 · 벼락 도깨비 · 붉은 초롱 귀신의 탐지범위 표시가 한 번에 모두 꺼져요. 몬스터별로 따로 켜고 끄려면 아래 각 몬스터 카드의 <b>탐지범위 표시</b> 스위치를 쓰세요.</p>
+      </div>
+
       <div class="adminBox">
         <h4 class="acc">🌉 필드 입장 규칙 <span class="accArrow">▼</span></h4>
         <div class="accBody">
@@ -1489,7 +1495,7 @@
       </div>
 
       <div class="adminBox">
-        <h4 class="acc">👹 일반 몬스터 (그림자 요괴) <span class="accArrow">▼</span></h4>
+        <h4 class="acc">👻 그림자 요괴 (일반 몬스터) <span class="accArrow">▼</span></h4>
         <div class="accBody">
         <div class="adminRow"><label>이동 속도</label><input id="frMonSpeed" type="number" min="5" max="120" value="42"><button id="frSave1">저장</button></div>
         <div class="adminRow"><label>탐지 가로 (px)</label><input id="frMonDetectRx" type="number" min="80" max="1600" step="10" value="520"><span class="tiny ryAuto" id="frMonDetectRyAuto">세로 자동 312px</span></div>
@@ -1497,12 +1503,8 @@
         <div class="adminRow"><label>탐지 중심 상하 (px)</label><input id="frMonDetectOffY" type="number" min="-600" max="600" step="10" value="0"></div>
         <div class="adminRow"><label>마릿수 (필드에 자동 배치)</label><input id="frMonCount" type="number" min="1" max="24" value="6"></div>
         <div class="adminRow"><label>공격력 (닿으면 깎이는 별)</label><input id="frMonStar" type="number" min="1" max="10" value="1"></div>
-        <div class="adminRow"><label>탐지 범위 표시 (원)</label><input id="frMonShow" type="number" min="0" max="1" value="1" style="width:40px"></div>
-        <div class="adminRow"><label>몬스터 탐지 테두리 표시 (전체)</label><label class="swWrap"><input id="frDetectRingOn" type="checkbox" checked><span>ON / OFF</span></label></div>
-        <div class="adminRow" style="display:block">
-          <label style="display:block;margin-bottom:4px;text-align:left">요괴 종류별 탐지 테두리 표시</label>
-          <div class="barkRow" id="frDetectKinds"></div>
-        </div>
+        <div class="adminRow"><label>탐지범위 표시 (그림자 요괴)</label><label class="swWrap"><input id="frMonShow" type="checkbox" checked><span>ON / OFF</span></label></div>
+        <p class="tiny" style="text-align:left;line-height:1.5">이 스위치는 그림자 요괴의 탐지범위 표시만 켜고 꺼요. 맨 위 <b>모든 몬스터 탐지범위 표시 (전체)</b> 가 꺼져 있으면 함께 보이지 않아요.</p>
         <div class="adminRow"><label>크기 배율 (%)</label><input id="frMonScale" type="number" min="50" max="200" step="5" value="100"></div>
         <div class="adminRow"><label>탐지 테두리 색</label><input id="frMonEdge" type="color" value="#c6ccda" class="clrIn"></div>
         <div class="adminRow"><label>탐지 내부 색</label><input id="frMonFill" type="color" value="#8fa0bd" class="clrIn"></div>
@@ -1525,7 +1527,8 @@
         <div class="adminRow"><label>보너스 별 주기 (초)</label><input id="frEliteStarSec" type="number" min="3" max="120" value="20"></div>
         <div class="adminRow"><label>보너스 별 개수 (한 알에)</label><input id="frEliteStarN" type="number" min="1" max="10" value="3"></div>
         <div class="adminRow"><label>보너스 별이 사라지기까지 (초)</label><input id="frEliteStarLife" type="number" min="3" max="60" value="15"></div>
-        <div class="adminRow"><label>탐지 범위 표시 (원)</label><input id="frBossShow" type="number" min="0" max="1" value="1" style="width:40px"></div>
+        <div class="adminRow"><label>탐지범위 표시 (벼락 도깨비)</label><label class="swWrap"><input id="frBossShow" type="checkbox" checked><span>ON / OFF</span></label></div>
+        <p class="tiny" style="text-align:left;line-height:1.5">이 스위치는 벼락 도깨비의 탐지범위 표시만 켜고 꺼요. 맨 위 <b>모든 몬스터 탐지범위 표시 (전체)</b> 가 꺼져 있으면 함께 보이지 않아요.</p>
         <div class="adminRow"><label>크기 배율 (%)</label><input id="frBossScale" type="number" min="50" max="200" step="5" value="100"></div>
         <div class="adminRow"><label>탐지 테두리 색</label><input id="frBossEdge" type="color" value="#60a0ff" class="clrIn"></div>
         <div class="adminRow"><label>탐지 내부 색</label><input id="frBossFill" type="color" value="#6a7cff" class="clrIn"></div>
@@ -1546,7 +1549,8 @@
         <div class="adminRow"><label>탄환 속도 (px/s)</label><input id="frLanternShotSpeed" type="number" min="60" max="900" step="10" value="240"></div>
         <div class="adminRow"><label>공격력 (불씨에 맞으면 깎이는 별)</label><input id="frLanternStar" type="number" min="1" step="1" value="1"></div>
         <div class="adminRow"><label>공격 쿨타임 (초)</label><input id="frLanternCoolSec" type="number" min="0.3" max="30" step="0.1" value="2"></div>
-        <p class="tiny" style="text-align:left;line-height:1.5">둥둥 떠다니며 탐지 범위(가로만 정하면 세로는 1:0.6 자동) 안에 플레이어(안전지대·투명·하쿠 무적·잠자는 사람 제외)가 들어오고 <b>공격 사거리</b> 안이면 <b>불씨 탄환</b>을 쏴요. 공격 쿨타임마다 다시 쏘고, 탐지 원 표시 ON/OFF 는 위 '요괴 종류별 탐지 테두리 표시'의 🏮 붉은 초롱 귀신 항목과 전체 토글로 정해요.</p>
+        <div class="adminRow"><label>탐지범위 표시 (붉은 초롱 귀신)</label><label class="swWrap"><input id="frLanternShow" type="checkbox" checked><span>ON / OFF</span></label></div>
+        <p class="tiny" style="text-align:left;line-height:1.5">둥둥 떠다니며 탐지 범위(가로만 정하면 세로는 1:0.6 자동) 안에 플레이어(안전지대·투명·하쿠 무적·잠자는 사람 제외)가 들어오고 <b>공격 사거리</b> 안이면 <b>불씨 탄환</b>을 쏴요. 공격 쿨타임마다 다시 쏘고, 탐지 원 표시 ON/OFF 는 이 카드의 <b>탐지범위 표시</b> 스위치와 맨 위 <b>모든 몬스터 탐지범위 표시 (전체)</b> 토글로 정해요.</p>
         </div>
       </div>
 

@@ -6839,6 +6839,26 @@ function hexA(hex, a) {
   const r = parseInt(h.slice(1, 3), 16), g = parseInt(h.slice(3, 5), 16), b = parseInt(h.slice(5, 7), 16);
   return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
 }
+/* v45 : 탐지범위 표시 조건 한 곳 — 전체(detectRingOn) + 종류별(detectRingKinds) + 개별(monShow/bossShow).
+   그리기(drawYokai · drawDokkaebi · drawLanternGhost)와 설정 저장이 같은 규칙을 쓴다. */
+function detectRingVisible(kind) {
+  const FR = S.field || {};
+  const R = S.yokaiRules || {};
+  const ringOn = FR.detectRingOn === undefined ? true : !!Number(FR.detectRingOn);
+  if (!ringOn) return false;
+  const km = (FR.detectRingKinds && typeof FR.detectRingKinds === 'object') ? FR.detectRingKinds : null;
+  const kindOn = !km || km[kind] === undefined ? true : !!Number(km[kind]);
+  if (!kindOn) return false;
+  if (kind === 'shadow') {
+    const v = FR.monShow !== undefined ? FR.monShow : R.monShow;
+    return v === undefined ? true : !!Number(v);
+  }
+  if (kind === 'elite') {
+    const v = FR.bossShow !== undefined ? FR.bossShow : R.bossShow;
+    return v === undefined ? true : !!Number(v);
+  }
+  return true;
+}
 /* v19 : 정예 경고 원의 차오름 — 서버가 알려 준 속도(2초에 꽉)로 이어서 계산 */
 function yokaiCharge(y, now) {
   const base = clamp(y.ch || 0, 0, 1);
@@ -6868,11 +6888,9 @@ function drawYokai(y, now) {
      (예전엔 위로 띄우고 0.62 로 납작하게 그려 보이는 원 밖에서도 잡혔다) */
   /* v24(7) : 몬스터 탐지 테두리(원/타원) 표시 ON/OFF — 하쿠가 [🌉 필드] 에서 켜고 끈다 */
   /* v25(1) : MONSTER_KINDS 종류별 ON/OFF(그림자 요괴 / 벼락 도깨비)도 함께 본다 */
-  const ringOn = FR.detectRingOn === undefined ? true : !!Number(FR.detectRingOn);
-  const ringKind = elite ? 'elite' : 'shadow';
-  const kindMap = (FR.detectRingKinds && typeof FR.detectRingKinds === 'object') ? FR.detectRingKinds : null;
-  const kindOn = !kindMap || kindMap[ringKind] === undefined ? true : !!Number(kindMap[ringKind]);
-  const showDetect = (elite ? R.bossShow : R.monShow) && ringOn && kindOn;
+  /* v45 : 탐지범위 표시 조건 한 곳 — 전체(detectRingOn) + 종류별(detectRingKinds) + 개별(monShow/bossShow).
+     drawYokai · drawDokkaebi · drawLanternGhost 와 설정 저장(collectFieldRules)이 같은 규칙을 쓴다. */
+  const showDetect = detectRingVisible(elite ? 'elite' : 'shadow');
   const nearMe = S.me ? Math.hypot(S.me.x - y.x, S.me.y - y.y) < 1100 : false;
   /* v26(8) : 바닥 탐지 원의 입체감 — 뒤쪽(위) 반원은 몸 뒤, 앞쪽(아래) 반원은 몸 앞에 그린다 */
   let ring = null;
@@ -7195,10 +7213,7 @@ function drawDokkaebi(y, now) {
   const scale = clamp((Number(FR.bossScale) || Number(R.bossScale) || 100) / 100, 0.5, 2);
   const H = 208 * K * scale;
   /* 탐지 원 (기존 정예와 동일하게 서버 타원과 1:1) */
-  const ringOn = FR.detectRingOn === undefined ? true : !!Number(FR.detectRingOn);
-  const kindMap = (FR.detectRingKinds && typeof FR.detectRingKinds === 'object') ? FR.detectRingKinds : null;
-  const kindOn = !kindMap || kindMap.elite === undefined ? true : !!Number(kindMap.elite);
-  const showDetect = (R.bossShow === undefined ? true : Number(R.bossShow)) && ringOn && kindOn;
+  const showDetect = detectRingVisible('elite');
   let ring = null;
   if (showDetect && S.scene === 'out') {
     const rxW = (R.bossDetectRx || R.bossDetect || 560);
@@ -7617,13 +7632,11 @@ function drawLanternGhost(y, now) {
   const FR = S.field || {};
   const scale = clamp((Number(FR.lanternScale) || Number(R.lanternScale) || 100) / 100, 0.5, 2);
   const H = 138 * K * scale;
-  /* 탐지 원 : 초롱 귀신 종류별 토글(detectRingKinds.lantern) + 전체 토글 */
-  const ringOn = FR.detectRingOn === undefined ? true : !!Number(FR.detectRingOn);
-  const kindMap = (FR.detectRingKinds && typeof FR.detectRingKinds === 'object') ? FR.detectRingKinds : null;
-  const kindOn = !kindMap || kindMap.lantern === undefined ? true : !!Number(kindMap.lantern);
+  /* 탐지 원 : 초롱 귀신 스위치(detectRingKinds.lantern) + 맨 위 전체 스위치(detectRingOn) */
+  const ringVisible = detectRingVisible('lantern');
   const nearMe = S.me ? Math.hypot(S.me.x - y.x, S.me.y - y.y) < 1100 : false;
   let ring = null;
-  if (ringOn && kindOn && S.scene === 'out' && nearMe) {
+  if (ringVisible && S.scene === 'out' && nearMe) {
     const rxW = Number(FR.lanternDetectRx) || Number(R.lanternDetectRx) || 440;
     const ryW = Number(FR.lanternDetectRy) || Number(R.lanternDetectRy) || Math.round(rxW * 0.6);
     const rx = Math.max(4, rxW * ZOOM), ry = Math.max(4, ryW * ZOOM);
@@ -9426,7 +9439,7 @@ function paintOutGuideShop() {
 /* ── 하쿠 [관리] → [🌉 필드] 설정 ── */
 const FIELD_INPUTS = ['roomView', 'outView', 'safeRx', 'safeR', 'safeYokaiBuffer', 'starGap', 'monSpeed', 'monDetect',
   'monDetectRx', 'monDetectOffX', 'monDetectOffY',
-  'bossDetectRx', 'bossDetectOffX', 'bossDetectOffY', 'bossChargeSec', 'monCount', 'monStar', 'monShow', 'monScale', 'bossSpeed', 'bossDetect', 'bossCount', 'bossStar', 'bossShow', 'bossScale', 'trainMin', 'trainStar', 'charSpeed', 'starMax', 'starCap', 'starRespawn', 'fieldBgmVol', 'dogRange', 'dogWalkSec', 'dogCoolSec',
+  'bossDetectRx', 'bossDetectOffX', 'bossDetectOffY', 'bossChargeSec', 'monCount', 'monStar', 'monScale', 'bossSpeed', 'bossDetect', 'bossCount', 'bossStar', 'bossScale', 'trainMin', 'trainStar', 'charSpeed', 'starMax', 'starCap', 'starRespawn', 'fieldBgmVol', 'dogRange', 'dogWalkSec', 'dogCoolSec',
   /* v24 : 축지법 속도·시간 · 필드 입장 규칙 */
   'galeSpeed', 'galeSec', 'entryMinStars', 'entryDailyMax',
   /* v27 : 정예 보너스 별 — 주기·개수·사라지기까지 */
@@ -9499,28 +9512,19 @@ function renderDogBarkKinds() {
     cb.checked = v === undefined ? true : !!Number(v);
   });
 }
-/* v25(1) : MONSTER_KINDS 종류별 탐지 테두리 ON/OFF — 레지스트리 순서대로 체크박스 자동 생성 */
+/* v45 : 몬스터 종류별 탐지범위 표시 — 각 몬스터 카드 안의 ON/OFF 스위치.
+   그림자 요괴 = monShow + detectRingKinds.shadow · 벼락 도깨비 = bossShow + detectRingKinds.elite ·
+   붉은 초롱 귀신 = detectRingKinds.lantern. 하나라도 꺼져 있으면 OFF 로 보여 준다. */
 function renderDetectRingKinds() {
-  const box = $('#frDetectKinds');
-  if (!box) return;
-  const cur = (S.field && S.field.detectRingKinds) || {};
-  if (box.querySelectorAll('input[data-ringkind]').length !== MONSTER_KINDS.length) {
-    box.innerHTML = '';
-    MONSTER_KINDS.forEach((k) => {
-      const lb = document.createElement('label');
-      lb.className = 'barkItem';
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.dataset.ringkind = k.id;
-      lb.appendChild(cb);
-      lb.appendChild(document.createTextNode(' ' + (k.icon || '') + ' ' + k.label));
-      box.appendChild(lb);
-    });
-  }
-  box.querySelectorAll('input[data-ringkind]').forEach((cb) => {
-    const v = cur[cb.dataset.ringkind];
-    cb.checked = v === undefined ? true : !!Number(v);
-  });
+  const FR = S.field || {};
+  const km = (FR.detectRingKinds && typeof FR.detectRingKinds === 'object') ? FR.detectRingKinds : {};
+  const on = (v) => v === undefined ? true : !!Number(v);
+  const m = $('#frMonShow');
+  if (m) m.checked = on(FR.monShow) && on(km.shadow);
+  const b = $('#frBossShow');
+  if (b) b.checked = on(FR.bossShow) && on(km.elite);
+  const l = $('#frLanternShow');
+  if (l) l.checked = on(km.lantern);
 }
 function renderFieldAdmin() {
   const R = S.field;
@@ -9614,9 +9618,9 @@ function collectFieldRules() {
     /* v20 : 낙뢰 시간은 소수점 1자리까지 */
     bossChargeSec: dec1('frBossChargeSec', 2),
     monSpeed: num('frMonSpeed', 42), monDetect: num('frMonDetect', 520), monCount: num('frMonCount', 6),
-    monStar: num('frMonStar', 1), monShow: num('frMonShow', 1), monScale: num('frMonScale', 100),
+    monStar: num('frMonStar', 1), monShow: sw('frMonShow', 1), monScale: num('frMonScale', 100),
     bossSpeed: num('frBossSpeed', 30), bossDetect: num('frBossDetect', 560), bossCount: num('frBossCount', 2),
-    bossStar: num('frBossStar', 2), bossShow: num('frBossShow', 1), bossScale: num('frBossScale', 100),
+    bossStar: num('frBossStar', 2), bossShow: sw('frBossShow', 1), bossScale: num('frBossScale', 100),
     trainMin: num('frTrainMin', 5), trainStar: num('frTrainStar', 1), charSpeed: num('frCharSpeed', 78),
     starMax: num('frStarMax', 20), starCap: num('frStarCap', 20), starRespawn: num('frStarRespawn', 15),
     starOn: sw('frStarOn', 1),
@@ -9639,14 +9643,12 @@ function collectFieldRules() {
     })(),
     galeSec: Math.max(1, Math.min(30, num('frGaleSec', 5))),
     detectRingOn: sw('frDetectRingOn', 1),
-    detectRingKinds: (function () {
-      const o = {};
-      MONSTER_KINDS.forEach((k) => {
-        const cb = document.querySelector('#frDetectKinds input[data-ringkind="' + k.id + '"]');
-        o[k.id] = cb ? (cb.checked ? 1 : 0) : 1;
-      });
-      return o;
-    })(),
+    /* v45 : 각 몬스터 카드의 탐지범위 표시 스위치 — 그림자=monShow+shadow, 정예=bossShow+elite, 초롱=lantern */
+    detectRingKinds: {
+      shadow: sw('frMonShow', 1),
+      elite: sw('frBossShow', 1),
+      lantern: sw('frLanternShow', 1)
+    },
     entryMinStars: Math.max(0, Math.min(99, num('frEntryMinStars', 5))),
     /* v27 : 정예 보너스 별 — 주기(초) · 한 알에 든 개수 · 사라지기까지(초) */
     eliteStarSec: Math.max(3, Math.min(120, num('frEliteStarSec', 20))),
