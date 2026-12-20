@@ -17,15 +17,18 @@ window.__somiOut = () => OMAP;   /* 검증·디버깅용 (바깥 지도 사본�
 /* v19 : 안전지대는 가로(safeRx) × 세로(safeRy) 타원 — 크기가 바뀌면 결계를 다시 그린다 (한 번만 다시 만든다) */
 function fieldSafeX(R) {
   const n = Number(R && R.safeRx);
-  return Math.max(40, Math.min(1200, Math.floor(Number.isFinite(n) && n > 0 ? n : (Number(R && R.safeR) || 410))));
+  /* v47 : 상한 해제 — 최소 1px 안전선만 둔다 */
+  return Math.max(1, Math.floor(Number.isFinite(n) && n > 0 ? n : (Number(R && R.safeR) || 410)));
 }
 function fieldSafeY(R) {
   const n = Number(R && R.safeRy);
-  return Math.max(40, Math.min(1200, Math.floor(Number.isFinite(n) && n > 0 ? n : (Number(R && R.safeR) || 410))));
+  /* v47 : 상한 해제 — 최소 1px 안전선만 둔다 */
+  return Math.max(1, Math.floor(Number.isFinite(n) && n > 0 ? n : (Number(R && R.safeR) || 410)));
 }
 function applySafeSize(rx, ry) {
-  const wantX = Math.max(40, Math.min(1200, Math.floor(Number(rx) || 410)));
-  const wantY = Math.max(40, Math.min(1200, Math.floor(Number(ry) || 410)));
+  /* v47 : 상한 해제 — 최소 1px 안전선만 둔다 */
+  const wantX = Math.max(1, Math.floor(Number(rx) || 410));
+  const wantY = Math.max(1, Math.floor(Number(ry) || 410));
   if (OMAP.safe && OMAP.safe.rx === wantX && OMAP.safe.ry === wantY) return;
   OUT2.SAFE = safeGeom(wantX, wantY, OUT2.DOOR.y + OUT2.DOOR.h);
   OMAP = buildOutside(OUTWORLD.W, OUTWORLD.H, OUTWORLD.FLOOR);
@@ -38,14 +41,16 @@ function applyFieldSafe(R) { applySafeSize(fieldSafeX(R), fieldSafeY(R)); }
 function viewWidth() {
   const R = S.field || {};
   const n = S.scene === 'out' ? (Number(R.outView) || 1160) : (Number(R.roomView) || 860);
-  return clamp(n, 480, 2200);
+  /* v47 : 상한 해제 — 최소 1px 안전선만 둔다 */
+  return Math.max(1, Math.floor(n));
 }
 function applyViewZoom() {
   const dpr = Math.min(3, window.devicePixelRatio || 1);
   canvas.width = Math.floor(VW * dpr);
   canvas.height = Math.floor(VH * dpr);
   g2.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ZOOM = clamp(VW / viewWidth(), 0.3, 1.35);
+  /* v47 : 시야 설정값을 그대로 반영한다 (상한 해제, viewWidth 는 최소 1) */
+  ZOOM = VW / viewWidth();
 }
 const OUT_SPAWN = { x: 3280, y: 3250 };      /* 바깥 입구 문 앞 (원형 안전 구역 안) */
 const curWorld = () => (S.scene === 'out' ? OUTWORLD : WORLD);
@@ -6881,7 +6886,8 @@ function drawYokai(y, now) {
   const R = S.yokaiRules || {};
   const FR = S.field || {};
   /* v18 : 하쿠가 정한 크기 배율(%) */
-  const scale = clamp((elite ? (Number(FR.bossScale) || 100) : (Number(FR.monScale) || 100)) / 100, 0.5, 2);
+  /* v47 : 크기 배율 상한 해제 */
+  const scale = Math.max(0.01, (elite ? (Number(FR.bossScale) || 100) : (Number(FR.monScale) || 100)) / 100);
   const H = (elite ? 208 : 118) * K * scale;        /* 정예는 덩치가 크다 */
   /* 탐지 범위(점선 원) — v19 : 서버 판정과 1:1 로 맞춘다.
      서버는 요괴 발바닥 (x, y) 기준 '정원'으로 판정하므로, 화면도 발밑에 정원으로 그린다.
@@ -7210,7 +7216,8 @@ function drawDokkaebi(y, now) {
   const K = Math.max(0.85, ZOOM);
   const R = S.yokaiRules || {};
   const FR = S.field || {};
-  const scale = clamp((Number(FR.bossScale) || Number(R.bossScale) || 100) / 100, 0.5, 2);
+  /* v47 : 크기 배율 상한 해제 */
+  const scale = Math.max(0.01, (Number(FR.bossScale) || Number(R.bossScale) || 100) / 100);
   const H = 208 * K * scale;
   /* 탐지 원 (기존 정예와 동일하게 서버 타원과 1:1) */
   const showDetect = detectRingVisible('elite');
@@ -7630,7 +7637,8 @@ function drawLanternGhost(y, now) {
   const K = Math.max(0.85, ZOOM);
   const R = S.yokaiRules || {};
   const FR = S.field || {};
-  const scale = clamp((Number(FR.lanternScale) || Number(R.lanternScale) || 100) / 100, 0.5, 2);
+  /* v47 : 크기 배율 상한 해제 */
+  const scale = Math.max(0.01, (Number(FR.lanternScale) || Number(R.lanternScale) || 100) / 100);
   const H = 138 * K * scale;
   /* 탐지 원 : 초롱 귀신 스위치(detectRingKinds.lantern) + 맨 위 전체 스위치(detectRingOn) */
   const ringVisible = detectRingVisible('lantern');
@@ -9054,10 +9062,11 @@ function dogRange() {
   const cfg = S.dogCfg;
   if (cfg && Array.isArray(cfg.range)) {
     const r = Number(cfg.range[lv - 1]);
-    if (Number.isFinite(r) && r > 0) return Math.max(60, Math.min(450, r));
+    if (Number.isFinite(r) && r > 0) return Math.max(1, r);
   }
   const v = Number(S.field && S.field.dogRange);
-  return Math.max(60, Math.min(450, Number.isFinite(v) && v > 0 ? v : 140));
+  /* v47 : 상한 해제 — 최소 1px 안전선만 둔다 */
+  return Math.max(1, Number.isFinite(v) && v > 0 ? v : 140);
 }
 /* v42 : 공용 달구 레벨 — 다실의 달구는 1마리 공용 펫이라 누가 보든 같은 레벨을 쓴다 */
 function dogSharedLv() {
@@ -9602,7 +9611,8 @@ function collectFieldRules() {
     const el = $('#' + id);
     const n = Math.round(Number(el ? el.value : d) * 10) / 10;
     if (!Number.isFinite(n) || n <= 0) return d;
-    return Math.max(0.5, Math.min(10, n));
+    /* v47 : 상한 해제 — 최소 0.1 만 보장한다 */
+    return Math.max(0.1, n);
   };
   /* v26 : "2,3,4" 처럼 쉼표로 적은 배열 — 개수가 맞지 않으면 지금 값을 유지한다 */
   const listNum = (id, d) => {
@@ -9633,11 +9643,11 @@ function collectFieldRules() {
     starMax: num('frStarMax', 20), starCap: num('frStarCap', 20), starRespawn: num('frStarRespawn', 15),
     starOn: sw('frStarOn', 1),
     /* v21 : 필드 배경음 기본 볼륨(%) */
-    fieldBgmVol: Math.max(0, Math.min(100, num('frBgmVol', 35))),
+    fieldBgmVol: Math.max(0, num('frBgmVol', 35)),
     /* v21 : 달구 산책 — 목줄/탐지 반지름 · 지속 시간 · 테두리 (v22 : 쿨타임 · 짖을 몬스터) */
-    dogRange: Math.max(60, Math.min(450, num('frDogRange', 140))),
-    dogWalkSec: Math.max(30, Math.min(600, num('frDogWalkSec', 120))),
-    dogCoolSec: Math.max(0, Math.min(1800, num('frDogCoolSec', 60))),
+    dogRange: Math.max(1, num('frDogRange', 140)),
+    dogWalkSec: Math.max(1, num('frDogWalkSec', 120)),
+    dogCoolSec: Math.max(0, num('frDogCoolSec', 60)),
     dogRingOn: sw('frDogRingOn', 1),
     /* v26 : 달구 레벨별 필요 별·속도·범위 */
     dogLvCost: listNum('frDogLvCost', [2, 3, 4, 5, 6, 8, 10, 13, 16]),
@@ -9647,9 +9657,9 @@ function collectFieldRules() {
     galeSpeed: (function () {
       const el = $('#frGaleSpeed');
       const n = Math.round(Number(el ? el.value : 1.8) * 10) / 10;
-      return Number.isFinite(n) && n > 0 ? Math.max(1.1, Math.min(5, n)) : 1.8;
+      return Number.isFinite(n) && n > 0 ? Math.max(0.1, n) : 1.8;
     })(),
-    galeSec: Math.max(1, Math.min(30, num('frGaleSec', 5))),
+    galeSec: Math.max(1, num('frGaleSec', 5)),
     detectRingOn: sw('frDetectRingOn', 1),
     /* v45 : 각 몬스터 카드의 탐지범위 표시 스위치 — 그림자=monShow+shadow, 정예=bossShow+elite, 초롱=lantern */
     detectRingKinds: {
@@ -9657,33 +9667,33 @@ function collectFieldRules() {
       elite: sw('frBossShow', 1),
       lantern: sw('frLanternShow', 1)
     },
-    entryMinStars: Math.max(0, Math.min(99, num('frEntryMinStars', 5))),
+    entryMinStars: Math.max(0, num('frEntryMinStars', 5)),
     /* v27 : 정예 보너스 별 — 주기(초) · 한 알에 든 개수 · 사라지기까지(초) */
     /* v46 : eliteStarOn — 벼락 도깨비 보너스 별 뿌리기 ON/OFF */
     eliteStarOn: sw('frEliteStarOn', 1),
-    eliteStarSec: Math.max(3, Math.min(120, num('frEliteStarSec', 20))),
-    eliteStarN: Math.max(1, Math.min(10, num('frEliteStarN', 3))),
-    eliteStarLife: Math.max(3, Math.min(60, num('frEliteStarLife', 15))),
+    eliteStarSec: Math.max(1, num('frEliteStarSec', 20)),
+    eliteStarN: Math.max(1, num('frEliteStarN', 3)),
+    eliteStarLife: Math.max(1, num('frEliteStarLife', 15)),
     /* v44 : 🏮 붉은 초롱 귀신 — 마릿수·이동 속도·크기·탐지 범위·사거리·탄환 속도·공격력·쿨타임 */
     lanternCount: Math.max(0, num('frLanternCount', 2)),
-    lanternSpeed: Math.max(5, Math.min(120, num('frLanternSpeed', 26))),
-    lanternScale: Math.max(50, Math.min(200, num('frLanternScale', 100))),
-    lanternDetectRx: Math.max(80, Math.min(1600, num('frLanternDetectRx', 440))),
-    lanternRange: Math.max(60, Math.min(1200, num('frLanternRange', 260))),
-    lanternShotSpeed: Math.max(60, Math.min(900, num('frLanternShotSpeed', 240))),
+    lanternSpeed: Math.max(1, num('frLanternSpeed', 26)),
+    lanternScale: Math.max(1, num('frLanternScale', 100)),
+    lanternDetectRx: Math.max(1, num('frLanternDetectRx', 440)),
+    lanternRange: Math.max(1, num('frLanternRange', 260)),
+    lanternShotSpeed: Math.max(1, num('frLanternShotSpeed', 240)),
     lanternStar: Math.max(1, num('frLanternStar', 1)),
     lanternCoolSec: (function () {
       const el = $('#frLanternCoolSec');
       const n = Math.round(Number(el ? el.value : 2) * 10) / 10;
-      return Number.isFinite(n) && n > 0 ? Math.max(0.3, Math.min(30, n)) : 2;
+      return Number.isFinite(n) && n > 0 ? Math.max(0.1, n) : 2;
     })(),
     /* v46 : 🏮 초롱 귀신 보너스 별 — 뿌리기 ON/OFF · 생성 주기(초) · 별 1알 개수 · 유지 시간(초) */
     lanternStarOn: sw('frLanternStarOn', 1),
-    lanternStarSec: Math.max(3, Math.min(120, num('frLanternStarSec', 25))),
-    lanternStarN: Math.max(1, Math.min(10, num('frLanternStarN', 2))),
-    lanternStarLife: Math.max(3, Math.min(60, num('frLanternStarLife', 15))),
+    lanternStarSec: Math.max(1, num('frLanternStarSec', 25)),
+    lanternStarN: Math.max(1, num('frLanternStarN', 2)),
+    lanternStarLife: Math.max(1, num('frLanternStarLife', 15)),
     entryUnlimited: sw('frEntryUnlimited', 1),
-    entryDailyMax: Math.max(1, Math.min(50, num('frEntryDailyMax', 5))),
+    entryDailyMax: Math.max(1, num('frEntryDailyMax', 5)),
     zeroRescue: sw('frZeroRescue', 1),
     dogBarkKinds: (function () {
       const o = {};
@@ -9795,7 +9805,8 @@ if ($('#fieldVolReset')) $('#fieldVolReset').addEventListener('click', () => {
 if ($('#frStarRain')) $('#frStarRain').addEventListener('click', () => {
   if (S.role !== 'haku') return;
   const el = $('#frRainN');
-  const n = Math.max(1, Math.min(80, Math.floor(Number(el ? el.value : 10) || 10)));
+  /* v47 : 뿌릴 개수 상한 해제 — 최소 1개만 보장 */
+  const n = Math.max(1, Math.floor(Number(el ? el.value : 10) || 10));
   send({ t: 'field_star_rain', n });
   if ($('#frStarMsg')) $('#frStarMsg').textContent = '별 ' + n + '개를 뿌리는 중……';
 });

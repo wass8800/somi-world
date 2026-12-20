@@ -1345,9 +1345,9 @@
       <div id="summon-dalgu" class="adminBox">
         <h4 class="acc">🐶 달구 — 능력 세팅 <span class="accArrow">▼</span></h4>
         <div class="accBody">
-        <div class="adminRow"><label>목줄/탐지 가로 (px)</label><input id="frDogRange" type="number" min="60" max="450" step="10" value="140"><span class="tiny ryAuto" id="frDogRyAuto">세로 자동 84px</span></div>
-        <div class="adminRow"><label>목줄 지속 시간 (초)</label><input id="frDogWalkSec" type="number" min="30" max="600" step="10" value="120"></div>
-        <div class="adminRow"><label>목줄 쿨타임 (초)</label><input id="frDogCoolSec" type="number" min="0" max="1800" step="10" value="60"></div>
+        <div class="adminRow"><label>목줄/탐지 가로 (px)</label><input id="frDogRange" type="number" min="1" step="10" value="140"><span class="tiny ryAuto" id="frDogRyAuto">세로 자동 84px</span></div>
+        <div class="adminRow"><label>목줄 지속 시간 (초)</label><input id="frDogWalkSec" type="number" min="1" step="10" value="120"></div>
+        <div class="adminRow"><label>목줄 쿨타임 (초)</label><input id="frDogCoolSec" type="number" min="0" step="10" value="60"></div>
         <div class="adminRow" style="display:block">
           <label style="display:block;margin-bottom:3px;text-align:left">🏅 레벨업 필요 별 (Lv1→2 … Lv9→10 · 9개)</label>
           <input id="frDogLvCost" type="text" inputmode="numeric" style="width:100%" placeholder="2,3,4,5,6,8,10,13,16">
@@ -1412,7 +1412,7 @@
       <div class="adminBox open" style="margin-top:0;border-top:0;padding-top:0">
         <h4 class="acc">👁️ 다실 시야 <span class="accArrow">▼</span></h4>
         <div class="accBody">
-        <div class="adminRow"><label>다실 가로 시야</label><input id="frRoomView" type="number" min="480" max="1600" step="10" value="860"></div>
+        <div class="adminRow"><label>다실 가로 시야</label><input id="frRoomView" type="number" min="1" step="10" value="860"></div>
         <p class="tiny" style="text-align:left;line-height:1.5">작을수록 확대(가까이), 클수록 넓게 보여요. 세로는 화면 비율에 맞춰 자동으로 따라가요.</p>
         </div>
       </div>
@@ -1420,8 +1420,8 @@
       <div class="adminBox">
         <h4 class="acc">🚂 기차 · 터치 보상 <span class="accArrow">▼</span></h4>
         <div class="accBody">
-        <div class="adminRow"><label>기차 간격 (분)</label><input id="frTrainMin" type="number" min="1" max="60" value="5"></div>
-        <div class="adminRow"><label>기차 터치 보상 (별)</label><input id="frTrainStar" type="number" min="1" max="20" value="1"></div>
+        <div class="adminRow"><label>기차 간격 (분)</label><input id="frTrainMin" type="number" min="1" value="5"></div>
+        <div class="adminRow"><label>기차 터치 보상 (별)</label><input id="frTrainStar" type="number" min="1" value="1"></div>
         <p class="tiny" style="text-align:left;line-height:1.5">창밖으로 지나가는 기차가 나타나는 간격과, 기차를 톡 치면 받는 별이에요.</p>
         </div>
       </div>
@@ -1467,9 +1467,9 @@
       <div class="adminBox">
         <h4 class="acc">🌉 필드 입장 규칙 <span class="accArrow">▼</span></h4>
         <div class="accBody">
-        <div class="adminRow"><label>입장 시 필요한 최소 별 개수</label><input id="frEntryMinStars" type="number" min="0" max="99" value="5"></div>
+        <div class="adminRow"><label>입장 시 필요한 최소 별 개수</label><input id="frEntryMinStars" type="number" min="0" value="5"></div>
         <div class="adminRow"><label>입장 횟수 제한 없음</label><label class="swWrap"><input id="frEntryUnlimited" type="checkbox" checked><span>ON / OFF</span></label></div>
-        <div class="adminRow"><label>하루 입장 최대 횟수 (제한 켰을 때)</label><input id="frEntryDailyMax" type="number" min="1" max="50" value="5"></div>
+        <div class="adminRow"><label>하루 입장 최대 횟수 (제한 켰을 때)</label><input id="frEntryDailyMax" type="number" min="1" value="5"></div>
         <div class="adminRow"><label>별 0개가 되면 강제 귀환 (하쿠가 구해줌)</label><label class="swWrap"><input id="frZeroRescue" type="checkbox" checked><span>ON / OFF</span></label></div>
         <p class="tiny" style="text-align:left;line-height:1.5">기본 규칙: 입장 횟수 제한 없음 · 입장 시 별 최소 5개 보유 · 별 0개가 되면 하쿠가 다실로 데려옵니다. (하쿠는 별·횟수 조건 없이 입장)</p>
         </div>
@@ -1478,7 +1478,7 @@
       <div class="adminBox">
         <h4 class="acc">👁️ 필드 시야 <span class="accArrow">▼</span></h4>
         <div class="accBody">
-        <div class="adminRow"><label>필드 가로 시야</label><input id="frOutView" type="number" min="600" max="2200" step="10" value="1160"></div>
+        <div class="adminRow"><label>필드 가로 시야</label><input id="frOutView" type="number" min="1" step="10" value="1160"></div>
         <p class="tiny" style="text-align:left;line-height:1.5">작을수록 확대(가까이), 클수록 넓게 보여요. 세로는 화면 비율에 맞춰 자동으로 따라가요.</p>
         </div>
       </div>
@@ -1486,9 +1486,9 @@
       <div class="adminBox">
         <h4 class="acc">🛡️ 안전지대 (입구 결계) <span class="accArrow">▼</span></h4>
         <div class="accBody">
-        <div class="adminRow"><label>안전지대 가로 (px)</label><input id="frSafeRx" type="number" min="40" max="1200" step="10" value="410"><span class="tiny ryAuto" id="frSafeRyAuto">세로 자동 246px</span></div>
-        <div class="adminRow"><label>안전지대 밖 별 최소 거리 (px)</label><input id="frStarGap" type="number" min="0" max="800" step="10" value="120"></div>
-        <div class="adminRow"><label>요괴 접근 금지 여백 (px)</label><input id="frSafeBuf" type="number" min="0" max="600" step="10" value="60"></div>
+        <div class="adminRow"><label>안전지대 가로 (px)</label><input id="frSafeRx" type="number" min="1" step="10" value="410"><span class="tiny ryAuto" id="frSafeRyAuto">세로 자동 246px</span></div>
+        <div class="adminRow"><label>안전지대 밖 별 최소 거리 (px)</label><input id="frStarGap" type="number" min="0" step="10" value="120"></div>
+        <div class="adminRow"><label>요괴 접근 금지 여백 (px)</label><input id="frSafeBuf" type="number" min="0" step="10" value="60"></div>
         <div class="tiny" style="text-align:left;line-height:1.5">여백을 두면 요괴가 안전지대 둘레 이 거리만큼은 다가오지 못해요. 0이면 결계 경계까지만 막아요.</div>
         <p class="tiny" style="text-align:left;line-height:1.5">가로만 정하면 세로는 250:150(1:0.6) 비율로 자동이에요. 크기를 키워도 다실 입구 문턱에 붙어 있고, 위·양옆으로만 넓어져요. 안전 판정·요괴 진입 차단·별 생성 제외가 한 번에 따라와요.</p>
         </div>
@@ -1497,15 +1497,15 @@
       <div class="adminBox">
         <h4 class="acc">👻 그림자 요괴 (일반 몬스터) <span class="accArrow">▼</span></h4>
         <div class="accBody">
-        <div class="adminRow"><label>이동 속도</label><input id="frMonSpeed" type="number" min="5" max="120" value="42"><button id="frSave1">저장</button></div>
-        <div class="adminRow"><label>탐지 가로 (px)</label><input id="frMonDetectRx" type="number" min="80" max="1600" step="10" value="520"><span class="tiny ryAuto" id="frMonDetectRyAuto">세로 자동 312px</span></div>
-        <div class="adminRow"><label>탐지 중심 좌우 (px)</label><input id="frMonDetectOffX" type="number" min="-600" max="600" step="10" value="0"></div>
-        <div class="adminRow"><label>탐지 중심 상하 (px)</label><input id="frMonDetectOffY" type="number" min="-600" max="600" step="10" value="0"></div>
-        <div class="adminRow"><label>마릿수 (필드에 자동 배치)</label><input id="frMonCount" type="number" min="1" max="24" value="6"></div>
-        <div class="adminRow"><label>공격력 (닿으면 깎이는 별)</label><input id="frMonStar" type="number" min="1" max="10" value="1"></div>
+        <div class="adminRow"><label>이동 속도</label><input id="frMonSpeed" type="number" min="1" value="42"><button id="frSave1">저장</button></div>
+        <div class="adminRow"><label>탐지 가로 (px)</label><input id="frMonDetectRx" type="number" min="1" step="10" value="520"><span class="tiny ryAuto" id="frMonDetectRyAuto">세로 자동 312px</span></div>
+        <div class="adminRow"><label>탐지 중심 좌우 (px)</label><input id="frMonDetectOffX" type="number" min="-999999" step="10" value="0"></div>
+        <div class="adminRow"><label>탐지 중심 상하 (px)</label><input id="frMonDetectOffY" type="number" min="-999999" step="10" value="0"></div>
+        <div class="adminRow"><label>마릿수 (필드에 자동 배치)</label><input id="frMonCount" type="number" min="1" value="6"></div>
+        <div class="adminRow"><label>공격력 (닿으면 깎이는 별)</label><input id="frMonStar" type="number" min="1" value="1"></div>
         <div class="adminRow"><label>탐지범위 표시 (그림자 요괴)</label><label class="swWrap"><input id="frMonShow" type="checkbox" checked><span>ON / OFF</span></label></div>
         <p class="tiny" style="text-align:left;line-height:1.5">이 스위치는 그림자 요괴의 탐지범위 표시만 켜고 꺼요. 맨 위 <b>모든 몬스터 탐지범위 표시 (전체)</b> 가 꺼져 있으면 함께 보이지 않아요.</p>
-        <div class="adminRow"><label>크기 배율 (%)</label><input id="frMonScale" type="number" min="50" max="200" step="5" value="100"></div>
+        <div class="adminRow"><label>크기 배율 (%)</label><input id="frMonScale" type="number" min="1" step="5" value="100"></div>
         <div class="adminRow"><label>탐지 테두리 색</label><input id="frMonEdge" type="color" value="#c6ccda" class="clrIn"></div>
         <div class="adminRow"><label>탐지 내부 색</label><input id="frMonFill" type="color" value="#8fa0bd" class="clrIn"></div>
         <p class="tiny" style="text-align:left;line-height:1.5">탐지 범위는 가로만 정하면 세로가 자동(1:0.6)이에요. 몬스터끼리 48px·캐릭터와 56px 안으로는 서로 파고들지 않아요.</p>
@@ -1515,23 +1515,23 @@
       <div class="adminBox">
         <h4 class="acc">⚡ 정예 · 벼락 도깨비 <span class="accArrow">▼</span></h4>
         <div class="accBody">
-        <div class="adminRow"><label>이동 속도</label><input id="frBossSpeed" type="number" min="5" max="120" value="30"></div>
-        <div class="adminRow"><label>탐지 가로 (px)</label><input id="frBossDetectRx" type="number" min="80" max="1600" step="10" value="560"><span class="tiny ryAuto" id="frBossDetectRyAuto">세로 자동 336px</span></div>
-        <div class="adminRow"><label>탐지 중심 좌우 (px)</label><input id="frBossDetectOffX" type="number" min="-600" max="600" step="10" value="0"></div>
-        <div class="adminRow"><label>탐지 중심 상하 (px)</label><input id="frBossDetectOffY" type="number" min="-600" max="600" step="10" value="0"></div>
-        <div class="adminRow"><label>낙뢰 시간 (초)</label><input id="frBossChargeSec" type="number" min="0.5" max="10" step="0.1" value="2"></div>
+        <div class="adminRow"><label>이동 속도</label><input id="frBossSpeed" type="number" min="1" value="30"></div>
+        <div class="adminRow"><label>탐지 가로 (px)</label><input id="frBossDetectRx" type="number" min="1" step="10" value="560"><span class="tiny ryAuto" id="frBossDetectRyAuto">세로 자동 336px</span></div>
+        <div class="adminRow"><label>탐지 중심 좌우 (px)</label><input id="frBossDetectOffX" type="number" min="-999999" step="10" value="0"></div>
+        <div class="adminRow"><label>탐지 중심 상하 (px)</label><input id="frBossDetectOffY" type="number" min="-999999" step="10" value="0"></div>
+        <div class="adminRow"><label>낙뢰 시간 (초)</label><input id="frBossChargeSec" type="number" min="0.1" step="0.1" value="2"></div>
         <!-- v33 : 마릿수 상한 없음 — 하쿠가 정한 값 그대로 적용 -->
         <div class="adminRow"><label>마릿수 (필드 전역에 고르게)</label><input id="frBossCount" type="number" min="0" step="1" value="2"></div>
         <!-- v28(20) : 별 공격력은 상한 없음 — 하쿠가 정한 값 그대로 적용 -->
         <div class="adminRow"><label>공격력 (번개에 맞으면 깎이는 별)</label><input id="frBossStar" type="number" min="1" step="1" value="2"></div>
         <!-- v46 : 보너스 별 뿌리기 ON/OFF -->
         <div class="adminRow"><label>보너스 별 뿌리기</label><label class="swWrap"><input id="frEliteStarOn" type="checkbox" checked><span>ON / OFF</span></label></div>
-        <div class="adminRow"><label>보너스 별 주기 (초)</label><input id="frEliteStarSec" type="number" min="3" max="120" value="20"></div>
-        <div class="adminRow"><label>보너스 별 개수 (한 알에)</label><input id="frEliteStarN" type="number" min="1" max="10" value="3"></div>
-        <div class="adminRow"><label>보너스 별이 사라지기까지 (초)</label><input id="frEliteStarLife" type="number" min="3" max="60" value="15"></div>
+        <div class="adminRow"><label>보너스 별 주기 (초)</label><input id="frEliteStarSec" type="number" min="1" value="20"></div>
+        <div class="adminRow"><label>보너스 별 개수 (한 알에)</label><input id="frEliteStarN" type="number" min="1" value="3"></div>
+        <div class="adminRow"><label>보너스 별이 사라지기까지 (초)</label><input id="frEliteStarLife" type="number" min="1" value="15"></div>
         <div class="adminRow"><label>탐지범위 표시 (벼락 도깨비)</label><label class="swWrap"><input id="frBossShow" type="checkbox" checked><span>ON / OFF</span></label></div>
         <p class="tiny" style="text-align:left;line-height:1.5">이 스위치는 벼락 도깨비의 탐지범위 표시만 켜고 꺼요. 맨 위 <b>모든 몬스터 탐지범위 표시 (전체)</b> 가 꺼져 있으면 함께 보이지 않아요.</p>
-        <div class="adminRow"><label>크기 배율 (%)</label><input id="frBossScale" type="number" min="50" max="200" step="5" value="100"></div>
+        <div class="adminRow"><label>크기 배율 (%)</label><input id="frBossScale" type="number" min="1" step="5" value="100"></div>
         <div class="adminRow"><label>탐지 테두리 색</label><input id="frBossEdge" type="color" value="#60a0ff" class="clrIn"></div>
         <div class="adminRow"><label>탐지 내부 색</label><input id="frBossFill" type="color" value="#6a7cff" class="clrIn"></div>
         <p class="tiny" style="text-align:left;line-height:1.5">정예는 필드 전역(서·동·북·남 구역)에 흩어져 배치되고, 사거리(110~130px)를 지키며 멈춰 서서 번개를 모아요. 너무 가까이 가면 살짝 뒤로 물러나요.</p>
@@ -1544,18 +1544,18 @@
         <h4 class="acc">🏮 붉은 초롱 귀신 <span class="accArrow">▼</span></h4>
         <div class="accBody">
         <div class="adminRow"><label>마릿수 (필드에 골고루)</label><input id="frLanternCount" type="number" min="0" step="1" value="2"></div>
-        <div class="adminRow"><label>이동 속도</label><input id="frLanternSpeed" type="number" min="5" max="120" value="26"></div>
-        <div class="adminRow"><label>크기 배율 (%)</label><input id="frLanternScale" type="number" min="50" max="200" step="5" value="100"></div>
-        <div class="adminRow"><label>탐지 가로 (px)</label><input id="frLanternDetectRx" type="number" min="80" max="1600" step="10" value="440"><span class="tiny ryAuto" id="frLanternDetectRyAuto">세로 자동 264px</span></div>
-        <div class="adminRow"><label>공격 사거리 (px)</label><input id="frLanternRange" type="number" min="60" max="1200" step="10" value="260"></div>
-        <div class="adminRow"><label>탄환 속도 (px/s)</label><input id="frLanternShotSpeed" type="number" min="60" max="900" step="10" value="240"></div>
+        <div class="adminRow"><label>이동 속도</label><input id="frLanternSpeed" type="number" min="1" value="26"></div>
+        <div class="adminRow"><label>크기 배율 (%)</label><input id="frLanternScale" type="number" min="1" step="5" value="100"></div>
+        <div class="adminRow"><label>탐지 가로 (px)</label><input id="frLanternDetectRx" type="number" min="1" step="10" value="440"><span class="tiny ryAuto" id="frLanternDetectRyAuto">세로 자동 264px</span></div>
+        <div class="adminRow"><label>공격 사거리 (px)</label><input id="frLanternRange" type="number" min="1" step="10" value="260"></div>
+        <div class="adminRow"><label>탄환 속도 (px/s)</label><input id="frLanternShotSpeed" type="number" min="1" step="10" value="240"></div>
         <div class="adminRow"><label>공격력 (불씨에 맞으면 깎이는 별)</label><input id="frLanternStar" type="number" min="1" step="1" value="1"></div>
-        <div class="adminRow"><label>공격 쿨타임 (초)</label><input id="frLanternCoolSec" type="number" min="0.3" max="30" step="0.1" value="2"></div>
+        <div class="adminRow"><label>공격 쿨타임 (초)</label><input id="frLanternCoolSec" type="number" min="0.1" step="0.1" value="2"></div>
         <!-- v46 : 🏮 초롱 귀신 보너스 별 뿌리기 ON/OFF · 주기 · 개수 · 유지 시간 -->
         <div class="adminRow"><label>보너스 별 뿌리기</label><label class="swWrap"><input id="frLanternStarOn" type="checkbox" checked><span>ON / OFF</span></label></div>
-        <div class="adminRow"><label>별 생성 주기 (초)</label><input id="frLanternStarSec" type="number" min="3" max="120" value="25"></div>
-        <div class="adminRow"><label>별 1알 개수</label><input id="frLanternStarN" type="number" min="1" max="10" value="2"></div>
-        <div class="adminRow"><label>별 유지 시간 (초)</label><input id="frLanternStarLife" type="number" min="3" max="60" value="15"></div>
+        <div class="adminRow"><label>별 생성 주기 (초)</label><input id="frLanternStarSec" type="number" min="1" value="25"></div>
+        <div class="adminRow"><label>별 1알 개수</label><input id="frLanternStarN" type="number" min="1" value="2"></div>
+        <div class="adminRow"><label>별 유지 시간 (초)</label><input id="frLanternStarLife" type="number" min="1" value="15"></div>
         <div class="adminRow"><label>탐지범위 표시 (붉은 초롱 귀신)</label><label class="swWrap"><input id="frLanternShow" type="checkbox" checked><span>ON / OFF</span></label></div>
         <p class="tiny" style="text-align:left;line-height:1.5">둥둥 떠다니며 탐지 범위(가로만 정하면 세로는 1:0.6 자동) 안에 플레이어(안전지대·투명·하쿠 무적·잠자는 사람 제외)가 들어오고 <b>공격 사거리</b> 안이면 <b>불씨 탄환</b>을 쏴요. 공격 쿨타임마다 다시 쏘고, 탐지 원 표시 ON/OFF 는 이 카드의 <b>탐지범위 표시</b> 스위치와 맨 위 <b>모든 몬스터 탐지범위 표시 (전체)</b> 토글로 정해요.</p>
         <p class="tiny" style="text-align:left;line-height:1.5">🏮 <b>보너스 별</b> — <b>보너스 별 뿌리기</b>가 켜져 있으면 초롱 귀신이 <b>별 생성 주기</b>(초)마다 몸 주변 빈 바닥에 보너스 별을 튀어내요. 별 한 알에는 <b>별 1알 개수</b>만큼 들어 있고, <b>별 유지 시간</b>(초)이 지나면 사라져요(기본: 25초마다 · 2개짜리 · 15초 유지).</p>
@@ -1565,11 +1565,11 @@
       <div class="adminBox">
         <h4 class="acc">⭐ 필드 별 <span class="accArrow">▼</span></h4>
         <div class="accBody">
-        <div class="adminRow"><label>필드 동시 별 최대</label><input id="frStarMax" type="number" min="1" max="80" value="20"></div>
-        <div class="adminRow"><label>하루 획득 한도 (별)</label><input id="frStarCap" type="number" min="1" max="200" value="20"></div>
-        <div class="adminRow"><label>리스폰 간격 (초)</label><input id="frStarRespawn" type="number" min="3" max="600" value="15"></div>
+        <div class="adminRow"><label>필드 동시 별 최대</label><input id="frStarMax" type="number" min="1" value="20"></div>
+        <div class="adminRow"><label>하루 획득 한도 (별)</label><input id="frStarCap" type="number" min="1" value="20"></div>
+        <div class="adminRow"><label>리스폰 간격 (초)</label><input id="frStarRespawn" type="number" min="1" value="15"></div>
         <div class="adminRow"><label>필드 별 자동 생성</label><label class="swWrap"><input id="frStarOn" type="checkbox" checked><span>ON / OFF</span></label></div>
-        <div class="adminRow"><label>뿌릴 개수</label><input id="frRainN" type="number" min="1" max="80" value="10"></div>
+        <div class="adminRow"><label>뿌릴 개수</label><input id="frRainN" type="number" min="1" value="10"></div>
         <div class="row2" style="margin-top:6px">
           <button class="btn ghost" id="frStarRain">✨ 지금 별 뿌리기</button>
           <button class="btn ghost" id="frStarClear">🧺 필드 별 비우기</button>
@@ -1581,7 +1581,7 @@
       <div class="adminBox">
         <h4 class="acc">🚶 캐릭터 이동 <span class="accArrow">▼</span></h4>
         <div class="accBody">
-        <div class="adminRow"><label>캐릭터 이동 속도</label><input id="frCharSpeed" type="number" min="40" max="200" value="78"></div>
+        <div class="adminRow"><label>캐릭터 이동 속도</label><input id="frCharSpeed" type="number" min="1" value="78"></div>
         <p class="tiny" style="text-align:left;line-height:1.5">필드에서 걷는 속도예요 (다실 포함).</p>
         </div>
       </div>
@@ -1590,8 +1590,8 @@
       <div class="adminBox">
         <h4 class="acc">💨 축지법 <span class="accArrow">▼</span></h4>
         <div class="accBody">
-        <div class="adminRow"><label>이동 속도 배율 (배)</label><input id="frGaleSpeed" type="number" min="1.1" max="5" step="0.1" value="1.8"></div>
-        <div class="adminRow"><label>지속 시간 (초)</label><input id="frGaleSec" type="number" min="1" max="30" value="5"></div>
+        <div class="adminRow"><label>이동 속도 배율 (배)</label><input id="frGaleSpeed" type="number" min="0.1" step="0.1" value="1.8"></div>
+        <div class="adminRow"><label>지속 시간 (초)</label><input id="frGaleSec" type="number" min="1" value="5"></div>
         <p class="tiny" style="text-align:left;line-height:1.5">축지법을 쓰면 이 시간(초) 동안 이 속도 배율로 빨라져요. (기본: 5초 · 1.8배)</p>
         </div>
       </div>
@@ -1599,7 +1599,7 @@
       <div class="adminBox">
         <h4 class="acc">🎵 필드 배경음악 <span class="accArrow">▼</span></h4>
         <div class="accBody">
-        <div class="adminRow"><label>필드 BGM 기본 볼륨 (%)</label><input id="frBgmVol" type="number" min="0" max="100" step="5" value="35"></div>
+        <div class="adminRow"><label>필드 BGM 기본 볼륨 (%)</label><input id="frBgmVol" type="number" min="0" step="5" value="35"></div>
         <input type="file" id="fieldBgmFile" accept="audio/*" hidden>
         <div class="row2" style="margin-top:6px">
           <button class="btn ghost" id="fieldBgmUp">🎵 필드 BGM 올리기</button>
@@ -1613,10 +1613,10 @@
       <div class="adminBox">
         <h4 class="acc">🎴 스킬부적 상품 <span class="accArrow">▼</span></h4>
         <div class="accBody">
-        <div class="adminRow"><label>⚡ 질풍 (순간이동)</label><input id="fsPriceTeleport" type="number" min="0" max="99" value="1"><span class="tiny" style="flex:0 0 auto">부적 1장</span><span class="swWrap"><input id="fsShowTeleport" type="checkbox" checked></span></div>
-        <div class="adminRow"><label>🏮 귀환</label><input id="fsPriceReturn" type="number" min="0" max="99" value="1"><span class="tiny" style="flex:0 0 auto">부적 1장</span><span class="swWrap"><input id="fsShowReturn" type="checkbox" checked></span></div>
-        <div class="adminRow"><label>👻 투명 (5초)</label><input id="fsPriceInvis" type="number" min="0" max="99" value="2"><span class="tiny" style="flex:0 0 auto">부적 1장</span><span class="swWrap"><input id="fsShowInvis" type="checkbox" checked></span></div>
-        <div class="adminRow"><label>💨 축지법</label><input id="fsPriceGale" type="number" min="0" max="99" value="2"><span class="tiny" style="flex:0 0 auto">부적 1장</span><span class="swWrap"><input id="fsShowGale" type="checkbox" checked></span></div>
+        <div class="adminRow"><label>⚡ 질풍 (순간이동)</label><input id="fsPriceTeleport" type="number" min="0" value="1"><span class="tiny" style="flex:0 0 auto">부적 1장</span><span class="swWrap"><input id="fsShowTeleport" type="checkbox" checked></span></div>
+        <div class="adminRow"><label>🏮 귀환</label><input id="fsPriceReturn" type="number" min="0" value="1"><span class="tiny" style="flex:0 0 auto">부적 1장</span><span class="swWrap"><input id="fsShowReturn" type="checkbox" checked></span></div>
+        <div class="adminRow"><label>👻 투명 (5초)</label><input id="fsPriceInvis" type="number" min="0" value="2"><span class="tiny" style="flex:0 0 auto">부적 1장</span><span class="swWrap"><input id="fsShowInvis" type="checkbox" checked></span></div>
+        <div class="adminRow"><label>💨 축지법</label><input id="fsPriceGale" type="number" min="0" value="2"><span class="tiny" style="flex:0 0 auto">부적 1장</span><span class="swWrap"><input id="fsShowGale" type="checkbox" checked></span></div>
         <p class="tiny" style="text-align:left;line-height:1.5">왼쪽 칸 = 스킬부적 1장 가격(별), 오른쪽 체크 = 상점·스킬 버튼 노출 · 스킬부적은 1장에 한 번 쓰는 것으로 고정이에요.</p>
         </div>
       </div>

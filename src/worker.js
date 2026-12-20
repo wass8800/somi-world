@@ -123,8 +123,9 @@ const OUT_DOOR = { x: 3280, y: 3180, w: 136, h: 140 };   /* 다실 입구 문 (m
 const SAFE_EDGE = 18;
 const OUT_SAFE = { cx: 3280, cy: 2928, r: 410, rx: 410, ry: 410 };
 function applySafeGeom(rx, ry) {
-  const X = Math.max(40, Math.round(Number(rx) || 410));
-  const Y = Math.max(40, Math.round(Number(ry) || 410));
+  /* v47 : 상한 해제 — 최소 1px 안전선만 둔다 */
+  const X = Math.max(1, Math.round(Number(rx) || 410));
+  const Y = Math.max(1, Math.round(Number(ry) || 410));
   OUT_SAFE.rx = X; OUT_SAFE.ry = Y; OUT_SAFE.r = Math.max(X, Y);
   OUT_SAFE.cx = 3280;
   OUT_SAFE.cy = Math.round(OUT_DOOR.y + OUT_DOOR.h + SAFE_EDGE - Y);
@@ -229,29 +230,29 @@ const FIELD_DEFAULT = {
 };
 /* 각 설정값의 허용 범위 [최소, 최대] */
 const FIELD_BOUNDS = {
-  monSpeed: [5, 120], monDetect: [80, 1600], monShow: [0, 1], monCount: [1, 24], monStar: [1, 10], monScale: [50, 200],
-  /* v33 : 정예 마릿수 상한 해제 — 하쿠가 정한 값 그대로 적용 (0 ~ 무제한) */
-  bossSpeed: [5, 120], bossDetect: [80, 1600], bossCount: [0, Infinity], bossStar: [1, Infinity], bossShow: [0, 1], bossScale: [50, 200],
-  monDetectRx: [80, 1600], monDetectRy: [80, 1600], monDetectOffX: [-600, 600], monDetectOffY: [-600, 600],
-  bossDetectRx: [80, 1600], bossDetectRy: [80, 1600], bossDetectOffX: [-600, 600], bossDetectOffY: [-600, 600],
-  trainMin: [1, 60], trainStar: [1, 20], charSpeed: [40, 200],
-  starMax: [1, 80], starCap: [1, 200], starRespawn: [3, 600], starOn: [0, 1],
-  /* v46 : 도깨비·초롱 귀신 보너스 별 뿌리기 ON/OFF · 초롱 주기·개수·유지 시간 */
-  eliteStarOn: [0, 1], eliteStarSec: [3, 120], eliteStarN: [1, 10], eliteStarLife: [3, 60],
-  lanternStarOn: [0, 1], lanternStarSec: [3, 120], lanternStarN: [1, 10], lanternStarLife: [3, 60],
-  roomView: [480, 1600], outView: [600, 2200], safeR: [120, 900], starGap: [0, 800],
-  safeRx: [40, 1200], safeRy: [40, 1200], safeYokaiBuffer: [0, 600],
-  bossChargeSec: [0.5, 10],
-  fieldBgmVol: [0, 100],
-  galeSec: [1, 30], detectRingOn: [0, 1],
-  entryMinStars: [0, 99], entryUnlimited: [0, 1], entryDailyMax: [1, 50], zeroRescue: [0, 1],
+  /* v47 : 상한 해제 — 하쿠가 입력한 수치는 최소 안전선(0/1/0.1)만 지키고 그대로 저장한다 (상한 999999 = 사실상 무제한) */
+  monSpeed: [1, 999999], monDetect: [1, 999999], monShow: [0, 1], monCount: [1, 999999], monStar: [1, 999999], monScale: [1, 999999],
+  bossSpeed: [1, 999999], bossDetect: [1, 999999], bossCount: [0, Infinity], bossStar: [1, Infinity], bossShow: [0, 1], bossScale: [1, 999999],
+  monDetectRx: [1, 999999], monDetectRy: [1, 999999], monDetectOffX: [-999999, 999999], monDetectOffY: [-999999, 999999],
+  bossDetectRx: [1, 999999], bossDetectRy: [1, 999999], bossDetectOffX: [-999999, 999999], bossDetectOffY: [-999999, 999999],
+  trainMin: [1, 999999], trainStar: [1, 999999], charSpeed: [1, 999999],
+  starMax: [1, 999999], starCap: [1, 999999], starRespawn: [1, 999999], starOn: [0, 1],
+  /* v46 : 도깨비·초롱 귀신 보너스 별 뿌리기 ON/OFF · 주기·개수·유지 시간 (v47 : 상한 해제) */
+  eliteStarOn: [0, 1], eliteStarSec: [1, 999999], eliteStarN: [1, 999999], eliteStarLife: [1, 999999],
+  lanternStarOn: [0, 1], lanternStarSec: [1, 999999], lanternStarN: [1, 999999], lanternStarLife: [1, 999999],
+  roomView: [1, 999999], outView: [1, 999999], safeR: [1, 999999], starGap: [0, 999999],
+  safeRx: [1, 999999], safeRy: [1, 999999], safeYokaiBuffer: [0, 999999],
+  bossChargeSec: [0.1, 999999],
+  fieldBgmVol: [0, 999999],
+  galeSec: [1, 999999], detectRingOn: [0, 1],
+  entryMinStars: [0, 999999], entryUnlimited: [0, 1], entryDailyMax: [1, 999999], zeroRescue: [0, 1],
   /* v44 : 🏮 붉은 초롱 귀신 */
-  lanternSpeed: [5, 120], lanternDetectRx: [80, 1600], lanternCount: [0, Infinity], lanternStar: [1, Infinity], lanternScale: [50, 200],
-  lanternRange: [60, 1200], lanternShotSpeed: [60, 900], lanternCoolSec: [0.3, 30],
-  dogRange: [60, 450], dogRingOn: [0, 1], dogWalkSec: [30, 600], dogCoolSec: [0, 1800]
+  lanternSpeed: [1, 999999], lanternDetectRx: [1, 999999], lanternCount: [0, Infinity], lanternStar: [1, Infinity], lanternScale: [1, 999999],
+  lanternRange: [1, 999999], lanternShotSpeed: [1, 999999], lanternCoolSec: [0.1, 999999],
+  dogRange: [1, 999999], dogRingOn: [0, 1], dogWalkSec: [1, 999999], dogCoolSec: [0, 999999]
 };
 /* v24 : 축지법 이동 속도 배율(소수점 1자리 · 1.1 ~ 5.0배) */
-const GALE_SPEED_MIN = 1.1, GALE_SPEED_MAX = 5;
+const GALE_SPEED_MIN = 0.1, GALE_SPEED_MAX = 999999;   /* v47 : 상한 해제 */
 /* v18 : 색 설정 키 (hex 검사) */
 const FIELD_COLORS = { monEdge: 1, monFill: 1, bossEdge: 1, bossFill: 1 };
 /* v20 : 소수점 1자리 설정값 (낙뢰 차오름 시간) */
@@ -888,8 +889,9 @@ export class AgitRoom {
     /* v46 : 초롱 귀신 보너스 별은 lanternStarN·lanternStarLife 값을 인자로 넘겨 받는다 */
     const lifeSec = lifeSecOpt === undefined ? R.eliteStarLife : lifeSecOpt;
     const nOpt = valOpt === undefined ? R.eliteStarN : valOpt;
-    const life = Math.max(3, Math.min(60, lifeSec || 15)) * 1000;
-    const val = Math.max(1, Math.min(10, nOpt || 3));
+    /* v47 : 보너스 별 개수·유지 시간 상한 해제 — 최소 1개·1초만 보장 */
+    const life = Math.max(1, Number(lifeSec) || 15) * 1000;
+    const val = Math.max(1, Math.floor(Number(nOpt) || 3));
     let x = 0, y = 0, ok = false;
     for (let k = 0; k < 40 && !ok; k++) {
       const a = Math.random() * Math.PI * 2, d = 46 + Math.random() * 84;
@@ -915,7 +917,7 @@ export class AgitRoom {
     const R = this.fieldRules();
     /* v46 : ⚡ 벼락 도깨비 보너스 별 뿌리기 ON/OFF — eliteStarOn 이 0이면 새 별을 만들지 않는다 */
     if (Number(R.eliteStarOn) !== 0) {
-      const sec = Math.max(3, Math.min(120, R.eliteStarSec || 20)) * 1000;
+      const sec = Math.max(1, Number(R.eliteStarSec) || 20) * 1000;
       for (const e of (this.elites || [])) {
         if (!(e.bonusAt > 0)) e.bonusAt = now + 1500;
         if (now < e.bonusAt) continue;
@@ -927,9 +929,10 @@ export class AgitRoom {
        lanternStarSec 초마다 몸 주변 빈 바닥에 val=lanternStarN · life=lanternStarLife 초짜리 별을 튀어내고,
        기존 bonusStars 배열·elite_bonus 브로드캐스트·줍기·소멸 게이지를 그대로 쓴다 */
     if (Number(R.lanternStarOn) !== 0) {
-      const lsec = Math.max(3, Math.min(120, R.lanternStarSec || 25)) * 1000;
-      const lval = Math.max(1, Math.min(10, Number(R.lanternStarN) || 2));
-      const llife = Math.max(3, Math.min(60, Number(R.lanternStarLife) || 15));
+      /* v47 : 초롱 보너스 별 주기·개수·유지 시간 상한 해제 */
+      const lsec = Math.max(1, Number(R.lanternStarSec) || 25) * 1000;
+      const lval = Math.max(1, Math.floor(Number(R.lanternStarN) || 2));
+      const llife = Math.max(1, Number(R.lanternStarLife) || 15);
       for (const l of (this.lanterns || [])) {
         if (!(l.bonusAt > 0)) l.bonusAt = now + 1500;
         if (now < l.bonusAt) continue;
@@ -2214,7 +2217,7 @@ export class AgitRoom {
     const one = (id, d) => {
       const o = sk[id] && typeof sk[id] === 'object' ? sk[id] : {};
       /* v24 : 필드스킬은 무조건 1회 사용으로 고정 (예전 count 값은 무시) */
-      return { price: num(o.price, d.price, 0, 99), count: 1, show: num(o.show, d.show === undefined ? 1 : d.show, 0, 1) };
+      return { price: num(o.price, d.price, 0, 999999), count: 1, show: num(o.show, d.show === undefined ? 1 : d.show, 0, 1) };
     };
     const col = (v, d) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : d);
     const out = { skills: {
@@ -2240,7 +2243,7 @@ export class AgitRoom {
     out.bossDetectRy = ellRy(out.bossDetectRx);
     /* v44 : 초롱 귀신 탐지 세로(0.6 비율) · 쿨타임(0.1초 단위) */
     out.lanternDetectRy = ellRy(out.lanternDetectRx);
-    out.lanternCoolSec = dec1(base.lanternCoolSec, D.lanternCoolSec, 0.3, 30);
+    out.lanternCoolSec = dec1(base.lanternCoolSec, D.lanternCoolSec, 0.1, 999999);
     out.dogRy = ellRy(out.dogRange);
     /* v22 : 달구가 짖을 몬스터 종류 — 레지스트리(MONSTER_KINDS) 순서 그대로 저장·전달 */
     out.dogBarkKinds = {};
@@ -2251,16 +2254,16 @@ export class AgitRoom {
       const n = Math.floor(Number(Array.isArray(v) ? v[i] : NaN));
       return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : dv;
     });
-    out.dogLvCost = arrN(base.dogLvCost, D.dogLvCost, 1, 99);
-    out.dogLvSpeed = arrN(base.dogLvSpeed, D.dogLvSpeed, 40, 400);
-    out.dogLvRange = arrN(base.dogLvRange, D.dogLvRange, 40, 450);
+    out.dogLvCost = arrN(base.dogLvCost, D.dogLvCost, 1, 999999);
+    out.dogLvSpeed = arrN(base.dogLvSpeed, D.dogLvSpeed, 1, 999999);
+    out.dogLvRange = arrN(base.dogLvRange, D.dogLvRange, 1, 999999);
     out.dogLvMax = out.dogLvSpeed.length;
     /* v25 : 종류별 탐지 테두리 표시 — 기본 ON, 레지스트리 순서대로 저장·전달 */
     out.detectRingKinds = {};
     const rkSrc = (base.detectRingKinds && typeof base.detectRingKinds === 'object') ? base.detectRingKinds : {};
     for (const k of MONSTER_KINDS) out.detectRingKinds[k.id] = num(rkSrc[k.id], (D.detectRingKinds && D.detectRingKinds[k.id]) === undefined ? 1 : D.detectRingKinds[k.id], 0, 1);
     /* v20 : 낙뢰 차오름 시간은 소수점 1자리까지 (0.5 ~ 10.0초) */
-    out.bossChargeSec = dec1(base.bossChargeSec, D.bossChargeSec, 0.5, 10);
+    out.bossChargeSec = dec1(base.bossChargeSec, D.bossChargeSec, 0.1, 999999);
     /* v24 : 축지법 속도 배율은 소수점 1자리까지 (1.1 ~ 5.0배) */
     out.galeSpeed = dec1(base.galeSpeed, D.galeSpeed, GALE_SPEED_MIN, GALE_SPEED_MAX);
     /* 판정·요괴 진입·별 생성이 모두 이 타원을 본다 */
@@ -2287,12 +2290,12 @@ export class AgitRoom {
       const o = sk[id] && typeof sk[id] === 'object' ? sk[id] : {};
       const d = R.skills[id] || { price: 0, count: 1, show: 1 };
       /* v24 : 필드스킬은 무조건 1회 사용으로 고정 */
-      return { price: num(o.price, d.price, 0, 99), count: 1, show: num(o.show, d.show === undefined ? 1 : d.show, 0, 1) };
+      return { price: num(o.price, d.price, 0, 999999), count: 1, show: num(o.show, d.show === undefined ? 1 : d.show, 0, 1) };
     };
     next.skills = { teleport: one('teleport'), return: one('return'), invis: one('invis'), gale: one('gale') };
     const col = (v, d) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : d);
     for (const k of Object.keys(FIELD_COLORS)) next[k] = col(src[k], R[k]);
-    next.bossChargeSec = dec1(src.bossChargeSec, R.bossChargeSec, 0.5, 10);
+    next.bossChargeSec = dec1(src.bossChargeSec, R.bossChargeSec, 0.1, 999999);
     next.galeSpeed = dec1(src.galeSpeed, R.galeSpeed, GALE_SPEED_MIN, GALE_SPEED_MAX);
     /* v22 : 세로는 저장하지 않는다 — 가로에서 0.6 으로 다시 계산해 넣는다 */
     next.safeRy = ellRy(next.safeRx);
@@ -2300,7 +2303,7 @@ export class AgitRoom {
     next.bossDetectRy = ellRy(next.bossDetectRx);
     /* v44 : 초롱 귀신 탐지 세로(0.6 비율) · 쿨타임(0.1초 단위) */
     next.lanternDetectRy = ellRy(next.lanternDetectRx);
-    next.lanternCoolSec = dec1(src.lanternCoolSec, R.lanternCoolSec, 0.3, 30);
+    next.lanternCoolSec = dec1(src.lanternCoolSec, R.lanternCoolSec, 0.1, 999999);
     next.dogRy = ellRy(next.dogRange);
     /* v26 : 달구 레벨 수치 — 배열이면 그대로, 아니면 지금 값을 유지한다 */
     const arrKeep = (v, cur, d, lo, hi) => d.map((dv, i) => {
@@ -2309,9 +2312,9 @@ export class AgitRoom {
       const c = Math.floor(Number(Array.isArray(cur) ? cur[i] : NaN));
       return Number.isFinite(c) ? c : dv;
     });
-    next.dogLvCost = arrKeep(src.dogLvCost, R.dogLvCost, FIELD_DEFAULT.dogLvCost, 1, 99);
-    next.dogLvSpeed = arrKeep(src.dogLvSpeed, R.dogLvSpeed, FIELD_DEFAULT.dogLvSpeed, 40, 400);
-    next.dogLvRange = arrKeep(src.dogLvRange, R.dogLvRange, FIELD_DEFAULT.dogLvRange, 40, 450);
+    next.dogLvCost = arrKeep(src.dogLvCost, R.dogLvCost, FIELD_DEFAULT.dogLvCost, 1, 999999);
+    next.dogLvSpeed = arrKeep(src.dogLvSpeed, R.dogLvSpeed, FIELD_DEFAULT.dogLvSpeed, 1, 999999);
+    next.dogLvRange = arrKeep(src.dogLvRange, R.dogLvRange, FIELD_DEFAULT.dogLvRange, 1, 999999);
     next.dogBarkKinds = {};
     const barkSrc = (src.dogBarkKinds && typeof src.dogBarkKinds === 'object') ? src.dogBarkKinds : null;
     for (const k of MONSTER_KINDS) {
@@ -2832,8 +2835,8 @@ export class AgitRoom {
           if (y.kind === 'lantern') continue;   /* v44 : 초롱 귀신은 tickLanterns 에서 같은 chaseCount 를 보고 추격한다 */
           if (y.fleeUntil && now < y.fleeUntil) continue;
           const elite = y.kind === 'boss' || y.kind === 'elite';
-          const rx = Math.max(8, (elite ? R.bossDetectRx : R.monDetectRx) || (elite ? R.bossDetect : R.monDetect));
-          const ry = Math.max(8, (elite ? R.bossDetectRy : R.monDetectRy) || (elite ? R.bossDetect : R.monDetect));
+          const rx = Math.max(1, (elite ? R.bossDetectRx : R.monDetectRx) || (elite ? R.bossDetect : R.monDetect));
+          const ry = Math.max(1, (elite ? R.bossDetectRy : R.monDetectRy) || (elite ? R.bossDetect : R.monDetect));
           const ex = y.x + (elite ? (R.bossDetectOffX || 0) : (R.monDetectOffX || 0));
           const ey = y.y + (elite ? (R.bossDetectOffY || 0) : (R.monDetectOffY || 0));
           const hx = h.x - ex, hy = h.y - ey;
@@ -2878,8 +2881,8 @@ export class AgitRoom {
         continue;
       }
       /* v20 : 탐지 범위 = 가로 × 세로 타원 (중심 오프셋 적용) — 클라이언트가 그리는 타원과 같은 공식 */
-      const rx = Math.max(8, (elite ? R.bossDetectRx : R.monDetectRx) || (elite ? R.bossDetect : R.monDetect));
-      const ry = Math.max(8, (elite ? R.bossDetectRy : R.monDetectRy) || (elite ? R.bossDetect : R.monDetect));
+      const rx = Math.max(1, (elite ? R.bossDetectRx : R.monDetectRx) || (elite ? R.bossDetect : R.monDetect));
+      const ry = Math.max(1, (elite ? R.bossDetectRy : R.monDetectRy) || (elite ? R.bossDetect : R.monDetect));
       const ex = y.x + (elite ? (R.bossDetectOffX || 0) : (R.monDetectOffX || 0));
       const ey = y.y + (elite ? (R.bossDetectOffY || 0) : (R.monDetectOffY || 0));
       const target = chaseAssign.get(y) || null;
@@ -2945,7 +2948,7 @@ export class AgitRoom {
         if (target) {
           y.target = target.nick;
           /* v20 : 하쿠가 정한 '낙뢰 시간(초)' 동안 정확히 0% → 100% 로 차오른다 */
-          y.charge = Math.min(1, (y.charge || 0) + dt / Math.max(0.5, R.bossChargeSec || 2));
+          y.charge = Math.min(1, (y.charge || 0) + dt / Math.max(0.1, R.bossChargeSec || 2));
           if (y.charge >= 1) {
             y.charge = 0;
             y.strikeAt = now;
@@ -3024,12 +3027,13 @@ export class AgitRoom {
     }
     const sleepSet = this._sleepSet || new Set();
     const prey = (visible || humans || []).filter((h) => !hakuSet.has(h.nick) && !sleepSet.has(h.nick) && !this.inFieldSafe(h.x, h.y, 0));
-    const rx = Math.max(8, Number(R.lanternDetectRx) || 440);
-    const ry = Math.max(8, Number(R.lanternDetectRy) || ellRy(rx));
-    const range = Math.max(20, Number(R.lanternRange) || 260);
-    const spd = Math.max(5, Number(R.lanternSpeed) || 26);
-    const cool = Math.max(300, (Number(R.lanternCoolSec) || 2) * 1000);
-    const shotSpeed = Math.max(30, Number(R.lanternShotSpeed) || 240);
+    /* v47 : 하쿠 설정값을 그대로 쓴다 — 최소 안전선(1px·0.1초)만 둔다 */
+    const rx = Math.max(1, Number(R.lanternDetectRx) || 440);
+    const ry = Math.max(1, Number(R.lanternDetectRy) || ellRy(rx));
+    const range = Math.max(1, Number(R.lanternRange) || 260);
+    const spd = Math.max(1, Number(R.lanternSpeed) || 26);
+    const cool = Math.max(100, (Number(R.lanternCoolSec) || 2) * 1000);
+    const shotSpeed = Math.max(1, Number(R.lanternShotSpeed) || 240);
     const dmgN = Math.max(1, Math.floor(Number(R.lanternStar) || 1));
     /* v45 : 통합 추격 상한 맵(인자 없이 부를 때는 이번 호출 안에서만 공유) · 구역 이탈 리시 거리 */
     const countMap = (chaseCount instanceof Map) ? chaseCount : new Map();
@@ -3302,18 +3306,18 @@ export class AgitRoom {
   dogLvRangeOf(nick) {
     const cfg = this.dogLvCfg();
     const lv = this.dogLevelOf(nick);
-    return Math.max(40, Math.min(450, Number(cfg.range[lv - 1]) || Number(this.fieldRules().dogRange) || 140));
+    return Math.max(1, Number(cfg.range[lv - 1]) || Number(this.fieldRules().dogRange) || 140);
   }
   dogLvSpeedOf(nick) {
     const cfg = this.dogLvCfg();
     const lv = this.dogLevelOf(nick);
-    return Math.max(60, Math.min(400, Number(cfg.speed[lv - 1]) || 175));
+    return Math.max(1, Number(cfg.speed[lv - 1]) || 175);
   }
   dogLeashMax(nick) {
     /* v26 : 주인 레벨의 범위를 우선 (레벨이 없으면 하쿠가 정한 기본 dogRange) */
     if (nick) return this.dogLvRangeOf(nick);
     const v = Number(this.fieldRules().dogRange);
-    return Math.max(60, Math.min(450, Number.isFinite(v) && v > 0 ? v : 140));
+    return Math.max(1, Number.isFinite(v) && v > 0 ? v : 140);
   }
   /* v22 : 달구가 짖을 수 있는 몬스터인가 — MONSTER_KINDS 레지스트리 + dogBarkKinds 설정.
      레지스트리에 새 몬스터가 추가되면 여기와 UI 체크박스가 함께 따라온다. */
@@ -3407,7 +3411,7 @@ export class AgitRoom {
       tx: Math.round(y.tx * 10) / 10, ty: Math.round(y.ty * 10) / 10,
       d: y.dir, w: y.walking ? 1 : 0, chase: y.chase ? 1 : 0, at: Math.max(0, y.alert || 0), step: y.step,
       ch: Math.round((y.charge || 0) * 100) / 100,
-      chv: Math.round(100 / Math.max(0.5, R.bossChargeSec || 2)) / 100,   /* v20 : 초당 차오름 */
+      chv: Math.round(100 / Math.max(0.1, R.bossChargeSec || 2)) / 100,   /* v20 : 초당 차오름 */
       tg: y.target || '',
       f: y.fleeUntil && y.fleeUntil > Date.now() ? Math.round(y.fleeUntil - Date.now()) : 0
     });
@@ -4122,7 +4126,8 @@ export class AgitRoom {
       if (bonusSeq) {
         const b = (this.bonusList() || []).find((x) => x.seq === bonusSeq);
         if (!b) return;
-        want = Math.max(1, Math.min(10, Number(b.val) || 3));
+        /* v47 : 보너스 별 개수 상한 해제 */
+        want = Math.max(1, Math.floor(Number(b.val) || 3));
       } else {
         const id = Number(raw) || 0;
         st = sql.exec("SELECT id, src FROM stars WHERE id = ? AND taken = 0 AND taken_ts = 0 AND COALESCE(src,'') IN ('out','gold')", id).toArray()[0];
@@ -4177,6 +4182,10 @@ export class AgitRoom {
       if (role !== "haku") return this.send(ws, { t: "err", code: "protect" });
       const rules = this.fieldRulesSet(m.rules || {});
       this.broadcast({ t: "field_rules", rules });
+      /* v47 : 필드 설정을 저장하면 별 상한(starMax)이 늘어난 만큼 필드 별을 즉시 채우고
+         접속 중인 모든 필드 화면에 바로 알린다. field_rules_saved 의 stats 도 갱신된 뒤 값을 보낸다 */
+      this.ensureOutStars();
+      this.outBroadcast({ t: "out_stars", list: this.outList() });
       this.send(ws, { t: "field_rules_saved", rules, stats: this.fieldStats() });
       /* v19 : 새 설정으로 몬스터를 다시 배치하고, 접속 중인 모든 필드 화면에 즉시 밀어 준다
          (탐지 범위·표시를 바꾸면 새로고침 없이 점선 원 크기가 바로 따라온다) */
@@ -4187,7 +4196,8 @@ export class AgitRoom {
     /* ── v18 : 하쿠 필드 별 관리 (지금 뿌리기 · 모두 비우기) ── */
     if (m.t === "field_star_rain") {
       if (role !== "haku") return this.send(ws, { t: "err", code: "protect" });
-      const n = Math.max(1, Math.min(80, Math.floor(Number(m.n) || 10)));
+      /* v47 : 뿌릴 개수 상한 해제 — 최소 1개만 보장 */
+      const n = Math.max(1, Math.floor(Number(m.n) || 10));
       let made = 0;
       for (let i = 0; i < n; i++) if (this.outSpawn(false)) made++;
       const list = this.outList();
@@ -4253,7 +4263,7 @@ export class AgitRoom {
         have[id]--; this.fieldSkillsSet(nick, have);
         if (!this.gale) this.gale = {};
         const gr = this.fieldRules();
-        const sec = Math.max(1, Math.min(30, Math.floor(Number(gr.galeSec) || 5)));
+        const sec = Math.max(1, Math.floor(Number(gr.galeSec) || 5));
         this.gale[nick] = Date.now() + sec * 1000;
         this.send(ws, { t: "field_use_ok", id, until: this.gale[nick], galeSec: sec, galeSpeed: Number(gr.galeSpeed) || 1.8, list: have });
         return;
@@ -4297,7 +4307,7 @@ export class AgitRoom {
       const lv = this.dogLevelOf(nick);
       if (lv >= 10) return this.send(ws, { t: "err", code: "dog_max" });
       const cfg = this.dogLvCfg();
-      const need = Math.max(1, Math.min(99, Number(cfg.cost[lv - 1]) || 3));
+      const need = Math.max(1, Math.floor(Number(cfg.cost[lv - 1]) || 3));
       const stars = Number(row.stars) || 0;
       /* v42 : 하쿠(관리자)는 별이 0개여도 무료로 레벨업한다 (별 부족 체크·차감 생략) */
       const freeLv = role === "haku" || role === "admin";
@@ -4336,7 +4346,7 @@ export class AgitRoom {
             this.send(ws, { t: "dog_state", id, walk: 0, cool: Math.ceil(leftMs / 1000) });
             return;
           }
-          st.follow = { nick, until: Date.now() + (Math.max(30, Math.min(600, Number(this.fieldRules().dogWalkSec) || 120))) * 1000, leash: 1 };
+          st.follow = { nick, until: Date.now() + (Math.max(1, Number(this.fieldRules().dogWalkSec) || 120)) * 1000, leash: 1 };
           this.botLive.set(id, st);
           this.sendBot(id, { t: "bot_say", id, txt: "멍멍! (목줄을 물고 따라갈게!)" });
           this.outBroadcastDog(id, { t: "dog_state", id, walk: 1, walkUntil: st.follow.until, nick });

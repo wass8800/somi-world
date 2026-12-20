@@ -553,8 +553,9 @@ const SAFE_CX = 3280;                 /* 다실 입구 문 앞 (예전 결계 �
 /* v22 : 필드 테마 구역 — build.py 가 src/field-themes.json 을 그대로 넣는다 (worker.js 의 충돌 목록과 100% 같은 값) */
 const THEMES = __THEME_JSON__;
 function safeGeom(rx, ry, doorBottom) {
-  const X = Math.max(40, Math.round(Number(rx) || 410));
-  const Y = Math.max(40, Math.round(Number(ry) || 410));
+  /* v47 : 안전지대 최소선을 1px 로 완화 (상한 해제와 같은 안전선) */
+  const X = Math.max(1, Math.round(Number(rx) || 410));
+  const Y = Math.max(1, Math.round(Number(ry) || 410));
   const bottom = (Number.isFinite(Number(doorBottom)) ? Number(doorBottom) : 3180 + 140) + SAFE_EDGE;
   return { cx: SAFE_CX, cy: Math.round(bottom - Y), rx: X, ry: Y, r: Math.max(X, Y) };
 }
