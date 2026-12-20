@@ -541,31 +541,31 @@ function buildMap(W, H, FLOOR_Y) {
 }
 
 /* ══════════════════════════════════════════════════════════════
-   바깥 : 밤의 온천 거리 + 붉은 다리 (다실의 4배 넓이, 4640×2520)
-   위쪽은 상점가, 가운데는 강과 붉은 다리, 아래쪽은 노점 거리.
+   바깥 : 밤의 온천 거리 (v42 : 6560×3560 — 4640×2520 의 2배 넓이)
+   위쪽은 상점가, 가운데는 흙·자갈 광장, 아래쪽은 노점 거리.
    다실 입구 앞은 큰 원형 안전 구역(결계)이다 — 안에는 장애물이 없다.
    ══════════════════════════════════════════════════════════════ */
 /* v19 : 안전지대 — 가로 반지름(rx) × 세로 반지름(ry) 타원.
    다실 입구 문턱(문 아래 끝 + 여백)을 타원의 '아래 끝'으로 고정해,
    크기를 키워도 문에서 떨어지지 않고 위·양옆으로만 넓어진다. */
 const SAFE_EDGE = 18;                 /* 문턱 바깥으로 조금 더 (문 앞을 감싼다) */
-const SAFE_CX = 2320;                 /* 다실 입구 문 앞 (예전 결계 중심과 같은 자리) */
+const SAFE_CX = 3280;                 /* 다실 입구 문 앞 (예전 결계 중심과 같은 자리) */
 /* v22 : 필드 테마 구역 — build.py 가 src/field-themes.json 을 그대로 넣는다 (worker.js 의 충돌 목록과 100% 같은 값) */
 const THEMES = __THEME_JSON__;
 function safeGeom(rx, ry, doorBottom) {
   const X = Math.max(40, Math.round(Number(rx) || 410));
   const Y = Math.max(40, Math.round(Number(ry) || 410));
-  const bottom = (Number.isFinite(Number(doorBottom)) ? Number(doorBottom) : 2210 + 140) + SAFE_EDGE;
+  const bottom = (Number.isFinite(Number(doorBottom)) ? Number(doorBottom) : 3180 + 140) + SAFE_EDGE;
   return { cx: SAFE_CX, cy: Math.round(bottom - Y), rx: X, ry: Y, r: Math.max(X, Y) };
 }
 const OUT2 = {
-  W: 4640, H: 2520,
-  SKY: 900,                       /* 밤하늘·상점가 높이 */
-  RIVER: { y0: 900, y1: 1520 },
-  BRIDGE: { x0: 1980, x1: 2940 },
-  DOOR: { x: 2320, y: 2210, w: 136, h: 140 },
+  W: 6560, H: 3560,
+  SKY: 1272,                      /* 밤하늘·상점가 높이 */
+  RIVER: { y0: 1272, y1: 2150 },
+  BRIDGE: { x0: 2800, x1: 4160 },
+  DOOR: { x: 3280, y: 3180, w: 136, h: 140 },
   SAFE: safeGeom(410, 410),       /* 안전 구역 (가로×세로 타원 · 문턱에 붙어 있음) */
-  BOSS: { x: 3560, y: 1800 }              /* 중간 보스 자리 (동쪽 광장) */
+  BOSS: { x: 5030, y: 2540 }              /* 중간 보스 자리 (동쪽 광장) */
 };
 function buildOutside(W, H, FLOOR_Y) {
   const cv = mk(W, H);
@@ -611,9 +611,11 @@ function buildOutside(W, H, FLOOR_Y) {
     { x: 70, w: 520, h: 420, c: '#3a2a24', sign: '溫' },
     { x: 640, w: 460, h: 360, c: '#33262a', sign: '湯' },
     { x: 1140, w: 480, h: 400, c: '#302630', sign: '宿' },
-    { x: 3020, w: 470, h: 380, c: '#362a26', sign: '茶' },
-    { x: 3540, w: 440, h: 350, c: '#2c2228', sign: '酒' },
-    { x: 4030, w: 520, h: 410, c: '#342630', sign: '湯' }
+    { x: 1660, w: 360, h: 350, c: '#342a26', sign: '茶' },
+    { x: 4550, w: 440, h: 380, c: '#362a26', sign: '酒' },
+    { x: 5040, w: 440, h: 360, c: '#2c2228', sign: '湯' },
+    { x: 5530, w: 460, h: 400, c: '#302630', sign: '宿' },
+    { x: 6040, w: 430, h: 380, c: '#342630', sign: '茶' }
   ];
   shops.forEach((s) => {
     const y = SKYH - s.h;
@@ -674,15 +676,16 @@ function buildOutside(W, H, FLOOR_Y) {
 
   /* ── 다리 건너 큰 목욕탕 (油屋) ── */
   (function bathhouse() {
-    const x0 = 1240, x1 = 3000, base = SKYH - 24;
-    R(x0, 440, x1 - x0, base - 440, '#3a2028');
-    R(x0, 440, x1 - x0, 12, '#5a3438');
-    R(x0 + 24, 468, x1 - x0 - 48, base - 496, '#2a1620');
+    const x0 = 2060, x1 = 4500, base = SKYH - 24;
+    const oy = SKYH - 900;               /* v42 : 하늘 높이가 커진 만큼 건물 높이를 그대로 내린다 */
+    R(x0, 440 + oy, x1 - x0, base - (440 + oy), '#3a2028');
+    R(x0, 440 + oy, x1 - x0, 12, '#5a3438');
+    R(x0 + 24, 468 + oy, x1 - x0 - 48, base - (496 + oy), '#2a1620');
     /* 창문 불빛 (4줄) */
     for (let r = 0; r < 4; r++) {
-      for (let c = 0; c < 18; c++) {
-        const wx = x0 + 92 + c * 88, wy = 500 + r * 78;
-        R(wx, wy, 50, 38, (r === 1 && c === 9) ? 'rgba(255,246,206,.95)' : 'rgba(255,196,110,.86)');
+      for (let c = 0; c < 26; c++) {
+        const wx = x0 + 92 + c * 88, wy = 500 + oy + r * 78;
+        R(wx, wy, 50, 38, (r === 1 && c === 13) ? 'rgba(255,246,206,.95)' : 'rgba(255,196,110,.86)');
         R(wx, wy, 50, 3, 'rgba(255,238,180,.9)');
         R(wx + 24, wy, 2, 38, 'rgba(110,50,20,.32)');
         R(wx, wy + 18, 50, 1, 'rgba(110,50,20,.26)');
@@ -709,13 +712,13 @@ function buildOutside(W, H, FLOOR_Y) {
       g.fillStyle = edge;
       g.fillRect(cx - half, y - 4, half * 2, 6);
     }
-    roof((x0 + x1) / 2, 446, (x1 - x0) / 2 + 24, 68, '#22161c', '#4a3038');
-    roof((x0 + x1) / 2, 352, (x1 - x0) / 2 - 140, 60, '#22161c', '#4a3038');
-    roof((x0 + x1) / 2, 262, (x1 - x0) / 2 - 380, 56, '#22161c', '#4a3038');
-    R((x0 + x1) / 2 - 6, 148, 12, 60, '#6a4a30');
-    ell((x0 + x1) / 2, 140, 16, 16, '#c9a04a');
+    roof((x0 + x1) / 2, 446 + oy, (x1 - x0) / 2 + 24, 68, '#22161c', '#4a3038');
+    roof((x0 + x1) / 2, 352 + oy, (x1 - x0) / 2 - 140, 60, '#22161c', '#4a3038');
+    roof((x0 + x1) / 2, 262 + oy, (x1 - x0) / 2 - 380, 56, '#22161c', '#4a3038');
+    R((x0 + x1) / 2 - 6, 148 + oy, 12, 60, '#6a4a30');
+    ell((x0 + x1) / 2, 140 + oy, 16, 16, '#c9a04a');
     /* 큰 간판 油屋 */
-    const sx2 = (x0 + x1) / 2 + 430, sy2 = 640;
+    const sx2 = (x0 + x1) / 2 + 430, sy2 = 640 + oy;
     R(sx2 - 52, sy2 - 104, 104, 208, '#7a2418');
     R(sx2 - 44, sy2 - 96, 88, 192, '#f0dcae');
     g.fillStyle = '#5a1a12';
@@ -727,12 +730,12 @@ function buildOutside(W, H, FLOOR_Y) {
     g.textBaseline = 'alphabetic';
     g.textAlign = 'left';
     /* 입구 */
-    R((x0 + x1) / 2 - 180, 700, 360, 200, '#1c1216');
-    R((x0 + x1) / 2 - 156, 724, 312, 172, 'rgba(255,206,130,.55)');
-    R((x0 + x1) / 2 - 156, 724, 312, 6, '#c9a86a');
-    for (let x = (x0 + x1) / 2 - 120; x < (x0 + x1) / 2 + 120; x += 16) R(x, 732, 4, 160, 'rgba(120,60,24,.30)');
+    R((x0 + x1) / 2 - 180, 700 + oy, 360, 200, '#1c1216');
+    R((x0 + x1) / 2 - 156, 724 + oy, 312, 172, 'rgba(255,206,130,.55)');
+    R((x0 + x1) / 2 - 156, 724 + oy, 312, 6, '#c9a86a');
+    for (let x = (x0 + x1) / 2 - 120; x < (x0 + x1) / 2 + 120; x += 16) R(x, 732 + oy, 4, 160, 'rgba(120,60,24,.30)');
     [[-196, 740], [196, 740]].forEach(([dx, dy]) => {
-      const lx = (x0 + x1) / 2 + dx, ly = dy;
+      const lx = (x0 + x1) / 2 + dx, ly = dy + oy;
       const halo = g.createRadialGradient(lx, ly, 3, lx, ly, 130);
       halo.addColorStop(0, 'rgba(255,180,100,.38)');
       halo.addColorStop(1, 'rgba(255,150,70,0)');
@@ -744,7 +747,7 @@ function buildOutside(W, H, FLOOR_Y) {
       R(lx - 20, ly + 24, 40, 4, '#7a2a18');
       lanterns.push({ x: lx, y: ly, r: 22 });
     });
-    solids.push({ x: x0, y: 420, w: x1 - x0, h: 480 });
+    solids.push({ x: x0, y: 420 + oy, w: x1 - x0, h: 480 });
   })();
 
   /* ── v24(12) : 상단 강·붉은 다리 제거 → 몬스터 출현 구역(흙·자갈 광장) ── */
@@ -816,7 +819,7 @@ function buildOutside(W, H, FLOOR_Y) {
   }
   /* 노점 · 입간판 */
   (function stalls() {
-    const spots = [[440, 1980], [1420, 2070], [3120, 1720], [2000, 2340], [3080, 2410], [900, 2400]];
+    const spots = [[620, 2795], [2005, 2925], [4408, 2430], [2827, 3306], [4352, 3405], [1272, 3390], [5480, 3410], [1900, 2450]];
     spots.forEach(([sx, sy], i) => {
       R(sx - 104, sy - 152, 208, 16, '#5a3a24');
       R(sx - 92, sy - 136, 8, 120, '#4a2c18');
@@ -844,7 +847,7 @@ function buildOutside(W, H, FLOOR_Y) {
   }
   /* ── 다리 앞 거리 : 초롱 줄 · 입간판 · 돌초롱 ── */
   (function street() {
-    for (let bx = 120; bx < W - 80; bx += 840) {
+    for (let bx = 120; bx < W - 80; bx += 1180) {
       R(bx, RIVER.y1 + 116, 720, 4, '#241810');
       for (let k = 0; k < 9; k++) {
         const lx = bx + 60 + k * 152, ly = RIVER.y1 + 148;
@@ -859,7 +862,7 @@ function buildOutside(W, H, FLOOR_Y) {
         lanterns.push({ x: lx, y: ly, r: 12 });
       }
     }
-    [[1700, 1800], [3000, 1800], [1620, 2340], [3080, 2340], [1180, 1800], [3460, 2280]].forEach(([sx, sy]) => {
+    [[2400, 2543], [4240, 2543], [2290, 3306], [4352, 3306], [1668, 2543], [4892, 3220], [860, 2640], [5730, 2680]].forEach(([sx, sy]) => {
       ell(sx, sy + 4, 32, 10, 'rgba(8,8,10,.34)');
       R(sx - 6, sy - 68, 12, 68, '#6a6660');
       R(sx - 22, sy - 92, 44, 26, '#7a766e');
@@ -875,7 +878,7 @@ function buildOutside(W, H, FLOOR_Y) {
       solids.push({ x: sx - 24, y: sy - 116, w: 48, h: 52 });
     });
     /* 거리 이름 입간판 */
-    const gx = 1520, gy = 1940;
+    const gx = 2150, gy = 2741;
     ell(gx, gy + 4, 44, 12, 'rgba(8,8,10,.34)');
     R(gx - 8, gy - 112, 16, 116, '#4a2c18');
     R(gx - 92, gy - 184, 184, 80, '#2a160c');
@@ -960,7 +963,8 @@ function buildOutside(W, H, FLOOR_Y) {
 
     /* ── 2) v24(12) : 동쪽 광장 — 옛 연못·나무다리 자리를 일반 땅으로 ── */
     (function eastPlaza() {
-      const ex0 = 3340, ex1 = 4420, ey0 = 1690, ey1 = 2090;
+      const ez = zoneOf('east') || { x0: 4720, x1: 6250, y0: 2390, y1: 2940 };
+      const ex0 = ez.x0, ex1 = ez.x1, ey0 = ez.y0, ey1 = ez.y1;
       const eg = g.createLinearGradient(ex0, ey0, ex0, ey1);
       eg.addColorStop(0, 'rgba(84,80,66,.34)');
       eg.addColorStop(0.5, 'rgba(94,88,70,.30)');
@@ -1051,17 +1055,19 @@ function buildOutside(W, H, FLOOR_Y) {
         ell(x + w * 0.4, y + h * 0.35, w / 4, h / 4, '#8a877e');
         R(x + w * 0.25, y + h * 0.2, w * 0.3, 3, 'rgba(230,226,214,.35)');
       } else if (s.t === 'bigrock' || s.t === 'medrock') {
-        /* v26(10) : 눈에 확 띄는 큰 바위 · 중간 바위 — 이 모양 그대로가 이동 불가 구역이다 */
+        /* v26(10) : 눈에 확 띄는 큰 바위 · 중간 바위 — 이 모양 그대로가 이동 불가 구역이다
+           v42 : 어두운 밤 바닥에서도 한눈에 장애물로 보이게 밝은 돌빛 + 진한 외곽선 + 밝은 윗면 하이라이트 */
         const big = s.t === 'bigrock';
         const cx = x + w / 2, by = y + h;
         const bw = w / 2, bh = h * 0.62;
         /* 바닥 그림자 */
-        ell(cx, by - 2, bw + (big ? 10 : 6), big ? 12 : 8, 'rgba(6,8,10,.46)');
+        ell(cx, by - 2, bw + (big ? 12 : 8), big ? 14 : 10, 'rgba(4,6,10,.55)');
         /* 몸통 : 아래는 넓고 위는 좁은 둥근 바위 */
         const gr = g.createLinearGradient(0, y, 0, by);
-        gr.addColorStop(0, big ? '#7f8590' : '#8b8f98');
-        gr.addColorStop(0.55, big ? '#606672' : '#767b85');
-        gr.addColorStop(1, big ? '#3c414b' : '#565b64');
+        gr.addColorStop(0, big ? '#eef1f7' : '#f3f5fa');
+        gr.addColorStop(0.42, big ? '#c6cddb' : '#d0d6e2');
+        gr.addColorStop(0.78, big ? '#9ba4b6' : '#a8b1c2');
+        gr.addColorStop(1, big ? '#6b7486' : '#7b8496');
         g.fillStyle = gr;
         g.beginPath();
         g.moveTo(cx - bw, by - bh * 0.15);
@@ -1069,13 +1075,28 @@ function buildOutside(W, H, FLOOR_Y) {
         g.quadraticCurveTo(cx, by - bh * 1.3, cx + bw * 0.42, by - bh * 1.08);
         g.quadraticCurveTo(cx + bw * 1.02, by - bh * 0.9, cx + bw, by - bh * 0.15);
         g.quadraticCurveTo(cx, by + bh * 0.12, cx - bw, by - bh * 0.15);
-        g.closePath(); g.fill();
-        /* 윗면 밝은 결 · 이끼 */
-        ell(cx - bw * 0.18, by - bh * 1.02, bw * 0.46, bh * 0.30, big ? 'rgba(196,202,214,.34)' : 'rgba(206,210,220,.30)');
-        ell(cx + bw * 0.30, by - bh * 0.72, bw * 0.26, bh * 0.22, 'rgba(140,170,120,.22)');
+        g.closePath();
+        g.fill();
+        /* 진한 외곽선 (rim) — 밝은 바위 몸통을 배경과 또렷하게 분리 */
+        g.save();
+        g.lineJoin = 'round';
+        g.strokeStyle = '#0a0e16';
+        g.lineWidth = big ? 5.5 : 4.5;
+        g.stroke();
+        g.strokeStyle = 'rgba(255,250,235,.5)';
+        g.lineWidth = 1.4;
+        g.stroke();
+        g.restore();
+        /* 윗면 밝은 결 · 하이라이트 */
+        ell(cx - bw * 0.2, by - bh * 1.0, bw * 0.48, bh * 0.30, 'rgba(255,253,236,.72)');
+        ell(cx - bw * 0.34, by - bh * 1.08, bw * 0.2, bh * 0.11, 'rgba(255,255,255,.9)');
+        /* 이끼 */
+        ell(cx + bw * 0.32, by - bh * 0.72, bw * 0.27, bh * 0.22, 'rgba(156,200,132,.58)');
         /* 갈라진 금 */
-        g.strokeStyle = 'rgba(24,28,34,.42)';
-        g.lineWidth = big ? 2.4 : 1.6;
+        g.save();
+        g.lineCap = 'round';
+        g.strokeStyle = 'rgba(16,20,28,.68)';
+        g.lineWidth = big ? 3 : 2;
         g.beginPath();
         g.moveTo(cx + bw * 0.06, by - bh * 1.06);
         g.lineTo(cx + bw * 0.18, by - bh * 0.62);
@@ -1087,8 +1108,9 @@ function buildOutside(W, H, FLOOR_Y) {
           g.lineTo(cx - bw * 0.30, by - bh * 0.46);
           g.stroke();
         }
+        g.restore();
         /* 앞쪽 아래 능선 */
-        ell(cx, by - bh * 0.06, bw * 0.96, bh * 0.22, 'rgba(20,24,30,.24)');
+        ell(cx, by - bh * 0.06, bw * 0.96, bh * 0.22, 'rgba(16,20,28,.32)');
       }
     });
     /* 도리이 상인방 — 기둥 사이 위쪽으로 걸쳐 있어 사람은 그 밑으로 지나간다 */
@@ -1316,13 +1338,13 @@ function buildOutside(W, H, FLOOR_Y) {
     fenceV(W - 44, RIVER.y0 + 24, H - 68);
     /* v24(12) : 강가 좌우 둑·다리 양옆·다리 북쪽 막다른 울타리 제거 (물·다리 없음) */
     const sgx = (BRIDGE.x0 + BRIDGE.x1) / 2;
-    g.fillStyle = '#2a160c'; g.fillRect(Math.round(sgx - 130), 820, 260, 52);
-    g.fillStyle = '#efd9a8'; g.fillRect(Math.round(sgx - 124), 826, 248, 40);
+    g.fillStyle = '#2a160c'; g.fillRect(Math.round(sgx - 130), SKYH - 80, 260, 52);
+    g.fillStyle = '#efd9a8'; g.fillRect(Math.round(sgx - 124), SKYH - 74, 248, 40);
     g.fillStyle = '#5a2a10';
     g.font = '700 22px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText('여관 안으로는 들어갈 수 없어요', sgx, 846);
+    g.fillText('여관 안으로는 들어갈 수 없어요', sgx, SKYH - 54);
     g.textAlign = 'left';
     g.textBaseline = 'alphabetic';
   })();

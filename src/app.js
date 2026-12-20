@@ -10,8 +10,8 @@ const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 const WORLD = { W: 1160, H: 1260, FLOOR: 380, minX: 44, maxX: 1116, minY: 400, maxY: 1212 };
 const MAP = buildMap(WORLD.W, WORLD.H, WORLD.FLOOR);
 /* 바깥 맵 (밤의 온천 거리 · 붉은 다리) : 다실의 2배 크기 */
-/* 바깥 필드 : v16 에서 2배로 넓혔다 (4640×2520) — 다실의 4배 넓이 */
-const OUTWORLD = { W: 4640, H: 2520, FLOOR: 900, minX: 70, maxX: 4570, minY: 924, maxY: 2436 };
+/* 바깥 필드 : v16 4640×2520 → v42 : 6560×3560 (면적 2배 — 4640×2520 의 2배 넓이) */
+const OUTWORLD = { W: 6560, H: 3560, FLOOR: 1272, minX: 70, maxX: 6490, minY: 1296, maxY: 3440 };
 let OMAP = buildOutside(OUTWORLD.W, OUTWORLD.H, OUTWORLD.FLOOR);
 window.__somiOut = () => OMAP;   /* 검증·디버깅용 (바깥 지도 사본을 다시 만들 수 있으므로 함수로 준다) */
 /* v19 : 안전지대는 가로(safeRx) × 세로(safeRy) 타원 — 크기가 바뀌면 결계를 다시 그린다 (한 번만 다시 만든다) */
@@ -47,7 +47,7 @@ function applyViewZoom() {
   g2.setTransform(dpr, 0, 0, dpr, 0, 0);
   ZOOM = clamp(VW / viewWidth(), 0.3, 1.35);
 }
-const OUT_SPAWN = { x: 2320, y: 2280 };      /* 바깥 입구 문 앞 (원형 안전 구역 안) */
+const OUT_SPAWN = { x: 3280, y: 3250 };      /* 바깥 입구 문 앞 (원형 안전 구역 안) */
 const curWorld = () => (S.scene === 'out' ? OUTWORLD : WORLD);
 const curMap = () => (S.scene === 'out' ? OMAP : MAP);
 
@@ -1124,8 +1124,13 @@ function onMsg(m) {
       S.dogLv = m.list || {};
       if (m.cfg) S.dogCfg = m.cfg;
       break;
-    case 'dog_level':
-      if (m.nick) S.dogLv[m.nick] = Math.max(1, Math.min(10, Number(m.lv) || 1));
+    case 'dog_level': {
+      /* v42 : 공용 달구 레벨 — 누가 올리든 모든 화면이 같은 lv 를 보이게 공용 키·소유자·닉까지 함께 맞춘다 */
+      const nlv = Math.max(1, Math.min(10, Number(m.lv) || 1));
+      if (!S.dogLv) S.dogLv = {};
+      S.dogLv.dalgu = nlv;
+      if (m.owner) S.dogLv[m.owner] = nlv;
+      if (m.nick) S.dogLv[m.nick] = nlv;
       if (m.cfg) S.dogCfg = m.cfg;
       if (m.nick && S.me && m.nick === S.me.nick) {
         toast('🐕 달구가 lv.' + m.lv + ' 이 되었어요!' + (m.spent ? ' (별 ' + m.spent + '개 사용)' : ''));
@@ -1134,6 +1139,7 @@ function onMsg(m) {
       }
       paintDogBadge();
       break;
+    }
     case 'dog_state':
       if (!m.id) break;
       S.dog[m.id] = { walk: !!m.walk, walkUntil: m.walkUntil || 0, follow: !!m.follow, followUntil: m.followUntil || 0, feed: !!m.feed, nick: m.nick || '' };
@@ -7943,7 +7949,12 @@ function botActions(b) {
   if (art === 'noface') return [{ icon: '⭐', label: '별 뿌리기', act: 'star' }];
   return [];
 }
-/* v26(9) : 달구 레벨업 확인 카드 — 현재 수치 >> 레벨업 후 수치를 보여 주고 별을 쓴다 */
+/* v26(9) : 달구 레벨업 확인 카드 — 현재 수치 >> 레벨업 후 수치를 보여 주고 별을 쓴다
+   v42 : 관리자(하쿠)는 별이 0개여도 무료로 레벨업 — 별 부족 안내 없이 [레벨업] 버튼이 바로 동작 */
+function isAdminMe() {
+  return S.role === 'haku' || S.role === 'admin'
+    || (S.me && (S.me.role === 'haku' || S.me.role === 'admin' || S.me.nick === '하쿠'));
+}
 function showDogLevel(b) {
   const lv = dogLvOf(b);
   if (lv >= 10) { toast('🐕 달구는 이미 최고 레벨(lv.10)이에요'); return; }
@@ -7951,8 +7962,9 @@ function showDogLevel(b) {
   const cost = Math.max(1, Math.min(99, Number(cfg.cost[lv - 1]) || 3));
   const curSp = Number(cfg.speed[lv - 1]) || 175, nextSp = Number(cfg.speed[lv]) || curSp;
   const curRg = Number(cfg.range[lv - 1]) || 140, nextRg = Number(cfg.range[lv]) || curRg;
+  const admin = isAdminMe();
   const have = Number(S.myStars || 0);
-  const lack = Math.max(0, cost - have);
+  const lack = admin ? 0 : Math.max(0, cost - have);
   const row = (ic, name, a, b2, unit) =>
     '<div class="cfLvRow"><span>' + ic + ' ' + name + '</span><b>' + a + '</b><u>→</u><b class="nx">' + b2 + '</b>' +
     '<em>' + unit + ' <i>+' + (b2 - a) + '</i></em></div>';
@@ -7960,7 +7972,7 @@ function showDogLevel(b) {
     '<div class="cfLv">' +
       row('🏃', '이동 속도', curSp, nextSp, 'px/s') +
       row('🦮', '목줄·탐지', curRg, nextRg, 'px') +
-      '<div class="cfLvCost">필요한 별 <b>⭐' + cost + '개</b><span>지금 <b>' + have + '개</b></span></div>' +
+      '<div class="cfLvCost">필요한 별 <b>' + (admin ? '무료 (관리자)' : '⭐' + cost + '개') + '</b><span>' + (admin ? '별 차감 없음' : '지금 <b>' + have + '개</b>') + '</span></div>' +
       (lack > 0 ? '<div class="cfLvLack">별이 ' + lack + '개 부족해요</div>' : '') +
       '<div class="cfLvTip">레벨이 오르면 달구가 더 빨리 따라오고, 요괴를 더 멀리서 찾아요.</div>' +
     '</div>';
@@ -8154,8 +8166,8 @@ function paintDogTimer() {
 /* v20.1 : 목줄 길이·처짐 — 그린 자리와 줄 끝을 같은 좌표로 맞추기 위한 도우미 */
 /* v21 : 목줄 최대 길이는 하쿠가 [🌉 필드] 에서 정한 값(dogRange)을 쓴다 (기본 140px) */
 function dogRange() {
-  /* v26 : 레벨이 있으면 그 레벨의 목줄·탐지 범위를 쓴다 (서버 판정과 같은 값) */
-  const lv = (S.me && S.dogLv && S.dogLv[S.me.nick]) ? S.dogLv[S.me.nick] : 1;
+  /* v26 : 레벨이 있으면 그 레벨의 목줄·탐지 범위를 쓴다 (서버 판정과 같은 값) · v42 : 공용 레벨 */
+  const lv = dogSharedLv() || 1;
   const cfg = S.dogCfg;
   if (cfg && Array.isArray(cfg.range)) {
     const r = Number(cfg.range[lv - 1]);
@@ -8164,10 +8176,18 @@ function dogRange() {
   const v = Number(S.field && S.field.dogRange);
   return Math.max(60, Math.min(450, Number.isFinite(v) && v > 0 ? v : 140));
 }
-/* v26 : 달구 레벨 — 봇(달구)의 주인 레벨 */
+/* v42 : 공용 달구 레벨 — 다실의 달구는 1마리 공용 펫이라 누가 보든 같은 레벨을 쓴다 */
+function dogSharedLv() {
+  const l = S.dogLv || {};
+  if (Number(l.dalgu)) return Math.max(1, Math.min(10, Number(l.dalgu)));
+  if (S.me && Number(l[S.me.nick])) return Math.max(1, Math.min(10, Number(l[S.me.nick])));
+  return 0;
+}
+/* v26 : 달구 레벨 — 봇(달구)의 주인 레벨 (v42 : 공용 레벨 우선) */
 function dogLvOf(b) {
-  if (!b) return 1;
-  const own = b.owner || '';
+  const sh = dogSharedLv();
+  if (sh) return sh;
+  const own = (b && b.owner) || '';
   const lv = own && S.dogLv ? S.dogLv[own] : 0;
   if (Number(lv)) return Math.max(1, Math.min(10, Number(lv)));
   /* 필드 달구처럼 주인 정보가 없는 그리기는 내 레벨을 쓴다 */
@@ -8798,9 +8818,9 @@ const SUMMON_CATALOG = [
   { id: 'ppiyak', icon: '🐤', name: '삐약이', desc: '노란 병아리가 뒤뚱뒤뚱 걸어요', panel: '' },
   { id: 'gongryong', icon: '🦕', name: '공룡이', desc: '등가시가 앙증맞은 아기 공룡이에요', panel: '' }
 ];
-/* v26 : 달구 레벨 설명 한 줄 — 지금 레벨과 다음 레벨 수치 */
+/* v26 : 달구 레벨 설명 한 줄 — 지금 레벨과 다음 레벨 수치 (v42 : 공용 레벨) */
 function dogLvText() {
-  const lv = (S.me && S.dogLv && S.dogLv[S.me.nick]) ? S.dogLv[S.me.nick] : 1;
+  const lv = dogSharedLv() || 1;
   if (lv >= 10) return 'lv.10 (최고) · 속도 ' + (dogLvCfg().speed[9] || 295) + 'px/s';
   const c = dogLvCfg();
   return 'lv.' + lv + ' → lv.' + (lv + 1) + ' · 속도 ' + (c.speed[lv - 1] || 175) + '→' + (c.speed[lv] || 185) + 'px/s · 범위 ' + (c.range[lv - 1] || 140) + '→' + (c.range[lv] || 158) + 'px · 별 ' + (c.cost[lv - 1] || 3) + '개';

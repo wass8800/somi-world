@@ -111,66 +111,68 @@ const PET_LOVE_STEP = 10;
 const PET_LOVE_UNIT = 30;
 const PET_LOVE_MAX_LV = 10;
 const PET_FEED_COOL = 25000;
-/* 바깥 맵(밤의 온천 거리) 경계 — v16 : 필드를 2배로 넓혔다 (4640×2520, 다실의 4배 넓이) */
-const OUT = { minX: 70, maxX: 4570, minY: 924, maxY: 2436, W: 4640, H: 2520 };
-const OUT_RIVER = { y0: 900, y1: 1520 };
-const OUT_BRIDGE = { x0: 1980, x1: 2940 };
+/* v42 : 다실의 달구는 1마리 공용 펫 — 레벨은 이 공용 키 하나에 모아 저장한다 */
+const DOG_SHARED_KEY = "dalgu";
+/* 바깥 맵(밤의 온천 거리) 경계 — v16 4640×2520 → v42 : 6560×3560 (면적 2배, 이동 가능 6420×2144) */
+const OUT = { minX: 70, maxX: 6490, minY: 1296, maxY: 3440, W: 6560, H: 3560 };
+const OUT_RIVER = { y0: 1272, y1: 2150 };
+const OUT_BRIDGE = { x0: 2800, x1: 4160 };
 /* v19 : 안전 구역은 가로(rx) × 세로(ry) 타원 — 다실 입구 문턱(문 아래 끝 + 여백)을
    타원의 '아래 끝'으로 고정해, 크기를 키워도 문에서 떨어지지 않고 위·양옆으로만 넓어진다. */
-const OUT_DOOR = { x: 2320, y: 2210, w: 136, h: 140 };   /* 다실 입구 문 (map.js OUT2.DOOR 와 같은 값) */
+const OUT_DOOR = { x: 3280, y: 3180, w: 136, h: 140 };   /* 다실 입구 문 (map.js OUT2.DOOR 와 같은 값) */
 const SAFE_EDGE = 18;
-const OUT_SAFE = { cx: 2320, cy: 2020, r: 410, rx: 410, ry: 410 };
+const OUT_SAFE = { cx: 3280, cy: 2928, r: 410, rx: 410, ry: 410 };
 function applySafeGeom(rx, ry) {
   const X = Math.max(40, Math.round(Number(rx) || 410));
   const Y = Math.max(40, Math.round(Number(ry) || 410));
   OUT_SAFE.rx = X; OUT_SAFE.ry = Y; OUT_SAFE.r = Math.max(X, Y);
-  OUT_SAFE.cx = 2320;
+  OUT_SAFE.cx = 3280;
   OUT_SAFE.cy = Math.round(OUT_DOOR.y + OUT_DOOR.h + SAFE_EDGE - Y);
 }
 applySafeGeom(410, 410);
-const OUT_BOSS = { x: 3560, y: 1800 };             /* 옛 중간 보스 자리 (정예가 고르게 퍼진 뒤로는 '기본 자리'로만 쓴다) */
+const OUT_BOSS = { x: 5030, y: 2540 };             /* 옛 중간 보스 자리 (정예가 고르게 퍼진 뒤로는 '기본 자리'로만 쓴다) */
 /* v22 : 필드 테마 구역 — src/field-themes.json 을 build.py 가 map.js 와 '똑같은 값'으로 넣는다.
    여기 solids 하나가 곧 화면의 충돌·별 생성 제외·요괴 이동 제외와 100% 같은 목록이다. */
 const THEMES = __THEME_JSON__;
 const THEME_SOLIDS = (THEMES && Array.isArray(THEMES.solids)) ? THEMES.solids : [];
-const OUT_ENTRY = { x: 2320, y: 2280 };            /* 바깥으로 나왔을 때 서는 자리 (다실 입구 문 앞) */
+const OUT_ENTRY = { x: 3280, y: 3250 };            /* 바깥으로 나왔을 때 서는 자리 (다실 입구 문 앞) */
 /* 바깥에서 걸을 수 없는 자리 — 클라이언트 map.js 의 buildOutside solids 와 같은 값 */
 const OUT_SOLIDS = (() => {
   const a = [];
   /* 가장자리 */
-  a.push({ x: 0, y: 0, w: 52, h: 2520 }, { x: 4588, y: 0, w: 52, h: 2520 }, { x: 0, y: 2468, w: 4640, h: 52 });
+  a.push({ x: 0, y: 0, w: 52, h: 3560 }, { x: 6508, y: 0, w: 52, h: 3560 }, { x: 0, y: 3508, w: 6560, h: 52 });
   /* 상점가·목욕탕 (위쪽 건물) */
   const shops = [
-    { x: 70, w: 520, h: 420 }, { x: 640, w: 460, h: 360 }, { x: 1140, w: 480, h: 400 },
-    { x: 3020, w: 470, h: 380 }, { x: 3540, w: 440, h: 350 }, { x: 4030, w: 520, h: 410 }
+    { x: 70, w: 520, h: 420 }, { x: 640, w: 460, h: 360 }, { x: 1140, w: 480, h: 400 }, { x: 1660, w: 360, h: 350 },
+    { x: 4550, w: 440, h: 380 }, { x: 5040, w: 440, h: 360 }, { x: 5530, w: 460, h: 400 }, { x: 6040, w: 430, h: 380 }
   ];
-  for (const s of shops) a.push({ x: s.x, y: 900 - s.h + 80, w: s.w, h: s.h - 80 });
-  a.push({ x: 0, y: 0, w: 4640, h: 900 });
-  a.push({ x: 1240, y: 420, w: 1760, h: 480 });
+  for (const s of shops) a.push({ x: s.x, y: 1272 - s.h + 80, w: s.w, h: s.h - 80 });
+  a.push({ x: 0, y: 0, w: 6560, h: 1272 });
+  a.push({ x: 2060, y: 792, w: 2440, h: 480 });
   /* v24(12) : 상단 강·다리·연못 물 공간을 모두 없애 일반 땅(몬스터 출현 구역)으로 바꿨다 */
   /* 노점 */
-  for (const [sx, sy] of [[440, 1980], [1420, 2070], [3120, 1720], [2000, 2340], [3080, 2410], [900, 2400]]) {
+  for (const [sx, sy] of [[620, 2795], [2005, 2925], [4408, 2430], [2827, 3306], [4352, 3405], [1272, 3390], [5480, 3410], [1900, 2450]]) {
     a.push({ x: sx - 108, y: sy - 104, w: 216, h: 36 });
   }
   /* v22 : 테마 구역 장애물 (돌담·대나무·도리이 기둥·고목·바위) — v24 : 연못 물영역 제거, 모두 일반 땅 */
   for (const s of THEME_SOLIDS) if (s.t !== 'pond') a.push({ x: s.x, y: s.y, w: s.w, h: s.h });
   /* 돌초롱 */
-  for (const [sx, sy] of [[1700, 1800], [3000, 1800], [1620, 2340], [3080, 2340], [1180, 1800], [3460, 2280]]) {
+  for (const [sx, sy] of [[2400, 2543], [4240, 2543], [2290, 3306], [4352, 3306], [1668, 2543], [4892, 3220], [860, 2640], [5730, 2680]]) {
     a.push({ x: sx - 24, y: sy - 116, w: 48, h: 52 });
   }
-  /* 거리 입간판 */
-  a.push({ x: 1108, y: 1936, w: 184, h: 60 });
+  /* 거리 입간판 — map.js 의 gx=2150, gy=2741 과 같은 자리 (x=gx-92, y=gy-184) */
+  a.push({ x: 2058, y: 2557, w: 184, h: 60 });
   return a;
 })();
 /* 바깥 별 · 몬스터 기본값 (하쿠가 [관리] → [🌉 필드] 에서 바꾼다) */
 const OUT_RULES = { gate: 3, dailyCap: 20, normal: 18, gold: 2, max: 20, respawnMs: 15000 };
 /* v24(12) : 필드 몬스터 출현·순찰 구역 — 상단 옛 강·다리·연못 자리까지 포함해 필드 전역을 덮는다 */
 const FIELD_ZONES = [
-  { x0: 160, x1: 1720, y0: 1540, y1: 2240 },    /* 1 서쪽 대나무·돌담 */
-  { x0: 1640, x1: 2960, y0: 960, y1: 1520 },   /* 2 북서 · 옛 강 서쪽 */
-  { x0: 2960, x1: 4480, y0: 960, y1: 1520 },   /* 3 북동 · 옛 강 동쪽 */
-  { x0: 2920, x1: 4480, y0: 1540, y1: 2200 },  /* 4 동쪽 광장 (옛 연못 자리 포함) */
-  { x0: 600, x1: 4000, y0: 2080, y1: 2380 }    /* 5 남쪽 기찻길 전망 */
+  { x0: 210, x1: 2450, y0: 2190, y1: 3175 },   /* 1 서쪽 대나무·돌담 */
+  { x0: 2320, x1: 4180, y0: 1300, y1: 2145 },  /* 2 북서 · 옛 강 서쪽 */
+  { x0: 4180, x1: 6300, y0: 1300, y1: 2145 },  /* 3 북동 · 옛 강 동쪽 */
+  { x0: 4130, x1: 6300, y0: 2150, y1: 3100 },  /* 4 동쪽 광장 */
+  { x0: 850, x1: 5655, y0: 3175, y1: 3440 }    /* 5 남쪽 기찻길 전망 */
 ];
 /* v22 : 몬스터 종류 레지스트리 — 새 몬스터를 여기 한 줄 더하면
    [🐾 소환] 의 '짖을 몬스터' 체크박스와 서버 짖기 판정이 자동으로 따라온다. */
@@ -2855,7 +2857,7 @@ export class AgitRoom {
       range: Array.isArray(R.dogLvRange) ? R.dogLvRange : FIELD_DEFAULT.dogLvRange
     };
   }
-  dogLevelOf(nick) {
+  dogLvMap() {
     if (!this._dogLv) {
       /* 메모리 사본 — 레벨업할 때만 DB 를 다시 읽는다 (0.8초 틱에서 읽기 금지) */
       this._dogLv = new Map();
@@ -2863,20 +2865,37 @@ export class AgitRoom {
         for (const r of this.sql().exec("SELECT owner, lv FROM dog_levels").toArray()) this._dogLv.set(r.owner, Math.max(1, Math.min(10, Number(r.lv) || 1)));
       } catch (e) {}
     }
+    return this._dogLv;
+  }
+  /* v42 : 다실의 달구는 1마리 공용 펫 — 어떤 키에 남아 있든 가장 높은 레벨을 공용 레벨로 본다.
+     (예전에는 누른 사람/소유자 키가 갈려 사람마다 lv 가 달라 보였다) */
+  dogSharedLv() {
+    const m = this.dogLvMap();
+    let mx = 1;
+    for (const v of m.values()) {
+      const n = Math.max(1, Math.min(10, Number(v) || 1));
+      if (n > mx) mx = n;
+    }
+    const shared = Math.max(1, Math.min(10, Number(m.get(DOG_SHARED_KEY)) || 1));
+    return Math.max(mx, shared);
+  }
+  dogLevelOf(nick) {
     if (!nick) return 1;
-    return Math.max(1, Math.min(10, this._dogLv.get(nick) || 1));
+    /* v42 : 누가 보더라도 같은 레벨 — 공용 달구 레벨 하나만 돌려준다 */
+    return this.dogSharedLv();
   }
   dogLevelSet(nick, lv) {
     if (!nick) return;
     if (!this._dogLv) this._dogLv = new Map();
-    this._dogLv.set(nick, Math.max(1, Math.min(10, lv || 1)));
-    try { this.sql().exec("INSERT INTO dog_levels (owner, lv, ts) VALUES (?,?,?) ON CONFLICT(owner) DO UPDATE SET lv = excluded.lv, ts = excluded.ts", nick, Math.max(1, Math.min(10, lv || 1)), Date.now()); } catch (e) {}
+    const n = Math.max(1, Math.min(10, lv || 1));
+    this._dogLv.set(nick, n);
+    try { this.sql().exec("INSERT INTO dog_levels (owner, lv, ts) VALUES (?,?,?) ON CONFLICT(owner) DO UPDATE SET lv = excluded.lv, ts = excluded.ts", nick, n, Date.now()); } catch (e) {}
   }
   dogLevelAll() {
+    const m = this.dogLvMap();
     const out = {};
-    this.dogLevelOf('');          /* 메모리 사본을 먼저 읽어 온다 */
-    if (!this._dogLv) return out;
-    for (const [k, v] of this._dogLv) out[k] = v;
+    for (const [k, v] of m) out[k] = v;
+    out[DOG_SHARED_KEY] = this.dogSharedLv();
     return out;
   }
   /* ── v36 : 달구·코코 친밀도 ──
@@ -2925,7 +2944,7 @@ export class AgitRoom {
     this.broadcast({ t: "pet_love", art, love: after, lv, up: up ? 1 : 0, by: who || "", food: kb });
     return { love: after, lv, up };
   }
-  /* 주인의 달구 최대 레벨 수치 — 목줄/탐지 가로(px) · 이동 속도(px/s) */
+  /* 주인의 달구 최대 레벨 수치 — 목줄/탐지 가로(px) · 이동 속도(px/s) — v42 : 공용 레벨 */
   dogLvRangeOf(nick) {
     const cfg = this.dogLvCfg();
     const lv = this.dogLevelOf(nick);
@@ -3666,13 +3685,14 @@ export class AgitRoom {
       const outOthersBefore = this.outOnlineOthers(nick);
       /* v38 : 필드에 아무도 없다가 첫 입장하면 요괴·정예뿐 아니라 일반 별도 비우고
          골고루 다시 깐다. 판정은 필드 기준이라 다실 인원은 무관하다. */
-      /* v41 : 배치 방식이 바뀐 첫 입장에서는 다른 사람이 있어도 한 번 재배치한다 */
+      /* v41 : 배치 방식이 바뀐 첫 입장에서는 다른 사람이 있어도 한 번 재배치한다
+         v42 : 필드가 6560×3560 으로 넓어져(old 별·몬스터 좌표가 왼쪽 위에 몰림) 한 번 더 재배치 */
       let spreadMig = false;
       try {
         const mv = sql.exec("SELECT v FROM world_meta WHERE k = 'spread_ver'").toArray()[0];
-        if (!mv || Number(mv.v) < 41) {
+        if (!mv || Number(mv.v) < 42) {
           spreadMig = true;
-          sql.exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('spread_ver', '41')");
+          sql.exec("INSERT OR REPLACE INTO world_meta (k, v) VALUES ('spread_ver', '42')");
         }
       } catch (e) {}
       if (outOthersBefore === 0 || spreadMig) { this.fieldResetMonsters(); this.fieldResetStars(); }
@@ -3911,19 +3931,31 @@ export class AgitRoom {
     if (m.t === "dog_levelup") {
       if (role === "ai") return;
       /* 내가 소환한 달구가 있어야 레벨업할 수 있다 */
-      const dog = sql.exec("SELECT id FROM bots WHERE art = 'dalgu' AND mode <> 'test'").toArray()[0];
+      const dog = sql.exec("SELECT id, owner FROM bots WHERE art = 'dalgu' AND mode <> 'test'").toArray()[0];
       if (!dog) return this.send(ws, { t: "err", code: "dog_none" });
       const lv = this.dogLevelOf(nick);
       if (lv >= 10) return this.send(ws, { t: "err", code: "dog_max" });
       const cfg = this.dogLvCfg();
       const need = Math.max(1, Math.min(99, Number(cfg.cost[lv - 1]) || 3));
       const stars = Number(row.stars) || 0;
-      if (stars < need) return this.send(ws, { t: "err", code: "stars", need, have: stars });
-      sql.exec("UPDATE players SET stars = COALESCE(stars,0) - ? WHERE nick = ?", need, nick);
-      this.dogLevelSet(nick, lv + 1);
-      this.send(ws, { t: "stars_you", n: stars - need, spent: need });
-      this.send(ws, { t: "dog_level", nick, lv: lv + 1, prev: lv, spent: need, cfg });
-      this.broadcastZone("", { t: "dog_level", nick, lv: lv + 1 }, ws);
+      /* v42 : 하쿠(관리자)는 별이 0개여도 무료로 레벨업한다 (별 부족 체크·차감 생략) */
+      const freeLv = role === "haku" || role === "admin";
+      let spent = 0;
+      if (!freeLv) {
+        if (stars < need) return this.send(ws, { t: "err", code: "stars", need, have: stars });
+        sql.exec("UPDATE players SET stars = COALESCE(stars,0) - ? WHERE nick = ?", need, nick);
+        this.send(ws, { t: "stars_you", n: stars - need, spent: need });
+        spent = need;
+      }
+      const nextLv = lv + 1;
+      /* v42 : 공용 달구 — 누가 레벨업하든 공용 키('dalgu')·달구 소유자·누른 사람을 모두 같은 레벨로 올린다 */
+      const ownerKey = String(dog.owner || "");
+      this.dogLevelSet(DOG_SHARED_KEY, nextLv);
+      this.dogLevelSet(nick, nextLv);
+      if (ownerKey && ownerKey !== nick) this.dogLevelSet(ownerKey, nextLv);
+      this.send(ws, { t: "dog_level", nick, lv: nextLv, prev: lv, spent, free: freeLv ? 1 : 0, cfg, owner: ownerKey, shared: DOG_SHARED_KEY });
+      /* v42 : 실내("")와 필드("out") 모두에 전파 */
+      this.broadcast({ t: "dog_level", nick, lv: nextLv, prev: lv, spent: 0, owner: ownerKey, shared: DOG_SHARED_KEY }, ws);
       return;
     }
     /* ── v16 : 소환 캐릭터 상호작용 (달구 산책·밥, 가오나시 별 뿌리기) ── */
