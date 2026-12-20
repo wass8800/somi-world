@@ -900,8 +900,21 @@ function onMsg(m) {
       if (!m.nick || (S.me && m.nick === S.me.nick)) break;
       if (m.zone) addPlayer({ nick: m.nick, prof: m.prof, x: m.x, y: m.y, dir: m.dir, walking: !!m.walking, sleeping: !!m.sleeping, role: m.role, zone: m.zone });
       else {
-        const p = S.players.get(m.nick);
-        if (p) { p.zone = ''; p.bubble = null; p.emo = null; p._drawn = 0; }
+        let p = S.players.get(m.nick);
+        /* v43 : 목록에 없던 사람도 다실로 돌아왔으면 추가한다 (필드에서 로그아웃해 다실 자리로 잠든 경우) */
+        if (!p && m.prof && typeof m.x === 'number' && typeof m.y === 'number') {
+          addPlayer({ nick: m.nick, prof: m.prof, x: m.x, y: m.y, dir: m.dir || 'down', walking: false, sleeping: !!m.sleeping, role: m.role, zone: '' });
+          p = S.players.get(m.nick);
+        }
+        if (p) {
+          p.zone = ''; p.bubble = null; p.emo = null; p._drawn = 0;
+          /* v43 : 다실 좌표·잠든 모습을 바로 반영 (필드에서 돌아와 잠든 사람이 그 자리에 Zzz) */
+          if (typeof m.x === 'number') { p.x = m.x; p.tx = m.x; p.rx = m.x; }
+          if (typeof m.y === 'number') { p.y = m.y; p.ty = m.y; p.ry = m.y; }
+          if (m.prof) p.prof = m.prof;
+          if (m.sleeping !== undefined) p.sleeping = !!m.sleeping;
+          if (m.role !== undefined && m.role) p.role = m.role;
+        }
       }
       updateCounts();
       break;

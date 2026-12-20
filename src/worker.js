@@ -1090,6 +1090,52 @@ export class AgitRoom {
       walking: 0, sleeping: row.sleeping ? 1 : 0, role: row.role || "", prof
     }, except);
   }
+  /* ── v43 : 필드('out')에서 잠들 때는 무조건 다실 안전 자리로 돌아와 잔다 ──
+     (예전에는 zone='out' 인 채로 sleeping=1 이 되어 바깥 필드에 잠든 모습이 남았다)
+     · 다실의 빈 자리 : findEntrySpot(다른 사람·봇·가구와 겹치지 않는 자리), 실패하면 SPAWN[0] */
+  roomReturnSpot(nick) {
+    let spot = null;
+    try { spot = this.findEntrySpot(this.sql(), null, nick); } catch (e) { spot = null; }
+    if (!spot || !Number.isFinite(Number(spot.x)) || !Number.isFinite(Number(spot.y))) spot = { x: SPAWN[0][0], y: SPAWN[0][1] };
+    return { x: Math.round(Number(spot.x)), y: Math.round(Number(spot.y)) };
+  }
+  /* 필드에 있던 사람을 다실 빈 자리로 되돌려 잠재운다.
+     opts = { sid, clearSid, away, except, announce, fieldGone }
+     · sid 를 주면 DB 의 지금 세션 sid 가 같을 때만 처리한다
+     · DB : zone='' · seated='' · x,y=다실 자리 · dir='down' · walking=0 · sleeping=1 · sleep_ts
+     · 필드("out") 화면에는 gone (필드에서 사라짐)
+     · 다실("") 화면에는 zone(다실 좌표·sleeping:1) + sleep (그 자리에서 Zzz) — announce:false 면 생략
+     · posLive·outNicks·_sleepSet·invis·gale 정리
+     반환: 옮긴 다실 좌표 {x,y} (필드에 없었으면 null) */
+  returnFieldToRoomSleep(nick, opts) {
+    const o = opts || {};
+    const sql = this.sql();
+    const cur = sql.exec("SELECT sid, COALESCE(zone,'') AS zone FROM players WHERE nick = ?", nick).toArray()[0];
+    if (!cur) return null;
+    if (o.sid !== undefined && cur.sid !== o.sid) return null;
+    if ((cur.zone || "") !== "out") return null;
+    const now = Date.now();
+    const spot = this.roomReturnSpot(nick);
+    sql.exec(
+      "UPDATE players SET zone = '', seated = '', x = ?, y = ?, dir = 'down', walking = 0, sleeping = 1, sleep_ts = ?, sid = CASE WHEN ? THEN '' ELSE sid END, away = CASE WHEN ? THEN 1 ELSE COALESCE(away,0) END WHERE nick = ?",
+      spot.x, spot.y, now, o.clearSid ? 1 : 0, o.away ? 1 : 0, nick
+    );
+    this.posLive.set(nick, { x: spot.x, y: spot.y, dir: "down", walking: 0, ts: now });
+    this.outDel(nick);
+    this._sleepSet.add(nick);
+    if (this.invis) delete this.invis[nick];
+    if (this.gale) delete this.gale[nick];
+    /* 필드 화면 : 그 사람이 필드에서 사라진다 (강퇴처럼 따로 퇴장 알림을 보내는 경로는 fieldGone:false) */
+    if (o.fieldGone !== false) this.broadcastZone("out", { t: "gone", nick }, o.except);
+    if (o.announce !== false) {
+      const p = sql.exec("SELECT prof, COALESCE(role,'') AS role FROM players WHERE nick = ?", nick).toArray()[0];
+      let prof = null;
+      try { prof = p ? JSON.parse(p.prof) : null; } catch (e) { prof = null; }
+      this.broadcastZone("", { t: "zone", nick, zone: "", x: spot.x, y: spot.y, dir: "down", walking: 0, sleeping: 1, role: (p && p.role) || "", prof }, o.except);
+      this.broadcastZone("", { t: "sleep", nick }, o.except);
+    }
+    return spot;
+  }
   /* v16 : 필드에서 몬스터에게 맞았을 때 별 차감 (서버 권위 · 별 0개면 귀환) */
   fieldDamage(nick, dmg, boss) {
     const cur = this.sql().exec("SELECT COALESCE(stars,0) AS stars, COALESCE(zone,'') AS zone FROM players WHERE nick = ?", nick).toArray()[0];
@@ -4244,9 +4290,13 @@ export class AgitRoom {
       }
       if (role === "haku") {
         /* 하쿠는 잠들지 않고 지킴이 봇으로 복귀 (row 는 away 로 숨겨 별 기록만 남긴다) */
-        const r = sql.exec("SELECT x, y, dir FROM players WHERE nick = ?", nick).toArray()[0];
-        sql.exec("UPDATE players SET sleeping = 1, away = 1, walking = 0, sid = '', sleep_ts = ? WHERE nick = ?", Date.now(), nick);
-        this.outDel(nick); this._sleepSet.add(nick);
+        /* v43 : 하쿠가 필드에 있었으면 지킴이 봇도 다실 빈 자리로 돌아와 선다 */
+        const fspot = this.returnFieldToRoomSleep(nick, { sid: a.sid, away: 1, clearSid: true, except: ws, announce: false });
+        const r = fspot ? { x: fspot.x, y: fspot.y, dir: "down" } : sql.exec("SELECT x, y, dir FROM players WHERE nick = ?", nick).toArray()[0];
+        if (!fspot) {
+          sql.exec("UPDATE players SET sleeping = 1, away = 1, walking = 0, sid = '', sleep_ts = ? WHERE nick = ?", Date.now(), nick);
+          this.outDel(nick); this._sleepSet.add(nick);
+        }
         sql.exec("DELETE FROM bots WHERE mode = 'test'");
         sql.exec("UPDATE bots SET controlled = 0, x = ?, y = ?, dir = ?, walking = 0, tx = 0, ty = 0 WHERE id = 'haku'", r ? r.x : 860, r ? r.y : 700, r ? r.dir : "down");
         this.broadcastZone("", { t: "haku_ctl", on: false });
@@ -4261,9 +4311,24 @@ export class AgitRoom {
       }
       /* v17 : [테스트] 계정은 나가면 자는 몸(Zzz)을 전혀 남기지 않는다 */
       if (role === "test") {
-        sql.exec("UPDATE players SET sleeping = 0, away = 1, walking = 0, sid = '', sleep_ts = 0 WHERE nick = ?", nick);
+        /* v43 : 필드에 있었으면 필드 화면에도 gone · zone 을 다실로 되돌린다 */
+        const testOut = (row.zone || "") === "out";
+        sql.exec("UPDATE players SET sleeping = 0, away = 1, walking = 0, sid = '', sleep_ts = 0, zone = '', seated = '' WHERE nick = ?", nick);
         this.outDel(nick); this._sleepSet.delete(nick);
+        if (this.invis) delete this.invis[nick];
+        if (this.gale) delete this.gale[nick];
+        if (testOut) { this.broadcastZone("out", { t: "gone", nick }); this.posLive.delete(nick); }
         this.broadcastZone(this.zoneOfNick(nick), { t: "gone", nick });
+        this.attach(ws, null, null, "");
+        this.pushCounts();
+        try { ws.close(1000, "bye"); } catch (e) {}
+        return;
+      }
+      /* v43 : 필드('out')에서 로그아웃하면 무조건 다실 안전 자리로 돌아와 잠든다 */
+      const fspot = this.returnFieldToRoomSleep(nick, { sid: a.sid, clearSid: true, except: ws });
+      if (fspot) {
+        sql.exec("DELETE FROM bots WHERE mode = 'myfriend' AND owner = ?", nick);
+        this.syncBots();
         this.attach(ws, null, null, "");
         this.pushCounts();
         try { ws.close(1000, "bye"); } catch (e) {}
@@ -4981,8 +5046,14 @@ export class AgitRoom {
       const trow = sql.exec("SELECT nick, COALESCE(role,'') AS role, COALESCE(zone,'') AS zone FROM players WHERE nick = ?", target).toArray()[0];
       if (target === "하쿠" || (trow && trow.role === "haku") || (trow && trow.role === "somi")) return this.send(ws, { t: "err", code: "kick_protect" });
       if (!trow) return this.send(ws, { t: "err", code: "kick_none" });
-      sql.exec("UPDATE players SET sleeping = 1, away = 1, walking = 0, sid = '', sleep_ts = ? WHERE nick = ?", Date.now(), target);
-      this.outDel(target); this._sleepSet.add(target);
+      /* v43 : 필드에 있던 사람을 강퇴해도 다실 빈 자리로 돌아온 뒤 잠든다 */
+      const fspot = this.returnFieldToRoomSleep(target, { away: 1, clearSid: true, announce: false, fieldGone: false });
+      if (fspot) {
+        this.broadcastZone("", { t: "gone", nick: target, silent: 1 });
+      } else {
+        sql.exec("UPDATE players SET sleeping = 1, away = 1, walking = 0, sid = '', sleep_ts = ? WHERE nick = ?", Date.now(), target);
+        this.outDel(target); this._sleepSet.add(target);
+      }
       sql.exec("DELETE FROM bots WHERE mode = 'myfriend' AND owner = ?", target);
       for (const other of this.ctx.getWebSockets()) {
         const oa = this.me(other);
@@ -5002,8 +5073,13 @@ export class AgitRoom {
     if (!a || !a.nick) return;
     if (a.role === "test") {
       /* v17 : 연결이 끊겨도 자는 모습을 남기지 않는다 */
-      this.sql().exec("UPDATE players SET sleeping = 0, away = 1, walking = 0, sid = '', sleep_ts = 0 WHERE nick = ?", a.nick);
+      /* v43 : 필드에 있었으면 필드 화면에도 gone · zone 을 다실로 되돌린다 */
+      const testOut = this.zoneOfNick(a.nick) === "out";
+      this.sql().exec("UPDATE players SET sleeping = 0, away = 1, walking = 0, sid = '', sleep_ts = 0, zone = '', seated = '' WHERE nick = ?", a.nick);
       this.outDel(a.nick); this._sleepSet.delete(a.nick);
+      if (this.invis) delete this.invis[a.nick];
+      if (this.gale) delete this.gale[a.nick];
+      if (testOut) { this.broadcastZone("out", { t: "gone", nick: a.nick }); this.posLive.delete(a.nick); }
       this.broadcastZone(this.zoneOfNick(a.nick), { t: "gone", nick: a.nick });
       this.attach(ws, null, null, "");
       this.pushCounts();
@@ -5022,9 +5098,13 @@ export class AgitRoom {
     if (row.sid !== a.sid) return; /* 다른 창이 이미 이어받은 세션 */
     if (!row.sleeping) {
       if (row.role === "haku") {
-        const r = this.sql().exec("SELECT x, y, dir FROM players WHERE nick = ?", a.nick).toArray()[0];
-        this.sql().exec("UPDATE players SET sleeping = 1, away = 1, walking = 0, sid = '', sleep_ts = ? WHERE nick = ?", Date.now(), a.nick);
-        this.outDel(a.nick); this._sleepSet.add(a.nick);
+        /* v43 : 하쿠가 필드에 있었으면 지킴이 봇도 다실 빈 자리로 돌아와 선다 */
+        const fspot = this.returnFieldToRoomSleep(a.nick, { sid: a.sid, away: 1, clearSid: true, except: ws, announce: false });
+        const r = fspot ? { x: fspot.x, y: fspot.y, dir: "down" } : this.sql().exec("SELECT x, y, dir FROM players WHERE nick = ?", a.nick).toArray()[0];
+        if (!fspot) {
+          this.sql().exec("UPDATE players SET sleeping = 1, away = 1, walking = 0, sid = '', sleep_ts = ? WHERE nick = ?", Date.now(), a.nick);
+          this.outDel(a.nick); this._sleepSet.add(a.nick);
+        }
         this.sql().exec("DELETE FROM bots WHERE mode = 'test'");
         this.sql().exec("UPDATE bots SET controlled = 0, x = ?, y = ?, dir = ?, walking = 0, tx = 0, ty = 0 WHERE id = 'haku'", r ? r.x : 860, r ? r.y : 700, r ? r.dir : "down");
         this.broadcast({ t: "haku_ctl", on: false });
@@ -5033,12 +5113,18 @@ export class AgitRoom {
         this.syncBots();
         this.ensureAlarm();
       } else {
-        this.sql().exec("UPDATE players SET sleeping = 1, walking = 0, sleep_ts = ? WHERE nick = ?", Date.now(), a.nick);
-        this.outDel(a.nick); this._sleepSet.add(a.nick);
-        const pl = this.posLive.get(a.nick);
-        if (pl) this.sql().exec("UPDATE players SET x = ?, y = ?, dir = ?, walking = 0 WHERE nick = ?", pl.x, pl.y, pl.dir, a.nick);
-        this.sql().exec("DELETE FROM bots WHERE mode = 'myfriend' AND owner = ?", a.nick);
-        this.broadcastZone(this.zoneOfNick(a.nick), { t: "sleep", nick: a.nick });
+        /* v43 : 필드('out')에서 연결이 끊겨 잠들 때도 무조건 다실 안전 자리로 돌아와 잠든다 */
+        const fspot = this.returnFieldToRoomSleep(a.nick, { sid: a.sid, except: ws });
+        if (!fspot) {
+          this.sql().exec("UPDATE players SET sleeping = 1, walking = 0, sleep_ts = ? WHERE nick = ?", Date.now(), a.nick);
+          this.outDel(a.nick); this._sleepSet.add(a.nick);
+          const pl = this.posLive.get(a.nick);
+          if (pl) this.sql().exec("UPDATE players SET x = ?, y = ?, dir = ?, walking = 0 WHERE nick = ?", pl.x, pl.y, pl.dir, a.nick);
+          this.sql().exec("DELETE FROM bots WHERE mode = 'myfriend' AND owner = ?", a.nick);
+          this.broadcastZone(this.zoneOfNick(a.nick), { t: "sleep", nick: a.nick });
+        } else {
+          this.sql().exec("DELETE FROM bots WHERE mode = 'myfriend' AND owner = ?", a.nick);
+        }
         this.syncBots();
       }
       this.pushCounts();
