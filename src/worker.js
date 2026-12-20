@@ -178,7 +178,8 @@ const FIELD_ZONES = [
    [🐾 소환] 의 '짖을 몬스터' 체크박스와 서버 짖기 판정이 자동으로 따라온다. */
 const MONSTER_KINDS = [
   { id: 'shadow', label: '그림자 요괴', icon: '👹', kinds: ['mon'] },
-  { id: 'elite', label: '벼락 도깨비', icon: '⚡', kinds: ['elite', 'boss'] }
+  { id: 'elite', label: '벼락 도깨비', icon: '⚡', kinds: ['elite', 'boss'] },
+  { id: 'lantern', label: '붉은 초롱 귀신', icon: '🏮', kinds: ['lantern'] }
 ];
 const FIELD_DEFAULT = {
   monSpeed: 42, monDetect: 520, monShow: 1, monCount: 6, monStar: 1, monScale: 100,
@@ -197,13 +198,16 @@ const FIELD_DEFAULT = {
   /* v24 : 축지법 — 이동 속도 배율(배) · 지속 시간(초) · 몬스터 탐지 테두리 표시 ON/OFF */
   galeSpeed: 1.8, galeSec: 5, detectRingOn: 1,
   /* v25 : MONSTER_KINDS 종류별 탐지 테두리 표시 ON/OFF (전체 detectRingOn 과 함께 판정) */
-  detectRingKinds: { shadow: 1, elite: 1 },
+  detectRingKinds: { shadow: 1, elite: 1, lantern: 1 },
+  /* v44 : 🏮 붉은 초롱 귀신 — 둥둥 떠다니는 원거리 불씨 탄환 몬스터 */
+  lanternSpeed: 26, lanternDetectRx: 440, lanternCount: 2, lanternStar: 1, lanternScale: 100,
+  lanternRange: 260, lanternShotSpeed: 240, lanternCoolSec: 2,
   /* v24 : 필드 입장 규칙 — 입장 최소 별 개수 · 입장 횟수 제한 없음(기본) · 하루 최대 · 별 0개 강제 귀환 */
   entryMinStars: 5, entryUnlimited: 1, entryDailyMax: 5, zeroRescue: 1,
   /* v21 : 달구 산책 — 목줄 최대 길이 = 탐지 반지름(px) · 점선 테두리 · 목줄 지속(초) */
   dogRange: 140, dogRingOn: 1, dogWalkSec: 120,
   /* v22 : 목줄 쿨타임(초) · 짖을 수 있는 몬스터 종류 (레지스트리 MONSTER_KINDS 순서) */
-  dogCoolSec: 60, dogBarkKinds: { shadow: 1, elite: 1 },
+  dogCoolSec: 60, dogBarkKinds: { shadow: 1, elite: 1, lantern: 1 },
   /* v26 : 달구 레벨업(1~10) — 레벨별 필요 별·이동 속도(px/s)·목줄/탐지 가로(px) */
   dogLvCost: [2, 3, 4, 5, 6, 8, 10, 13, 16],
   dogLvSpeed: [175, 185, 196, 208, 220, 233, 247, 262, 278, 295],
@@ -237,6 +241,9 @@ const FIELD_BOUNDS = {
   fieldBgmVol: [0, 100],
   galeSec: [1, 30], detectRingOn: [0, 1],
   entryMinStars: [0, 99], entryUnlimited: [0, 1], entryDailyMax: [1, 50], zeroRescue: [0, 1],
+  /* v44 : 🏮 붉은 초롱 귀신 */
+  lanternSpeed: [5, 120], lanternDetectRx: [80, 1600], lanternCount: [0, Infinity], lanternStar: [1, Infinity], lanternScale: [50, 200],
+  lanternRange: [60, 1200], lanternShotSpeed: [60, 900], lanternCoolSec: [0.3, 30],
   dogRange: [60, 450], dogRingOn: [0, 1], dogWalkSec: [30, 600], dogCoolSec: [0, 1800]
 };
 /* v24 : 축지법 이동 속도 배율(소수점 1자리 · 1.1 ~ 5.0배) */
@@ -571,6 +578,8 @@ export class AgitRoom {
       return this.json({ ok: false, error: "method" });
     }
     if (url.pathname === "/api/bug-reports/ack" && request.method === "POST") return this.bugReportAck(request);
+    /* v44 : 현재 필드에서 잠들어 있거나 접속이 끊긴 캐릭터를 다실로 일괄 소환 (관리자) */
+    if (url.pathname === "/api/admin/recall-field-sleep" && request.method === "POST") return this.recallFieldSleep(request);
     if (url.pathname === "/api/bug-report-image" && request.method === "GET") return this.bugReportImage(request, url, 0);
     const bugImgPath = /^\/api\/bug-reports\/(\d+)\/image$/.exec(url.pathname);
     if (bugImgPath && request.method === "GET") return this.bugReportImage(request, url, Number(bugImgPath[1]) || 0);
@@ -953,6 +962,8 @@ export class AgitRoom {
   fieldResetMonsters() {
     this.yokai = [];
     this.elites = [];
+    this.lanterns = [];
+    this.lanternShots = [];
     this.bonusStars = [];
     this._eliteZoneOrder = null;   /* 정예 구역 순서도 다시 섞는다 */
   }
@@ -1365,6 +1376,35 @@ export class AgitRoom {
       }
       return this.json({ ok: true, updated: n, status: st, ids });
     });
+  }
+  /* ── v44 : 현재 필드('out')에서 잠든 캐릭터 일괄 다실 소환 ──
+     · 대상 : DB zone='out' 이면서 (sleeping=1 이거나 현재 접속 중인 소켓이 없는 사람)
+     · 지금 필드에서 깨어서 접속 중인 사람은 건드리지 않는다
+     · returnFieldToRoomSleep 으로 다실 빈 자리(findEntrySpot)로 옮기고 잠재운다
+     · x-admin-pin 7706 (ADMIN_PIN) 인증 — bugReportAck 와 동일 */
+  recallFieldSleep(request) {
+    if (!this.bugAdminOk(request, null)) return new Response(JSON.stringify({ ok: false, error: "auth" }), { status: 401, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+    let rows = [];
+    try {
+      rows = this.sql().exec("SELECT nick, COALESCE(sleeping,0) AS sleeping, COALESCE(away,0) AS away FROM players WHERE COALESCE(zone,'') = 'out'").toArray();
+    } catch (e) { rows = []; }
+    const online = new Set();
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = this.me(ws);
+      if (a && a.nick && ws.readyState === 1) online.add(a.nick);
+    }
+    const moved = [], skipped = [];
+    for (const r of rows) {
+      const nick = r.nick;
+      if (!nick) continue;
+      const isOnline = online.has(nick);
+      /* 필드에서 깨어 있고 접속 중이면 소환하지 않는다 */
+      if (isOnline && !Number(r.sleeping)) { skipped.push(nick); continue; }
+      const spot = this.returnFieldToRoomSleep(nick, { clearSid: !isOnline, away: Number(r.away) ? 1 : 0, announce: true });
+      if (spot) moved.push({ nick, x: spot.x, y: spot.y });
+    }
+    try { this.pushCounts(); } catch (e) {}
+    return this.json({ ok: true, count: moved.length, nicks: moved.map((m) => m.nick), moved, skipped });
   }
   bugReportUpdate(request, url) {
     if (!this.bugAdminOk(request, url)) return new Response(JSON.stringify({ ok: false, error: "auth" }), { status: 401, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
@@ -2170,6 +2210,9 @@ export class AgitRoom {
     out.safeRy = ellRy(out.safeRx);
     out.monDetectRy = ellRy(out.monDetectRx);
     out.bossDetectRy = ellRy(out.bossDetectRx);
+    /* v44 : 초롱 귀신 탐지 세로(0.6 비율) · 쿨타임(0.1초 단위) */
+    out.lanternDetectRy = ellRy(out.lanternDetectRx);
+    out.lanternCoolSec = dec1(base.lanternCoolSec, D.lanternCoolSec, 0.3, 30);
     out.dogRy = ellRy(out.dogRange);
     /* v22 : 달구가 짖을 몬스터 종류 — 레지스트리(MONSTER_KINDS) 순서 그대로 저장·전달 */
     out.dogBarkKinds = {};
@@ -2226,6 +2269,9 @@ export class AgitRoom {
     next.safeRy = ellRy(next.safeRx);
     next.monDetectRy = ellRy(next.monDetectRx);
     next.bossDetectRy = ellRy(next.bossDetectRx);
+    /* v44 : 초롱 귀신 탐지 세로(0.6 비율) · 쿨타임(0.1초 단위) */
+    next.lanternDetectRy = ellRy(next.lanternDetectRx);
+    next.lanternCoolSec = dec1(src.lanternCoolSec, R.lanternCoolSec, 0.3, 30);
     next.dogRy = ellRy(next.dogRange);
     /* v26 : 달구 레벨 수치 — 배열이면 그대로, 아니면 지금 값을 유지한다 */
     const arrKeep = (v, cur, d, lo, hi) => d.map((dv, i) => {
@@ -2254,6 +2300,7 @@ export class AgitRoom {
     /* 메모리 사본을 버리고, 몬스터 수·탐지 범위가 바뀌었을 수 있으니 다시 배치한다 */
     this._frCache = null;
     this.yokai = null; this.elites = null;
+    this.lanterns = null; this.lanternShots = [];
     /* v18 : 안전지대·시야가 바뀌면 몬스터 자리 후보(권역)도 다시 계산한다 */
     this._fzSpots = null;
     return this.fieldRules();
@@ -2264,7 +2311,7 @@ export class AgitRoom {
   fieldStats() {
     const live = this.starLiveOut();
     const list = Array.isArray(this.yokai) ? this.yokai : [];
-    return { mon: list.filter((y) => y.kind !== 'elite' && y.kind !== 'boss').length, live, elite: (this.elites || []).length, boss: (this.elites || []).length };
+    return { mon: list.filter((y) => y.kind !== 'elite' && y.kind !== 'boss').length, live, elite: (this.elites || []).length, boss: (this.elites || []).length, lantern: (this.lanterns || []).length };
   }
 
   /* ── v16 : 필드 몬스터 — 서버가 좌표를 계산해 모두에게 같은 위치를 보낸다 ──
@@ -2519,7 +2566,7 @@ export class AgitRoom {
   /* 운영 확인용 집계 — 개인정보 없이 마릿수·최소 쌍 거리·사분면 분포만 */
   fieldSpreadStats() {
     try {
-      const mons = (this.yokai || []).concat(this.elites || []);
+      const mons = (this.yokai || []).concat(this.elites || [], this.lanterns || []);
       let stars = [];
       try { stars = this.sql().exec("SELECT x, y FROM stars WHERE taken = 0 AND taken_ts = 0 AND COALESCE(src,'') IN ('out','gold')").toArray(); } catch (e) {}
       const minPair = (pts) => {
@@ -2551,7 +2598,7 @@ export class AgitRoom {
         return mx;
       };
       const R = this.fieldRules();
-      return { mon: (this.yokai || []).length, elite: (this.elites || []).length, stars: stars.length,
+      return { mon: (this.yokai || []).length, elite: (this.elites || []).length, lantern: (this.lanterns || []).length, stars: stars.length,
         monMinPair: minPair(mons), starMinPair: minPair(stars), monQuad: quad(mons), starQuad: quad(stars),
         monZones: zoneCounts(mons, Math.max(mons.length, (R.monCount || 0) + (R.bossCount || 0))),
         starZones: zoneCounts(stars, Math.max(stars.length, R.starMax || 0)),
@@ -2564,31 +2611,39 @@ export class AgitRoom {
     const R = this.fieldRules();
     if (!Array.isArray(this.yokai)) this.yokai = [];
     if (!Array.isArray(this.elites)) this.elites = [];
+    if (!Array.isArray(this.lanterns)) this.lanterns = [];
     const want = Math.max(0, R.monCount);
     const wantE = Math.max(0, R.bossCount);
-    const total = Math.max(1, want + wantE);
-    this.yokai = this.yokai.filter((y) => y.kind !== 'boss' && y.kind !== 'elite');
+    const wantL = Math.max(0, Number(R.lanternCount) || 0);
+    const total = Math.max(1, want + wantE + wantL);
+    this.yokai = this.yokai.filter((y) => y.kind !== 'boss' && y.kind !== 'elite' && y.kind !== 'lantern');
     this.elites = this.elites.filter((e) => e.kind === 'elite');
+    this.lanterns = this.lanterns.filter((e) => e.kind === 'lantern');
     while (this.yokai.length > want) this.yokai.pop();
     while (this.elites.length > wantE) this.elites.pop();
+    while (this.lanterns.length > wantL) this.lanterns.pop();
     let id = 0;
     for (const y of this.yokai) y.id = 'y' + (id++);
     let eid = 0;
     for (const e of this.elites) e.id = 'e' + (eid++);
+    let lid = 0;
+    for (const l of this.lanterns) l.id = 'l' + (lid++);
     if (this.elites.length === 0) this._eliteZoneOrder = null;
     /* v41 : 동적 구역 쿼터 배치 — 구역 수 = 마릿수라 빈 구역이 없고,
        정예는 서로 반대쪽 절반 구역에 강제하며, 구역 안에서는 커버리지와
        최소 간격을 함께 보고 자리를 고른다. 각 몬스터는 자기 구역을 받아
-       그 구역 전체를 순찰한다. */
+       그 구역 전체를 순찰한다. v44 : 초롱 귀신도 같은 구역 배치를 공유한다. */
     const zones = this.layoutZones(total);
     const minPair = this.spreadGap(total, 0.45);
     const occupied = new Set();
     for (const e of this.elites) { e.zoneIdx = this.cellIndexOf(e.home || e, zones); e.zoneRect = zones[e.zoneIdx]; occupied.add(e.zoneIdx); }
     for (const y of this.yokai) { y.zoneIdx = this.cellIndexOf(y.home || y, zones); y.zoneRect = zones[y.zoneIdx]; occupied.add(y.zoneIdx); }
+    for (const l of this.lanterns) { l.zoneIdx = this.cellIndexOf(l.home || l, zones); l.zoneRect = zones[l.zoneIdx]; occupied.add(l.zoneIdx); }
     let freeZones = zones.map((z, i) => i).filter((i) => !occupied.has(i));
     const midX = (OUT.minX + OUT.maxX) / 2;
     const takenAll = this.elites.map((e) => e.home || { x: e.x, y: e.y })
-      .concat(this.yokai.map((y) => y.home || { x: y.x, y: y.y }));
+      .concat(this.yokai.map((y) => y.home || { x: y.x, y: y.y }))
+      .concat(this.lanterns.map((l) => l.home || { x: l.x, y: l.y }));
     const needE = wantE - this.elites.length;
     for (let k = 0; k < needE; k++) {
       /* 정예는 반대쪽 절반부터 — 이미 있는 정예가 왼쪽이면 오른쪽 구역을 고른다 */
@@ -2615,14 +2670,31 @@ export class AgitRoom {
       });
     }
     const yokaiZones = this.shuffleArr(freeZones.slice());
+    const yokaiPickedZi = [];
     const needY = want - this.yokai.length;
     for (let k = 0; k < needY; k++) {
       const zi = yokaiZones.length ? yokaiZones.shift() : null;
+      if (zi !== null) yokaiPickedZi.push(zi);
       const p = (zi !== null && this.zonePick(zones[zi], 30, 15, takenAll, null, minPair))
         || this.spreadPick(() => this.fieldRandSpot(30, 15, 0.3), takenAll, [90], 96, 200)
         || { x: OUT_ENTRY.x, y: OUT_ENTRY.y - 200 };
       takenAll.push(p);
       this.yokai.push({ id: 'y' + (want - needY + k), kind: 'mon', zone: -1, x: p.x, y: p.y, tx: p.x, ty: p.y, dir: 'down', walking: false, chase: false, alert: 0, next: 0, stuck: 0, side: k % 2 ? 1 : -1, step: Math.random() * 6, home: { x: p.x, y: p.y }, zoneIdx: zi, zoneRect: zi !== null ? zones[zi] : null });
+    }
+    /* v44 : 🏮 붉은 초롱 귀신 — 남은 빈 구역부터 골고루 배치, 부족하면 필드 전역 폴백 */
+    const lanternZones = this.shuffleArr(freeZones.filter((i) => yokaiPickedZi.indexOf(i) < 0));
+    const needL = wantL - this.lanterns.length;
+    for (let k = 0; k < needL; k++) {
+      const zi = lanternZones.length ? lanternZones.shift() : null;
+      const p = (zi !== null && this.zonePick(zones[zi], 36, 16, takenAll, null, minPair))
+        || this.spreadPick(() => this.fieldRandSpot(36, 16, 0.3), takenAll, [90], 96, 200)
+        || { x: OUT_ENTRY.x + 260, y: OUT_ENTRY.y - 160 };
+      takenAll.push(p);
+      this.lanterns.push({
+        id: 'l' + (wantL - needL + k), kind: 'lantern', x: p.x, y: p.y, tx: p.x, ty: p.y, dir: 'down', walking: false,
+        chase: false, alert: 0, next: 0, stuck: 0, side: k % 2 ? 1 : -1, step: Math.random() * 6,
+        home: { x: p.x, y: p.y }, zoneIdx: zi, zoneRect: zi !== null ? zones[zi] : null, target: '', coolAt: 0
+      });
     }
     return this.yokai;
   }
@@ -2641,7 +2713,7 @@ export class AgitRoom {
      모두 피하고, 가장자리에서도 떨어진 자리를 우대한다. */
   patrolPick(y, cands, gap) {
     const others = [];
-    for (const o of (this.yokai || []).concat(this.elites || [])) {
+    for (const o of (this.yokai || []).concat(this.elites || [], this.lanterns || [])) {
       if (o === y) continue;
       others.push({ x: o.x, y: o.y });
       if (o.tx !== undefined && o.ty !== undefined) others.push({ x: o.tx, y: o.ty });
@@ -2656,8 +2728,8 @@ export class AgitRoom {
     return pool[Math.floor(Math.random() * pool.length)].c;
   }
   yokaiPickTarget(y) {
-    const total = Math.max(1, (this.yokai || []).length + (this.elites || []).length);
-    const elite = y.kind === 'boss' || y.kind === 'elite';
+    const total = Math.max(1, (this.yokai || []).length + (this.elites || []).length + (this.lanterns || []).length);
+    const elite = y.kind === 'boss' || y.kind === 'elite' || y.kind === 'lantern';
     if (!y.zoneRect) {
       const zones = this.layoutZones(total);
       y.zoneIdx = this.cellIndexOf(y.home || y, zones);
@@ -2676,7 +2748,7 @@ export class AgitRoom {
       cands.push(c);
     }
     const others = [];
-    for (const o of (this.yokai || []).concat(this.elites || [])) {
+    for (const o of (this.yokai || []).concat(this.elites || [], this.lanterns || [])) {
       if (o === y) continue;
       others.push({ x: o.x, y: o.y });
       if (o.tx !== undefined && o.ty !== undefined) others.push({ x: o.tx, y: o.ty });
@@ -2701,7 +2773,7 @@ export class AgitRoom {
     const now = Date.now();
     /* v27(15) : 정예 보너스 별 — 정해진 주기마다 정예 몸에서 튀어나오고, 시간이 지나면 사라진다 */
     try { this.bonusTick(now); } catch (e) {}
-    const all = this.yokai.concat(this.elites || []);
+    const all = this.yokai.concat(this.elites || [], this.lanterns || []);
     /* 투명 상태인 사람은 몬스터가 보지 못한다 */
     const visible = humans.filter((h) => !(this.invis && this.invis[h.nick] > now));
     /* v17 : 지금 '나를 보고 있는' 사람 목록 (투명 버튼 활성 조건에 쓴다) */
@@ -2722,6 +2794,7 @@ export class AgitRoom {
         if (this.inFieldSafe(h.x, h.y, 0)) continue;
         const cand = { elite: [], mon: [] };
         for (const y of all) {
+          if (y.kind === 'lantern') continue;   /* v44 : 초롱 귀신은 chaseAssign 과 별개로 직접 추적·발사한다 */
           if (y.fleeUntil && now < y.fleeUntil) continue;
           const elite = y.kind === 'boss' || y.kind === 'elite';
           const rx = Math.max(8, (elite ? R.bossDetectRx : R.monDetectRx) || (elite ? R.bossDetect : R.monDetect));
@@ -2741,6 +2814,7 @@ export class AgitRoom {
       }
     }
     for (const y of all) {
+      if (y.kind === 'lantern') continue;   /* v44 : 초롱 귀신은 tickLanterns 전용 로직 */
       const elite = y.kind === 'boss' || y.kind === 'elite';
       /* v20 : 달구에게 짖혀 겁먹은 요괴는 💦 를 띄우고 달구·사람 반대 방향으로 도망간다 (추격·공격 중단) */
       if (y.fleeUntil && now < y.fleeUntil) {
@@ -2848,6 +2922,9 @@ export class AgitRoom {
         }
       }
     }
+    /* v44 : 🏮 붉은 초롱 귀신 — 탐지·추격·불씨 탄환 발사, 그리고 탄환 이동·피격 판정 */
+    this.tickLanterns(dt, now, humans, visible, spotted);
+    this.tickLanternShots(dt, now, humans);
     this._spotted = spotted;
     /* v21 : 요괴가 캐릭터(하쿠·이용자) 몸과 겹치지 않게 36px 를 유지한다.
        요괴 쪽만 밀어내고 사람 좌표는 건드리지 않는다 (사람 자리는 화면이 정한 값을 지킨다).
@@ -2891,6 +2968,176 @@ export class AgitRoom {
         if (this.fieldFree(bx, by, 14) && !this.inFieldSafe(bx, by, this.yokaiPad(8))) { b.x = bx; b.y = by; }
       }
     }
+  }
+  /* ── v44 : 🏮 붉은 초롱 귀신 — 둥둥 떠다니며 탐지 범위 안의 플레이어에게 불씨 탄환을 쏜다 ──
+     · 탐지 타원(가로 × 0.6 세로) 안 + 안전지대·투명·하쿠 무적·잠자는 사람 제외
+     · 공격 사거리 안이면 공격 쿨타임마다 불씨 탄환 발사 */
+  tickLanterns(dt, now, humans, visible, spotted) {
+    const L = this.lanterns || [];
+    if (!L.length) return;
+    const R = this.fieldRules();
+    const hakuSet = new Set(['하쿠']);
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = this.me(ws);
+      if (a && a.nick && a.role === 'haku') hakuSet.add(a.nick);
+    }
+    const sleepSet = this._sleepSet || new Set();
+    const prey = (visible || humans || []).filter((h) => !hakuSet.has(h.nick) && !sleepSet.has(h.nick) && !this.inFieldSafe(h.x, h.y, 0));
+    const rx = Math.max(8, Number(R.lanternDetectRx) || 440);
+    const ry = Math.max(8, Number(R.lanternDetectRy) || ellRy(rx));
+    const range = Math.max(20, Number(R.lanternRange) || 260);
+    const spd = Math.max(5, Number(R.lanternSpeed) || 26);
+    const cool = Math.max(300, (Number(R.lanternCoolSec) || 2) * 1000);
+    const shotSpeed = Math.max(30, Number(R.lanternShotSpeed) || 240);
+    const dmgN = Math.max(1, Math.floor(Number(R.lanternStar) || 1));
+    for (const y of L) {
+      y.kind = 'lantern';
+      /* 달구에게 짖혀 겁먹으면 다른 요괴처럼 도망간다 */
+      if (y.fleeUntil && now < y.fleeUntil) {
+        const src = this.fieldDog || y.fleeFrom || { x: y.x - 1, y: y.y };
+        let ax = y.x - src.x, ay = y.y - src.y;
+        let ad = Math.hypot(ax, ay);
+        if (ad < 1) { ax = -1; ay = 0; ad = 1; }
+        const step = Math.min(spd * 1.7 * Math.max(0.05, dt), 420);
+        const nx0 = y.x + ax / ad * step, ny0 = y.y + ay / ad * step;
+        if (this.fieldFree(nx0, ny0, 14) && !this.inFieldSafe(nx0, ny0, this.yokaiPad(10))) { y.x = nx0; y.y = ny0; }
+        else {
+          const px = -ay / ad, py = ax / ad;
+          const nx1 = y.x + px * step, ny1 = y.y + py * step;
+          const nx2 = y.x - px * step, ny2 = y.y - py * step;
+          if (this.fieldFree(nx1, ny1, 14) && !this.inFieldSafe(nx1, ny1, this.yokaiPad(10))) { y.x = nx1; y.y = ny1; }
+          else if (this.fieldFree(nx2, ny2, 14) && !this.inFieldSafe(nx2, ny2, this.yokaiPad(10))) { y.x = nx2; y.y = ny2; }
+        }
+        y.dir = Math.abs(ax) > Math.abs(ay) ? (ax < 0 ? 'left' : 'right') : (ay < 0 ? 'up' : 'down');
+        y.walking = true; y.step += dt * 5;
+        y.chase = false; y.target = '';
+        continue;
+      }
+      /* 탐지 타원 안에서 가장 가까운 플레이어를 노린다 */
+      let best = null, bd = 1e9;
+      for (const h of prey) {
+        const nx = (h.x - y.x) / rx, ny = (h.y - y.y) / ry;
+        if (nx * nx + ny * ny >= 1) continue;
+        const d = Math.hypot(h.x - y.x, h.y - y.y);
+        if (d < bd) { bd = d; best = h; }
+      }
+      const target = best;
+      if (target) spotted.add(target.nick);
+      if (target && !y.chase) { y.chase = true; y.alert = now + 1600; }
+      else if (!target && y.chase) { y.chase = false; this.yokaiPickTarget(y); }
+      if (target) {
+        y.target = target.nick;
+        const ddx = target.x - y.x, ddy = target.y - y.y, d0 = Math.hypot(ddx, ddy) || 1;
+        /* 사거리 밖이면 다가가고, 사거리 안이면 좌우로 둥실거리며 자리 잡는다 */
+        if (d0 > range * 0.92) { y.tx = target.x; y.ty = target.y; }
+        else {
+          const idx2 = parseInt(String(y.id).replace(/\D/g, ''), 10) || 0;
+          const side = ((Math.floor(now / 1600) + idx2) % 2) ? 1 : -1;
+          y.tx = y.x + (-ddy / d0) * 70 * side; y.ty = y.y + (ddx / d0) * 70 * side;
+        }
+        /* 공격 사거리 안 + 쿨타임이 차면 불씨 탄환 발사 */
+        if (d0 <= range && now >= (y.coolAt || 0)) {
+          y.coolAt = now + cool;
+          const vx = (ddx / d0) * shotSpeed, vy = (ddy / d0) * shotSpeed;
+          if (!Array.isArray(this.lanternShots)) this.lanternShots = [];
+          this.lanternShotSeq = (this.lanternShotSeq || 0) + 1;
+          const shot = { id: 'ls' + this.lanternShotSeq, x: y.x, y: y.y - 10, vx, vy, spd: shotSpeed, dmg: dmgN, born: now, until: now + 4000, owner: y.id, nick: target.nick };
+          this.lanternShots.push(shot);
+          this.outBroadcast({ t: 'lantern_fire', id: shot.id, x: Math.round(shot.x * 10) / 10, y: Math.round(shot.y * 10) / 10, vx: Math.round(vx * 10) / 10, vy: Math.round(vy * 10) / 10, spd: shotSpeed, from: y.id, nick: target.nick });
+        }
+      } else {
+        y.target = '';
+        if (now > y.next || Math.hypot(y.tx - y.x, y.ty - y.y) < 10) this.yokaiPickTarget(y);
+      }
+      /* 둥실둥실 이동 — 벽·결계에 막히면 비켜 간다 */
+      const dx = y.tx - y.x, dy = y.ty - y.y, dd = Math.hypot(dx, dy);
+      if (dd > 1) {
+        const step = Math.min(dd, spd * dt);
+        const ux = dx / dd, uy = dy / dd;
+        let nx = y.x + ux * step, ny = y.y + uy * step;
+        if (!this.fieldFree(nx, ny, 16) || this.inFieldSafe(nx, ny, this.yokaiPad(10))) {
+          const px = -uy, py = ux;
+          const opts = [[nx, y.y], [y.x, ny], [y.x + px * step * (y.side || 1), y.y + py * step * (y.side || 1)], [y.x - px * step * (y.side || 1), y.y - py * step * (y.side || 1)]];
+          let moved = false;
+          for (const [ox, oy] of opts) {
+            if (this.fieldFree(ox, oy, 16) && !this.inFieldSafe(ox, oy, this.yokaiPad(10))) { nx = ox; ny = oy; moved = true; break; }
+          }
+          if (!moved) {
+            y.stuck = (y.stuck || 0) + 1;
+            y.side = -(y.side || 1);
+            if (y.stuck > 4) { y.stuck = 0; this.yokaiPickTarget(y); }
+          }
+        }
+        y.x = nx; y.y = ny;
+        y.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
+        y.walking = true;
+        y.step += dt * 4;
+      } else y.walking = false;
+    }
+  }
+  /* 불씨 탄환 — 설정된 탄환 속도로 날아가 플레이어 몸(반지름 22px)에 닿으면 별을 깎는다 */
+  tickLanternShots(dt, now, humans) {
+    const shots = this.lanternShots;
+    if (!Array.isArray(shots) || !shots.length) return;
+    const hakuSet = new Set(['하쿠']);
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = this.me(ws);
+      if (a && a.nick && a.role === 'haku') hakuSet.add(a.nick);
+    }
+    const sleepSet = this._sleepSet || new Set();
+    const keep = [];
+    for (const s of shots) {
+      if (now >= s.until) continue;
+      const x0 = s.x, y0 = s.y;
+      const nx = x0 + s.vx * dt, ny = y0 + s.vy * dt;
+      /* 벽·장애물·안전지대에 닿으면 소멸 */
+      if (!this.fieldFree(nx, ny, 8) || this.inFieldSafe(nx, ny, 0)) {
+        this.outBroadcast({ t: 'lantern_burst', id: s.id, x: Math.round(nx), y: Math.round(ny), hit: 0, nick: '', n: 0 });
+        continue;
+      }
+      /* 이동 구간(x0,y0 → nx,ny)과 사람 몸의 최근접 거리로 피격 판정 (고속 터널링 방지) */
+      let hit = null;
+      for (const h of (humans || [])) {
+        if (sleepSet.has(h.nick) || hakuSet.has(h.nick)) continue;   /* 잠자는 사람·하쿠 무적 제외 */
+        if (this.inFieldSafe(h.x, h.y, 0)) continue;
+        if (this.invis && this.invis[h.nick] > now) continue;          /* 투명 제외 */
+        const dx = nx - x0, dy = ny - y0;
+        const l2 = dx * dx + dy * dy || 1;
+        let t = ((h.x - x0) * dx + (h.y - y0) * dy) / l2;
+        t = Math.max(0, Math.min(1, t));
+        const cx = x0 + dx * t, cy = y0 + dy * t;
+        if (Math.hypot(h.x - cx, h.y - cy) <= 22) { hit = h; break; }
+      }
+      if (hit) {
+        this.outBroadcast({ t: 'lantern_burst', id: s.id, x: Math.round(hit.x * 10) / 10, y: Math.round(hit.y * 10) / 10, hit: 1, nick: hit.nick, n: Math.max(1, Math.floor(Number(s.dmg) || 1)) });
+        this.lanternDamage(hit.nick, s.dmg);
+        continue;
+      }
+      s.x = nx; s.y = ny;
+      keep.push(s);
+    }
+    this.lanternShots = keep;
+  }
+  /* 초롱 귀신 불씨 피격 — 별 차감·0개면 강제 귀환 (fieldDamage 와 같은 규칙, 연타 제한 없음) */
+  lanternDamage(nick, dmg) {
+    const cur = this.sql().exec("SELECT COALESCE(stars,0) AS stars, COALESCE(zone,'') AS zone FROM players WHERE nick = ?", nick).toArray()[0];
+    if (!cur || cur.zone !== "out") return;
+    const r = this.sql().exec("SELECT COALESCE(role,'') AS role FROM players WHERE nick = ?", nick).toArray()[0] || {};
+    if (r.role === "haku") return;
+    const n = Math.max(1, Math.floor(Number(dmg) || 1));
+    const stars = Math.max(0, (cur.stars || 0) - n);
+    const R = this.fieldRules();
+    if (stars <= 0 && Number(R.zeroRescue)) {
+      this.sql().exec("UPDATE players SET stars = ?, zone = '', out_ban = 0 WHERE nick = ?", stars, nick);
+      this.outDel(nick);
+      this.zoneAnnounce(nick, "", null);
+      this.sendTo(nick, { t: "out_rescue", total: stars, ban: 0 });
+      this.sendTo(nick, { t: "out_state", zone: "in", list: this.outList(), stars, ban: 0, players: this.roster(), chat: this.recentChat("") });
+    } else {
+      this.sql().exec("UPDATE players SET stars = ? WHERE nick = ?", stars, nick);
+      this.sendTo(nick, { t: "out_hit_ok", total: stars, n, boss: 0, lantern: 1 });
+    }
+    this.pushRank();
   }
   /* v20 : 달구 목줄 — 필드에서도 함께 다니며, 사람 곁에 가까이 온 요괴에게 멍멍 짖어 쫓는다 */
   /* v21 : 목줄 최대 길이 = 하쿠가 정한 dogRange (실내 봇 달구도 같은 값을 쓴다) */
@@ -3045,7 +3292,7 @@ export class AgitRoom {
     /* 사람 곁 달구 탐지 타원 안에서 가장 가까운 요괴 한 마리를 노린다
        (v22 : 하쿠가 짖기로 한 종류만 · MONSTER_KINDS 레지스트리 기준) */
     let tg = null, td = 1e9;
-    for (const y of (this.yokai || []).concat(this.elites || [])) {
+    for (const y of (this.yokai || []).concat(this.elites || [], this.lanterns || [])) {
       if (!this.dogBarkOn(y)) continue;
       const ex = (y.x - me.x) / dogR, ey = (y.y - me.y) / dogRy;
       if (ex * ex + ey * ey >= 1) continue;
@@ -3095,7 +3342,7 @@ export class AgitRoom {
   yokaiPayload() {
     const R = this.fieldRules();
     const pack = (y) => ({
-      id: y.id, kind: y.kind === 'mon' ? 'mon' : 'elite', x: Math.round(y.x * 10) / 10, y: Math.round(y.y * 10) / 10,
+      id: y.id, kind: y.kind === 'mon' ? 'mon' : (y.kind === 'lantern' ? 'lantern' : 'elite'), x: Math.round(y.x * 10) / 10, y: Math.round(y.y * 10) / 10,
       tx: Math.round(y.tx * 10) / 10, ty: Math.round(y.ty * 10) / 10,
       d: y.dir, w: y.walking ? 1 : 0, chase: y.chase ? 1 : 0, at: Math.max(0, y.alert || 0), step: y.step,
       ch: Math.round((y.charge || 0) * 100) / 100,
@@ -3104,16 +3351,23 @@ export class AgitRoom {
       f: y.fleeUntil && y.fleeUntil > Date.now() ? Math.round(y.fleeUntil - Date.now()) : 0
     });
     const elites = (this.elites || []).map(pack);
+    const shots = (this.lanternShots || []).map((s) => ({ id: s.id, x: Math.round(s.x * 10) / 10, y: Math.round(s.y * 10) / 10, vx: Math.round(s.vx * 10) / 10, vy: Math.round(s.vy * 10) / 10, spd: s.spd || 0, nick: s.nick || '' }));
     return {
       t: 'yokai',
       list: (this.yokai || []).map(pack),
       elite: elites,
+      lanterns: (this.lanterns || []).map(pack),
+      shots,
       boss: elites[0] || null,
       seen: [...(this._spotted || [])],
       rules: {
         monSpeed: R.monSpeed, bossSpeed: R.bossSpeed, monDetect: R.monDetect, bossDetect: R.bossDetect,
         monDetectRx: R.monDetectRx, monDetectRy: R.monDetectRy, monDetectOffX: R.monDetectOffX, monDetectOffY: R.monDetectOffY,
         bossDetectRx: R.bossDetectRx, bossDetectRy: R.bossDetectRy, bossDetectOffX: R.bossDetectOffX, bossDetectOffY: R.bossDetectOffY,
+        /* v44 : 초롱 귀신 설정도 실시간 전달 */
+        lanternSpeed: R.lanternSpeed, lanternDetectRx: R.lanternDetectRx, lanternDetectRy: R.lanternDetectRy,
+        lanternRange: R.lanternRange, lanternShotSpeed: R.lanternShotSpeed, lanternStar: R.lanternStar,
+        lanternCoolSec: R.lanternCoolSec, lanternScale: R.lanternScale,
         bossChargeSec: R.bossChargeSec,
         dogRange: R.dogRange, dogRingOn: R.dogRingOn,
         monShow: R.monShow, bossShow: R.bossShow, bossStar: R.bossStar, monStar: R.monStar, boss: OUT_BOSS, serverNow: Date.now()
