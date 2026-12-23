@@ -5556,20 +5556,30 @@ $('#noteAdd').addEventListener('click', () => {
 });
 $('#noteTxt').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#noteAdd').click(); });
 
+/* v48 : 별순위 옆 로그아웃 시간 — 기기 타임존과 무관하게 UTC+9(한국 시간) 고정으로 MM/DD HH:MM */
+function kstStamp(ts) {
+  const d = new Date(Number(ts) + 9 * 3600000);
+  const p = (n) => (n < 10 ? '0' : '') + n;
+  return p(d.getUTCMonth() + 1) + '/' + p(d.getUTCDate()) + ' ' + p(d.getUTCHours()) + ':' + p(d.getUTCMinutes());
+}
 function renderRank() {
   const box = $('#rankList');
   if (!box) return;
   box.innerHTML = '';
   const rows = (S.rank || []).slice();
   const mine = S.me && S.me.nick;
-  if (!rows.some((r) => r.nick === mine) && mine) rows.push({ nick: mine, stars: S.myStars });
+  if (!rows.some((r) => r.nick === mine) && mine) rows.push({ nick: mine, stars: S.myStars, online: true, lastTs: 0 });
   rows.sort((a, b) => b.stars - a.stars);
   rows.forEach((r, i) => {
     const d = document.createElement('div');
     d.className = 'li';
     const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : String(i + 1);
+    /* v48 : 접속 중이면 초록 배지, 로그아웃했으면 마지막 시각(한국 시간) */
+    let stat = '';
+    if (r.online === true) stat = '<span class="rk on">접속중</span>';
+    else if (r.online === false && Number(r.lastTs) > 0) stat = '<span class="rk time">' + kstStamp(r.lastTs) + '</span>';
     d.innerHTML = '<span class="no">' + medal + '</span><span class="nm">' + esc(r.nick) + (r.nick === mine ? ' (나)' : '') +
-      '</span><span class="st">⭐ ' + r.stars + '</span>';
+      '</span><span class="st">⭐ ' + r.stars + '</span>' + stat;
     box.appendChild(d);
   });
 }

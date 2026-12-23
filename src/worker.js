@@ -1235,8 +1235,10 @@ export class AgitRoom {
 
   rankList() {
     /* v16 : 하쿠(관리자)와 [테스트] 계정은 별순위 집계에서 뺀다 (테스트의 별은 본인 화면에만) */
-    return this.sql().exec("SELECT nick, COALESCE(stars,0) AS stars FROM players WHERE (COALESCE(away,0) = 0 OR COALESCE(stars,0) > 0) AND COALESCE(role,'') NOT IN ('haku','test','ai') ORDER BY stars DESC, nick ASC LIMIT 20").toArray()
-      .map((r) => ({ nick: r.nick, stars: r.stars }));
+    /* v48 : 별순위 옆 접속중/로그아웃 시간 표시 — 접속 중이면 sleeping=0·away=0(로그인 때 sleep_ts=0 으로 지운다),
+       로그아웃하면 sleeping=1·sleep_ts=로그아웃 시각. last_ts 는 sleep_ts 가 없으면 마지막 ts(로그인 시각)를 쓴다 */
+    return this.sql().exec("SELECT nick, COALESCE(stars,0) AS stars, COALESCE(sleeping,0) AS sleeping, COALESCE(away,0) AS away, COALESCE(NULLIF(sleep_ts,0), COALESCE(ts,0)) AS last_ts FROM players WHERE (COALESCE(away,0) = 0 OR COALESCE(stars,0) > 0) AND COALESCE(role,'') NOT IN ('haku','test','ai') ORDER BY stars DESC, nick ASC LIMIT 20").toArray()
+      .map((r) => ({ nick: r.nick, stars: r.stars, online: !(r.sleeping || r.away), lastTs: Number(r.last_ts || 0) }));
   }
 
   inviteList(nick) {
@@ -1264,6 +1266,8 @@ export class AgitRoom {
 
   pushCounts() {
     this.broadcast({ t: "counts", c: this.counts() });
+    /* v48 : 접속·로그아웃·수면처럼 인원이 바뀔 때 별순위의 접속중/로그아웃 시간도 함께 갱신한다 */
+    try { this.pushRank(); } catch (e) {}
   }
 
   bgmVer() {

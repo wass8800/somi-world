@@ -459,7 +459,11 @@
   .li{display:flex;align-items:center;gap:7px;background:#fdf4e2;border:1px solid #d8bd93;border-radius:3px;padding:5px 8px}
   .li .nm{font-size:11.5px;font-weight:800;color:#5b3a24;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .li .no{font-size:10px;font-weight:800;color:#a2542c;width:20px;text-align:center}
-  .li .st{font-size:10.5px;font-weight:800;color:#7a2418}
+  .li .st{font-size:10.5px;font-weight:800;color:#7a2418;flex:0 0 auto;white-space:nowrap}
+  /* v48 : 별순위 옆 접속중 배지 · 로그아웃 시각(MM/DD HH:MM) */
+  .li .rk{flex:0 0 auto;white-space:nowrap;font-variant-numeric:tabular-nums;line-height:1.3}
+  .li .rk.on{font-size:10px;font-weight:800;color:#2f7a4a;background:#e3f3e5;border:1px solid #9fcca9;border-radius:3px;padding:1px 5px}
+  .li .rk.time{font-size:11px;font-weight:700;color:#9a7a58}
   .li .zz{font-size:9px;color:#7a6a9a;font-weight:700}
   .li button{background:#e3d3b2;border:1px solid #b89468;border-radius:3px;color:#5b3a24;
              font-size:10px;font-weight:800;padding:5px 8px;font-family:inherit}
